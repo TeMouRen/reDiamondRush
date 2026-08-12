@@ -1,0 +1,34 @@
+# Build and IDE output
+/build/
+/.vs/
+/out/
+CMakeUserPresets.json
+*.pdb
+*.obj
+*.ilk
+*.exe
+
+# Extracted or exported game data
+/assets/
+/resources/
+/exported-assets/
+/reversed/
+/references/
+*.jar
+*.class
+*.f
+*.bin
+*.out
+*.bmp
+*.png
+*.mid
+*.midi
+
+# Runtime data
+/save/
+*.sav
+*.log
+
+# Local tooling
+.DS_Store
+Thumbs.db

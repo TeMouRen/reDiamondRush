@@ -1,0 +1,47 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <string>
+
+#include <windows.h>
+
+#include "core/runtime.hpp"
+
+namespace dr::win {
+
+class WinShell {
+public:
+    WinShell(HINSTANCE instance, int show_command, std::filesystem::path resource_root);
+    int run();
+
+private:
+    static constexpr const wchar_t* kClassName = L"DiamondRushPortWindow";
+
+    static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+
+    LRESULT handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+    void create_window();
+    void register_class() const;
+    [[nodiscard]] bool update_frame();
+    void paint();
+    [[nodiscard]] bool handle_asset_browser_key(WPARAM key);
+    void normalize_asset_browser_selection();
+    void paint_asset_browser(HDC hdc, const RECT& client);
+    [[nodiscard]] std::wstring asset_browser_title() const;
+
+    HINSTANCE instance_;
+    int show_command_;
+    HWND window_ = nullptr;
+    Runtime runtime_;
+    std::chrono::steady_clock::time_point last_tick_;
+    bool asset_browser_active_ = false;
+    bool asset_browser_compositions_ = false;
+    std::size_t asset_pack_index_ = 0;
+    std::size_t asset_entry_index_ = 0;
+    std::size_t asset_palette_index_ = 0;
+    std::size_t asset_item_index_ = 0;
+};
+
+}  // namespace dr::win
