@@ -9,6 +9,7 @@ struct InputState {
     bool down = false;
     bool action = false;
     bool back = false;
+    bool suicide = false;
 };
 
 }  // namespace dr

@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include "core/resource_locator.hpp"
@@ -49,14 +50,45 @@ std::filesystem::path locate_resources() {
     return root.value_or(std::filesystem::path{});
 }
 
+std::string user_locale_name() {
+    wchar_t locale_name[LOCALE_NAME_MAX_LENGTH]{};
+    if (GetUserDefaultLocaleName(locale_name, LOCALE_NAME_MAX_LENGTH) == 0) {
+        return "xx";
+    }
+    std::string result;
+    for (const auto character : std::wstring_view(locale_name)) {
+        if (character > 0x7F) {
+            return "xx";
+        }
+        result.push_back(static_cast<char>(character));
+    }
+    return result;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+    const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool uninitialize_com = SUCCEEDED(com_result);
     try {
+        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE) {
+            throw std::runtime_error("Could not initialize Windows imaging services");
+        }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        dr::win::WinShell shell(instance, show_command, locate_resources());
-        return shell.run();
+        dr::win::WinShell shell(
+            instance,
+            show_command,
+            locate_resources(),
+            user_locale_name());
+        const int result = shell.run();
+        if (uninitialize_com) {
+            CoUninitialize();
+        }
+        return result;
     } catch (const std::exception& ex) {
+        if (uninitialize_com) {
+            CoUninitialize();
+        }
         const int wide_size =
             MultiByteToWideChar(CP_UTF8, 0, ex.what(), -1, nullptr, 0);
         std::wstring message;
@@ -72,6 +104,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
         MessageBoxW(nullptr, message.c_str(), L"Diamond Rush Port", MB_ICONERROR | MB_OK);
         return 1;
     } catch (...) {
+        if (uninitialize_com) {
+            CoUninitialize();
+        }
         MessageBoxW(nullptr,
                     L"Unknown non-standard exception during startup.",
                     L"Diamond Rush Port",

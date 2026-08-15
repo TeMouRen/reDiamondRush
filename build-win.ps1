@@ -23,17 +23,32 @@ if (-not $vsPath -or -not $vsVersion) {
     throw "The Visual Studio C++ toolchain was not found."
 }
 
-$cmake = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-if (!(Test-Path $cmake)) {
-    throw "The Visual Studio CMake tools were not found."
+$vsMajor = ([version]$vsVersion).Major
+$bundledCmake = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+$cmakeCandidates = @()
+if (Test-Path $bundledCmake) {
+    $cmakeCandidates += $bundledCmake
+}
+$pathCmake = Get-Command cmake.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($pathCmake -and $pathCmake.Source -notin $cmakeCandidates) {
+    $cmakeCandidates += $pathCmake.Source
 }
 
-$vsMajor = ([version]$vsVersion).Major
-$generatorMatch = (& $cmake --help | Select-String "Visual Studio $vsMajor [0-9]{4}").Matches | Select-Object -First 1
-if (-not $generatorMatch) {
-    throw "CMake does not provide a generator for Visual Studio $vsMajor."
+$cmake = $null
+$generator = $null
+foreach ($candidate in $cmakeCandidates) {
+    $match = (& $candidate --help 2>$null | `
+        Select-String "Visual Studio $vsMajor [0-9]{4}").Matches | `
+        Select-Object -First 1
+    if ($LASTEXITCODE -eq 0 -and $match) {
+        $cmake = $candidate
+        $generator = $match.Value
+        break
+    }
 }
-$generator = $generatorMatch.Value
+if (-not $cmake) {
+    throw "No CMake installation provides a generator for Visual Studio $vsMajor."
+}
 
 $cachePath = Join-Path $buildDir "CMakeCache.txt"
 if (Test-Path $cachePath) {

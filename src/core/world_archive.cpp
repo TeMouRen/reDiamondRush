@@ -40,6 +40,14 @@ bool fail(std::string& error, const std::string& message) {
     return false;
 }
 
+std::uint8_t world_index_from_file_name(const std::string& file_name) noexcept {
+    if (file_name.size() >= 2 && file_name[0] == 'w' &&
+        file_name[1] >= '0' && file_name[1] <= '2') {
+        return static_cast<std::uint8_t>(file_name[1] - '0');
+    }
+    return 0;
+}
+
 bool read_layer(
     const std::vector<std::uint8_t>& bytes,
     std::size_t& cursor,
@@ -110,6 +118,7 @@ std::optional<WorldArchive> load_world_archive(
         }
 
         WorldLevel level;
+        level.world_index = world_index_from_file_name(file_name);
         level.width = read_u16_le(bytes, cursor);
         level.height = read_u16_le(bytes, cursor);
         const auto tile_count = level.tile_count();

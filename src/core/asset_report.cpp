@@ -1,5 +1,7 @@
 #include "core/asset_report.hpp"
 
+#include "core/text_catalog.hpp"
+
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -16,11 +18,6 @@ using ByteBuffer = std::vector<std::uint8_t>;
 std::uint16_t read_u16_le(const ByteBuffer& bytes, std::size_t offset) {
     return static_cast<std::uint16_t>(bytes[offset]) |
            (static_cast<std::uint16_t>(bytes[offset + 1]) << 8);
-}
-
-std::uint16_t read_u16_be(const ByteBuffer& bytes, std::size_t offset) {
-    return (static_cast<std::uint16_t>(bytes[offset]) << 8) |
-           static_cast<std::uint16_t>(bytes[offset + 1]);
 }
 
 std::uint32_t read_u32_le(const ByteBuffer& bytes, std::size_t offset) {
@@ -61,99 +58,24 @@ void count_files(const std::filesystem::path& root, std::size_t& file_count, std
     }
 }
 
-void append_utf8(std::string& out, char32_t codepoint) {
-    if (codepoint <= 0x7F) {
-        out.push_back(static_cast<char>(codepoint));
-        return;
-    }
-    if (codepoint <= 0x7FF) {
-        out.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
-        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        return;
-    }
-    if (codepoint <= 0xFFFF) {
-        out.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        return;
-    }
-    out.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
-    out.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
-    out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-    out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-}
-
-std::string decode_modified_utf8(const ByteBuffer& bytes, std::size_t offset, std::size_t length) {
-    std::string out;
-    const std::size_t end = std::min(bytes.size(), offset + length);
-    std::size_t cursor = offset;
-
-    while (cursor < end) {
-        const std::uint8_t b0 = bytes[cursor++];
-        if ((b0 & 0x80u) == 0u) {
-            append_utf8(out, b0);
-            continue;
-        }
-
-        if ((b0 & 0xE0u) == 0xC0u && cursor < end) {
-            const std::uint8_t b1 = bytes[cursor++];
-            const char32_t codepoint =
-                static_cast<char32_t>(((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu));
-            append_utf8(out, codepoint);
-            continue;
-        }
-
-        if ((b0 & 0xF0u) == 0xE0u && cursor + 1 < end) {
-            const std::uint8_t b1 = bytes[cursor++];
-            const std::uint8_t b2 = bytes[cursor++];
-            const char32_t codepoint =
-                static_cast<char32_t>(((b0 & 0x0Fu) << 12) |
-                                      ((b1 & 0x3Fu) << 6) |
-                                      (b2 & 0x3Fu));
-            append_utf8(out, codepoint);
-            continue;
-        }
-
-        append_utf8(out, U'?');
-    }
-
-    return out;
-}
-
 std::optional<LanguagePackSummary> parse_language_pack(
     const std::filesystem::path& path,
     std::vector<std::string>& errors) {
-    const auto bytes = read_file(path);
-    if (bytes.size() < 2) {
-        errors.push_back("lang.xx is missing or too small");
-        return std::nullopt;
-    }
-
-    const auto first_offset = read_u16_be(bytes, 0);
-    if (first_offset < 2 || first_offset > bytes.size() || (first_offset % 2) != 0) {
-        errors.push_back("lang.xx has an invalid offset table");
+    std::string error;
+    const auto catalog = TextCatalog::load(path.parent_path(), "xx", error);
+    if (!catalog) {
+        errors.push_back(error);
         return std::nullopt;
     }
 
     LanguagePackSummary summary;
-    summary.file_name = path.filename().string();
-    summary.string_count = static_cast<std::uint16_t>(first_offset / 2);
+    summary.file_name = catalog->file_name();
+    summary.string_count = static_cast<std::uint16_t>(catalog->entries().size());
 
     const auto preview_count =
         std::min<std::size_t>(summary.string_count, static_cast<std::size_t>(3));
     for (std::size_t index = 0; index < preview_count; ++index) {
-        const auto entry_offset = read_u16_be(bytes, index * 2);
-        if (entry_offset + 2 > bytes.size()) {
-            errors.push_back("lang.xx preview entry points outside the file");
-            break;
-        }
-        const auto entry_length = read_u16_be(bytes, entry_offset);
-        if (entry_offset + 2 + entry_length > bytes.size()) {
-            errors.push_back("lang.xx preview entry is truncated");
-            break;
-        }
-        summary.preview_strings.push_back(
-            decode_modified_utf8(bytes, entry_offset + 2, entry_length));
+        summary.preview_strings.emplace_back(catalog->text(index));
     }
 
     return summary;

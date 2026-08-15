@@ -36,6 +36,9 @@ struct GameSaveRecord final {
     std::uint8_t total_special_collectibles = 0;
     std::uint16_t diamonds_collected = 0;
     std::uint16_t special_collectibles_collected = 0;
+    std::uint8_t player_lives = 5;
+    std::uint8_t max_health = 4;
+    std::uint8_t tool_state = 0;
     std::vector<SavedWorld> worlds;
 };
 
@@ -45,6 +48,17 @@ struct GameSaveRecord final {
 [[nodiscard]] std::optional<GameSaveRecord> build_new_game_save(
     const std::vector<WorldArchive>& archives,
     const std::vector<WorldMap>& maps,
+    std::string& error);
+void apply_saved_chest_markers(
+    WorldLevel& level,
+    const SavedLevel& saved_level,
+    bool treasure_level);
+[[nodiscard]] bool apply_level_markers(
+    GameSaveRecord& save,
+    std::size_t world_index,
+    std::size_t level_index,
+    std::span<const std::pair<std::uint8_t, std::uint8_t>> processed_markers,
+    std::span<const std::pair<std::uint8_t, std::uint8_t>> special_collectible_markers,
     std::string& error);
 [[nodiscard]] bool apply_level_progress(
     GameSaveRecord& save,
@@ -66,6 +80,10 @@ public:
     [[nodiscard]] bool store(
         std::string_view name,
         const GameSaveRecord& record,
+        std::string& error) const;
+    [[nodiscard]] bool store_bytes(
+        std::string_view name,
+        std::span<const std::uint8_t> bytes,
         std::string& error) const;
 
 private:

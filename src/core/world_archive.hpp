@@ -9,6 +9,7 @@
 namespace dr {
 
 struct WorldLevel final {
+    std::uint8_t world_index = 0;
     std::uint16_t width = 0;
     std::uint16_t height = 0;
     std::vector<std::uint8_t> base_tiles;

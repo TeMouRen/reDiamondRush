@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "audio/audio_system.hpp"
 #include "core/asset_report.hpp"
 #include "core/gameplay_session.hpp"
+#include "core/text_catalog.hpp"
 #include "input/input_state.hpp"
 #include "render/frame_state.hpp"
 #include "save/save_system.hpp"
@@ -19,7 +21,16 @@ namespace dr {
 class Runtime {
 public:
     explicit Runtime(std::filesystem::path resource_root);
+    Runtime(
+        std::filesystem::path resource_root,
+        std::unique_ptr<AudioBackend> audio_backend,
+        std::string locale = "xx");
     Runtime(std::filesystem::path resource_root, std::filesystem::path save_root);
+    Runtime(
+        std::filesystem::path resource_root,
+        std::filesystem::path save_root,
+        std::unique_ptr<AudioBackend> audio_backend,
+        std::string locale = "xx");
 
     void tick(double dt_seconds);
     void on_key_down(int vk_code);
@@ -32,17 +43,27 @@ public:
 private:
     void handle_press(int vk_code);
     void handle_navigation(int direction);
+    void navigate_world_map(int direction);
     void handle_action();
+    void begin_confirmation(ConfirmationAction action, ScreenState return_screen);
+    void execute_confirmation();
     void enter_world(std::size_t world_index);
     void enter_level(std::size_t level_index);
     void load_active_level();
+    void process_gameplay_input();
     [[nodiscard]] bool move_player(MoveDirection direction);
     [[nodiscard]] std::optional<MoveDirection> held_move_direction() const noexcept;
     void set_player_animation(std::uint8_t animation);
     void restore_checkpoint();
+    void restore_checkpoint_after_suicide();
+    void play_level_theme();
     void sync_gameplay_frame();
+    void play_gameplay_events(std::uint64_t now_ms);
+    void persist_immediate_level_progress();
     void complete_active_level();
     void store_save_record();
+    void load_preferences();
+    void store_preferences();
     void rebuild_new_game();
     void return_to_menu();
     [[nodiscard]] std::size_t level_count_for_current_world() const;
@@ -50,10 +71,12 @@ private:
     [[nodiscard]] bool current_level_is_gate() const;
     [[nodiscard]] std::wstring screen_label() const;
     void update_clear_color();
+    void sync_world_map_progress();
     [[nodiscard]] std::wstring asset_status_label() const;
 
     AudioSystem audio_;
     AssetReport asset_report_;
+    std::optional<TextCatalog> text_catalog_;
     SaveSystem save_;
     InputState input_;
     FrameState frame_;
@@ -67,7 +90,9 @@ private:
     double gameplay_step_accumulator_ = 0.0;
     std::uint64_t player_motion_until_tick_ = 0;
     std::optional<MoveDirection> buffered_move_direction_;
-    std::optional<MoveDirection> preferred_held_direction_;
+    std::uint8_t turn_motion_ticks_ = 0;
+    std::size_t immediate_progress_applied_count_ = 0;
+    std::size_t immediate_save_applied_count_ = 0;
 };
 
 }  // namespace dr

@@ -1,0 +1,132 @@
+#pragma once
+
+#include <cstdint>
+
+#include "core/gameplay_session.hpp"
+
+namespace dr {
+
+struct ObjectMotionOffset final {
+    int x = 0;
+    int y = 0;
+};
+
+// cGame.method_192(): field_335 is a remaining pixel offset. Side-roll
+// preparation is drawn as a shallow parabola in the source tile; after the
+// diagonal transfer, the destination tile contributes only the remaining
+// vertical offset.
+[[nodiscard]] constexpr ObjectMotionOffset falling_object_motion_offset(
+    std::uint8_t base,
+    std::int32_t state,
+    ObjectMotionPhase phase,
+    std::uint8_t progress,
+    std::uint64_t visual_tick) noexcept {
+    const auto pixels = static_cast<int>(progress);
+    const auto direction = static_cast<std::uint8_t>(state & 7);
+    constexpr int direction_x[5]{0, 0, -1, 0, 1};
+    constexpr int direction_y[5]{0, 1, 0, -1, 0};
+    switch (phase) {
+    case ObjectMotionPhase::FallDown:
+    case ObjectMotionPhase::RollPrepLeft:
+    case ObjectMotionPhase::RollPrepRight:
+    case ObjectMotionPhase::RollDownLeft:
+    case ObjectMotionPhase::RollDownRight:
+    case ObjectMotionPhase::PushedLeft:
+    case ObjectMotionPhase::PushedRight: {
+        auto x = direction <= 4 ? direction_x[direction] * pixels : 0;
+        auto y = direction <= 4 ? direction_y[direction] * pixels : 0;
+        if ((state & 0x200) != 0) {
+            y += pixels * pixels / 24;
+            if (base != 9) {
+                x += static_cast<int>(visual_tick % 3u) - 1;
+            }
+            x = -x;
+        }
+        return {x, y};
+    }
+    case ObjectMotionPhase::PulledLeft:
+        return {pixels, 0};
+    case ObjectMotionPhase::PulledRight:
+        return {-pixels, 0};
+    case ObjectMotionPhase::IceFall:
+        return {0, -pixels};
+    case ObjectMotionPhase::Idle:
+    case ObjectMotionPhase::HookExtendLeft:
+    case ObjectMotionPhase::HookExtendRight:
+        return {};
+    }
+    return {};
+}
+
+enum class GameplayTriggerLayer : std::uint8_t {
+    Hidden,
+    BelowPlayer,
+    AbovePlayer,
+};
+
+[[nodiscard]] constexpr GameplayTriggerLayer gameplay_trigger_layer(
+    std::int32_t trigger) noexcept {
+    if (trigger == -1) {
+        return GameplayTriggerLayer::Hidden;
+    }
+
+    const auto code = static_cast<std::uint8_t>(trigger & 0xff);
+    switch (code) {
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+    case 9:
+    case 14:
+    case 15:
+    case 16:
+    case 28:
+    case 33:
+    case 34:
+    case 35:
+    case 37:
+        return GameplayTriggerLayer::BelowPlayer;
+    case 20:
+    case 21:
+    case 22:
+    case 23:
+    case 24:
+    case 25:
+    case 31:
+    case 32:
+    case 36:
+        return GameplayTriggerLayer::AbovePlayer;
+    default:
+        return code >= 80
+            ? GameplayTriggerLayer::AbovePlayer
+            : GameplayTriggerLayer::Hidden;
+    }
+}
+
+[[nodiscard]] constexpr bool chest_reward_visible(
+    bool player_searching_chest,
+    bool player_displaying_chest_reward,
+    bool has_reward) noexcept {
+    return has_reward &&
+        (player_searching_chest || player_displaying_chest_reward);
+}
+
+// cGame.method_195() maps the remaining 18-pixel movement counter onto the
+// pressure plate's 12-pixel travel at the original six-pixel fixed step.
+[[nodiscard]] inline int pressure_switch_press_offset(
+    std::uint8_t motion_ticks) noexcept {
+    return motion_ticks <= 12
+        ? 12 - static_cast<int>(motion_ticks)
+        : 0;
+}
+
+[[nodiscard]] inline int pressure_switch_release_offset(
+    std::uint8_t motion_ticks) noexcept {
+    return motion_ticks > 12
+        ? static_cast<int>(motion_ticks) - 12
+        : 0;
+}
+
+}  // namespace dr

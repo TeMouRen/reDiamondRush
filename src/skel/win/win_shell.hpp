@@ -13,7 +13,12 @@ namespace dr::win {
 
 class WinShell {
 public:
-    WinShell(HINSTANCE instance, int show_command, std::filesystem::path resource_root);
+    WinShell(
+        HINSTANCE instance,
+        int show_command,
+        std::filesystem::path resource_root,
+        std::string locale);
+    ~WinShell();
     int run();
 
 private:
@@ -34,6 +39,7 @@ private:
     HINSTANCE instance_;
     int show_command_;
     HWND window_ = nullptr;
+    HFONT ui_font_ = nullptr;
     Runtime runtime_;
     std::chrono::steady_clock::time_point last_tick_;
     bool asset_browser_active_ = false;

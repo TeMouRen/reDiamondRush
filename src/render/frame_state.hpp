@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <cstddef>
+#include <string>
+#include <vector>
 
 #include "core/world_map.hpp"
 #include "core/world_archive.hpp"
@@ -22,46 +25,75 @@ enum class ScreenState : std::uint8_t {
     Pause,
     LevelComplete,
     GameOver,
+    Help,
+    Confirm,
     Options,
+};
+
+enum class ConfirmationAction : std::uint8_t {
+    None,
+    NewGame,
+    RestartLevel,
+    ReturnToMap,
+    ReturnToMenu,
+    ExitGame,
 };
 
 struct MenuFrame final {
     ScreenState screen = ScreenState::Title;
+    ScreenState return_screen = ScreenState::MainMenu;
+    ConfirmationAction confirmation_action = ConfirmationAction::None;
+    std::size_t return_selected_item = 0;
     std::size_t selected_item = 0;
     std::size_t world_index = 0;
     std::size_t level_index = 0;
     std::size_t archive_level_index = 0;
     bool save_ready = false;
     bool sound_enabled = true;
+    std::uint8_t midi_voice = 0;
     bool exit_requested = false;
     std::uint16_t player_x = 0;
     std::uint16_t player_y = 0;
+    std::uint16_t next_checkpoint_order = 0;
     std::size_t collected = 0;
     std::size_t level_collectibles = 0;
     std::size_t special_collected = 0;
     std::size_t special_total = 0;
     std::size_t total_collected = 0;
+    std::size_t total_special_collected = 0;
     std::uint64_t visual_tick = 0;
+    std::uint64_t gameplay_tick = 0;
+    std::uint8_t color_switch_progress = 0;
+    std::int8_t color_switch_direction = 0;
     std::uint64_t player_animation_started_at = 0;
-    float gameplay_step_fraction = 0.0f;
     std::uint8_t player_animation = 0;
     std::uint8_t player_facing = 1;
     std::uint8_t player_health = 4;
     std::uint8_t player_max_health = 4;
     std::uint8_t player_lives = 5;
+    std::uint8_t player_tool_state = 0;
     std::uint8_t gold_keys = 0;
     std::uint8_t silver_keys = 0;
     std::uint8_t player_invulnerability_ticks = 0;
     std::uint8_t player_hurt_ticks = 0;
     std::uint8_t player_crush_ticks = 0;
     std::uint8_t player_motion_ticks = 0;
+    std::uint8_t player_turn_ticks = 0;
     MoveDirection player_motion_direction = MoveDirection::Right;
+    bool player_frozen = false;
+    std::uint8_t freeze_inputs_remaining = 0;
+    std::int8_t freeze_offset_x = 0;
+    std::int8_t freeze_offset_y = 0;
     bool player_entering = false;
     bool player_exiting = false;
     bool player_opening_chest = false;
     bool player_searching_chest = false;
     bool player_displaying_chest_reward = false;
+    bool player_actioning = false;
+    std::uint8_t player_action_ticks = 0;
+    MoveDirection player_action_direction = MoveDirection::Right;
     std::uint8_t chest_action_ticks = 0;
+    std::uint8_t chest_search_animation = 40;
     std::optional<std::uint8_t> chest_reward_base;
     std::int8_t compass_dx = 0;
     std::int8_t compass_dy = 0;
@@ -71,13 +103,17 @@ struct MenuFrame final {
 struct FrameState {
     std::uint32_t clear_color = 0x00233A5A;
     std::optional<DecodedImage> ui_sprite;
+    std::array<std::vector<std::uint8_t>, 3> splash_images;
     std::vector<SpritePack> sprite_packs;
+    std::vector<std::uint8_t> world_level_flags;
     std::optional<WorldMap> world_map;
     std::optional<WorldLevel> first_level;
     std::optional<WorldMap> active_map;
     std::optional<WorldLevel> active_level;
     std::vector<ObjectMotionState> object_motions;
     std::vector<GameplayEffectState> gameplay_effects;
+    std::vector<IceBeamState> ice_beams;
+    std::vector<std::string> localized_text;
     MenuFrame menu;
 };
 

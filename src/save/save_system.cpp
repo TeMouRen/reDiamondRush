@@ -5,6 +5,8 @@
 #include <fstream>
 #include <limits>
 
+#include "core/chest_rules.hpp"
+
 namespace dr {
 
 namespace {
@@ -48,6 +50,9 @@ std::optional<GameSaveRecord> parse_game_save(
     save.total_special_collectibles = bytes[0];
     save.diamonds_collected = read_u16_le(bytes, 4);
     save.special_collectibles_collected = read_u16_le(bytes, 6);
+    save.player_lives = bytes[3];
+    save.max_health = bytes[8] == 0 ? 4 : bytes[8];
+    save.tool_state = bytes[9];
     save.worlds.reserve(3);
     save.used_size = kWorldOffsetTable + 6;
     std::vector<std::pair<std::size_t, std::size_t>> occupied_ranges;
@@ -162,6 +167,9 @@ std::optional<GameSaveRecord> build_new_game_save(
     save.bytes[3] = 5;
     save.bytes[8] = 4;
     save.used_size = 20;
+    save.player_lives = 5;
+    save.max_health = 4;
+    save.tool_state = 0;
     save.worlds.reserve(3);
 
     std::size_t total_collectibles = 0;
@@ -258,13 +266,65 @@ std::optional<GameSaveRecord> build_new_game_save(
     return save;
 }
 
-bool apply_level_progress(
+void apply_saved_chest_markers(
+    WorldLevel& level,
+    const SavedLevel& saved_level,
+    bool treasure_level) {
+    const auto tile_count = std::min({
+        level.tile_count(),
+        level.base_tiles.size(),
+        level.state_tiles.size(),
+        level.trigger_tiles.size()});
+    for (std::size_t index = 0; index < tile_count; ++index) {
+        const auto trigger = level.trigger_tiles[index] & 0xff;
+        if (trigger != 14 && trigger != 33) {
+            continue;
+        }
+
+        const auto coordinate = std::pair{
+            static_cast<std::uint8_t>(index % level.width),
+            static_cast<std::uint8_t>(index / level.width)};
+        const bool marker_remaining = coordinate !=
+                std::pair<std::uint8_t, std::uint8_t>{
+                    static_cast<std::uint8_t>(0), static_cast<std::uint8_t>(0)} &&
+            std::find(
+                saved_level.marker_positions.begin(),
+                saved_level.marker_positions.end(),
+                coordinate) != saved_level.marker_positions.end();
+
+        if (treasure_level) {
+            level.trigger_tiles[index] = trigger;
+            if (!marker_remaining) {
+                level.base_tiles[index] = 41;
+                level.state_tiles[index] = 10;
+            }
+            continue;
+        }
+
+        // These rewards are recreated from the level archive on every entry.
+        // The reward type stays authoritative even for old saves that already
+        // cleared the coordinate while the port still used the wrong rule.
+        if (chest_reward_reopens_on_level_entry(level.base_tiles[index])) {
+            level.trigger_tiles[index] = 33;
+            continue;
+        }
+
+        level.trigger_tiles[index] = marker_remaining
+            ? 33
+            : (0xff << 8) | 33;
+        if (!marker_remaining) {
+            level.base_tiles[index] = 0xff;
+            level.state_tiles[index] = -1;
+        }
+    }
+}
+
+bool apply_level_markers(
     GameSaveRecord& save,
     std::size_t world_index,
     std::size_t level_index,
     std::span<const std::pair<std::uint8_t, std::uint8_t>> processed_markers,
     std::span<const std::pair<std::uint8_t, std::uint8_t>> special_collectible_markers,
-    std::size_t diamonds_collected,
     std::string& error) {
     error.clear();
     if (world_index >= save.worlds.size() ||
@@ -309,8 +369,6 @@ bool apply_level_progress(
     level.processed_marker_count = static_cast<std::uint8_t>(std::min<std::size_t>(
         level.marker_positions.size(),
         static_cast<std::size_t>(level.processed_marker_count) + new_markers));
-    level.flags = static_cast<std::uint8_t>(level.flags | 2u);
-
     save.bytes[record] = level.special_collected_count;
     save.bytes[record + 1] = level.special_collectible_total;
     save.bytes[record + 2] = level.flags;
@@ -321,6 +379,40 @@ bool apply_level_progress(
         save.bytes[record + 5 + marker * 2 + 1] = level.marker_positions[marker].second;
     }
 
+    return true;
+}
+
+bool apply_level_progress(
+    GameSaveRecord& save,
+    std::size_t world_index,
+    std::size_t level_index,
+    std::span<const std::pair<std::uint8_t, std::uint8_t>> processed_markers,
+    std::span<const std::pair<std::uint8_t, std::uint8_t>> special_collectible_markers,
+    std::size_t diamonds_collected,
+    std::string& error) {
+    std::size_t previous_special_collectibles = 0;
+    if (world_index < save.worlds.size() &&
+        level_index < save.worlds[world_index].levels.size()) {
+        previous_special_collectibles =
+            save.worlds[world_index].levels[level_index].special_collected_count;
+    }
+    if (!apply_level_markers(
+            save,
+            world_index,
+            level_index,
+            processed_markers,
+            special_collectible_markers,
+            error)) {
+        return false;
+    }
+    auto& level = save.worlds[world_index].levels[level_index];
+    level.flags = static_cast<std::uint8_t>(level.flags | 2u);
+    const auto record = static_cast<std::size_t>(
+        save.worlds[world_index].level_offsets[level_index]);
+    save.bytes[record + 2] = level.flags;
+    const auto new_special_collectibles = static_cast<std::size_t>(
+        level.special_collected_count) -
+        previous_special_collectibles;
     if (!range_fits(6, 2, save.bytes.size())) {
         return fail(error, "save record is missing the global collected counter");
     }
@@ -379,10 +471,23 @@ bool SaveSystem::store(
     std::string_view name,
     const GameSaveRecord& record,
     std::string& error) const {
-    error.clear();
     if (record.used_size == 0 || record.used_size > record.bytes.size() ||
         record.used_size > kRecordCapacity) {
         return fail(error, "save record has an invalid used prefix");
+    }
+    return store_bytes(
+        name,
+        std::span<const std::uint8_t>(record.bytes.data(), record.used_size),
+        error);
+}
+
+bool SaveSystem::store_bytes(
+    std::string_view name,
+    std::span<const std::uint8_t> bytes,
+    std::string& error) const {
+    error.clear();
+    if (bytes.empty() || bytes.size() > kRecordCapacity) {
+        return fail(error, "save data size is outside the supported capacity");
     }
     std::error_code filesystem_error;
     std::filesystem::create_directories(root_, filesystem_error);
@@ -395,8 +500,8 @@ bool SaveSystem::store(
         return fail(error, "save file could not be opened for writing");
     }
     stream.write(
-        reinterpret_cast<const char*>(record.bytes.data()),
-        static_cast<std::streamsize>(record.used_size));
+        reinterpret_cast<const char*>(bytes.data()),
+        static_cast<std::streamsize>(bytes.size()));
     if (!stream) {
         return fail(error, "save file could not be written completely");
     }

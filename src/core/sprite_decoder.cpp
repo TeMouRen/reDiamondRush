@@ -566,6 +566,20 @@ std::optional<SpritePack> load_sprite_pack(
         if (bytes) {
             entry.byte_size = bytes->size();
             entry.blob = decode_sprite_blob(*bytes, entry_error);
+            if (!entry.blob && file_name == "mmv.f" &&
+                entry_index >= 1 && entry_index <= 3) {
+                // The three world icons contain dangling animation references,
+                // but their static compositions are complete.
+                const auto strict_error = entry_error;
+                std::string compatible_error;
+                entry.blob = decode_sprite_blob_for_export(*bytes, compatible_error);
+                if (entry.blob) {
+                    entry_error = "strict decode failed; compatible static composition: " +
+                        strict_error;
+                } else if (!compatible_error.empty()) {
+                    entry_error += "; compatible decode: " + compatible_error;
+                }
+            }
         }
         entry.error = std::move(entry_error);
         pack.entries.push_back(std::move(entry));

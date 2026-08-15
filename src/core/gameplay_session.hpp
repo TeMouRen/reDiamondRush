@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -27,6 +28,23 @@ enum class MoveResult : std::uint8_t {
     Died,
 };
 
+enum class GameplayEvent : std::uint8_t {
+    Switch,
+    Working,
+    Riddle,
+    DoorClose,
+    ChestSearch,
+    ChestOpen,
+    HeroHurt,
+    EnemyHurt,
+    Break,
+    Checkpoint,
+    Boulder,
+    Mine,
+    Hooking,
+    HammerBlocked,
+};
+
 enum class ObjectMotionPhase : std::uint8_t {
     Idle,
     RollPrepLeft,
@@ -36,6 +54,11 @@ enum class ObjectMotionPhase : std::uint8_t {
     RollDownRight,
     PushedLeft,
     PushedRight,
+    HookExtendLeft,
+    HookExtendRight,
+    PulledLeft,
+    PulledRight,
+    IceFall,
 };
 
 struct ObjectMotionState final {
@@ -48,6 +71,7 @@ struct ObjectMotionState final {
 enum class GameplayEffectKind : std::uint8_t {
     Common,
     TerrainBreak,
+    EnemyDeath,
 };
 
 struct GameplayEffectState final {
@@ -59,20 +83,122 @@ struct GameplayEffectState final {
     std::uint8_t duration = 0;
 };
 
+struct IceBeamState final {
+    std::int16_t left_x = -1;
+    std::int16_t right_x = -1;
+    std::int16_t row_y = -1;
+
+    [[nodiscard]] constexpr bool active() const noexcept {
+        return row_y >= 0 && left_x >= 0 && right_x >= left_x;
+    }
+};
+
+struct AngkorFlameState final {
+    std::uint8_t animation_frame = 0;
+    std::uint8_t reach = 0;
+};
+
+[[nodiscard]] constexpr AngkorFlameState angkor_flame_state(
+    std::uint64_t gameplay_tick) noexcept {
+    constexpr std::uint64_t kIdleTicks = 20;
+    constexpr std::uint64_t kActiveFrameTicks = 2;
+    constexpr std::uint64_t kAnimationFrames = 36;
+    constexpr std::uint64_t kCycleTicks =
+        kIdleTicks + (kAnimationFrames - 1) * kActiveFrameTicks;
+
+    const auto cycle_tick = gameplay_tick % kCycleTicks;
+    const auto frame = cycle_tick < kIdleTicks
+        ? 0u
+        : static_cast<unsigned>(
+              1u + (cycle_tick - kIdleTicks) / kActiveFrameTicks);
+    const auto reach = frame == 0u ? 0u :
+        frame <= 10u ? 1u : frame <= 20u ? 2u : 3u;
+    return AngkorFlameState{
+        static_cast<std::uint8_t>(frame),
+        static_cast<std::uint8_t>(reach)};
+}
+
+struct RetractableSpikeState final {
+    std::uint8_t extension_pixels = 0;
+    std::uint8_t occupied_tiles = 1;
+    std::int8_t direction_y = -1;
+};
+
+[[nodiscard]] constexpr RetractableSpikeState retractable_spike_state(
+    std::uint64_t gameplay_tick,
+    std::int32_t encoded_state) noexcept {
+    const bool fast_cycle = (encoded_state & 8) != 0;
+    const auto cycle_tick = static_cast<unsigned>(
+        gameplay_tick % (fast_cycle ? 44u : 89u));
+    unsigned extension = 0;
+    if (fast_cycle) {
+        if (cycle_tick < 7u) {
+            extension = 0;
+        } else if (cycle_tick < 22u) {
+            extension = 48u * (cycle_tick - 7u) / 15u;
+        } else if (cycle_tick < 30u) {
+            extension = 48u;
+        } else {
+            extension = 48u - 48u * (cycle_tick - 30u) / 15u;
+        }
+    } else if (cycle_tick < 15u) {
+        extension = 0;
+    } else if (cycle_tick < 45u) {
+        extension = 48u * (cycle_tick - 15u) / 30u;
+    } else if (cycle_tick < 60u) {
+        extension = 48u;
+    } else {
+        extension = 48u - 48u * (cycle_tick - 60u) / 30u;
+    }
+    const auto occupied_tiles = extension > 0
+        ? (extension - 1u) / 24u + 2u
+        : 1u;
+    return RetractableSpikeState{
+        static_cast<std::uint8_t>(extension),
+        static_cast<std::uint8_t>(occupied_tiles),
+        static_cast<std::int8_t>((encoded_state & 7) == 3 ? 1 : -1)};
+}
+
+[[nodiscard]] constexpr bool enemy_contact_damage_active(
+    std::uint8_t base,
+    std::int32_t state) noexcept {
+    if (base != 19 && base != 43 && base != 45 && base != 46 && base != 49) {
+        return false;
+    }
+    if (state < 0) {
+        return true;
+    }
+    if (base == 19 || base == 43 || base == 49) {
+        return (state & 0xf8) == 0;
+    }
+    return (state & 0xf8) != 0x78;
+}
+
 class GameplaySession final {
 public:
     static constexpr std::uint8_t kMaxHealth = 4;
     static constexpr std::uint8_t kCrushGraceSteps = 40;
     static constexpr std::uint8_t kDamageInvulnerabilitySteps = 40;
+    static constexpr std::uint8_t kFreezeEscapeInputs = 5;
 
-    explicit GameplaySession(WorldLevel level, bool play_door_transitions = false);
+    explicit GameplaySession(
+        WorldLevel level,
+        bool play_door_transitions = false,
+        std::uint8_t max_health = kMaxHealth,
+        std::uint8_t tool_state = 0,
+        std::uint8_t player_lives = 5);
 
     [[nodiscard]] MoveResult move(MoveDirection direction);
+    [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
     [[nodiscard]] MoveResult step();
+    [[nodiscard]] MoveResult step(std::uint64_t now_ms);
+    void suicide();
     void restore_checkpoint();
+    void restore_checkpoint_with_effect();
     [[nodiscard]] const WorldLevel& level() const noexcept;
     [[nodiscard]] std::uint16_t player_x() const noexcept;
     [[nodiscard]] std::uint16_t player_y() const noexcept;
+    [[nodiscard]] std::uint16_t next_checkpoint_order() const noexcept;
     [[nodiscard]] std::size_t diamonds_collected() const noexcept;
     [[nodiscard]] std::size_t diamond_total() const noexcept;
     [[nodiscard]] std::size_t special_collectibles_collected() const noexcept;
@@ -84,24 +210,49 @@ public:
         special_collectible_markers() const noexcept;
     [[nodiscard]] const std::vector<std::pair<std::uint8_t, std::uint8_t>>&
         processed_markers() const noexcept;
+    [[nodiscard]] const std::vector<std::pair<std::uint8_t, std::uint8_t>>&
+        immediate_processed_markers() const noexcept;
+    [[nodiscard]] const std::vector<std::pair<std::uint8_t, std::uint8_t>>&
+        immediate_saved_markers() const noexcept;
     [[nodiscard]] bool completed() const noexcept;
     [[nodiscard]] bool dead() const noexcept;
     [[nodiscard]] std::uint8_t health() const noexcept;
+    [[nodiscard]] std::uint8_t max_health() const noexcept;
+    [[nodiscard]] std::uint8_t tool_state() const noexcept;
     [[nodiscard]] std::uint8_t invulnerability_ticks() const noexcept;
     [[nodiscard]] std::uint8_t hurt_ticks() const noexcept;
     [[nodiscard]] std::uint8_t crush_ticks() const noexcept;
     [[nodiscard]] std::uint8_t player_motion_ticks() const noexcept;
     [[nodiscard]] MoveDirection player_motion_direction() const noexcept;
+    [[nodiscard]] bool push_attempted() const noexcept;
     [[nodiscard]] const std::vector<ObjectMotionState>& object_motions() const noexcept;
+    [[nodiscard]] std::uint8_t object_activity_ticks(
+        std::uint16_t x,
+        std::uint16_t y) const noexcept;
     [[nodiscard]] const std::vector<GameplayEffectState>& effects() const noexcept;
+    [[nodiscard]] const std::vector<IceBeamState>& ice_beams() const noexcept;
+    [[nodiscard]] bool player_frozen() const noexcept;
+    [[nodiscard]] std::uint8_t freeze_inputs_remaining() const noexcept;
+    [[nodiscard]] std::int8_t freeze_offset_x() const noexcept;
+    [[nodiscard]] std::int8_t freeze_offset_y() const noexcept;
+    [[nodiscard]] std::vector<GameplayEvent> take_events();
     [[nodiscard]] bool chest_opening() const noexcept;
     [[nodiscard]] bool chest_searching() const noexcept;
     [[nodiscard]] bool chest_displaying_reward() const noexcept;
     [[nodiscard]] std::uint8_t chest_action_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t chest_search_animation() const noexcept;
     [[nodiscard]] std::optional<std::uint8_t> chest_reward_base() const noexcept;
     [[nodiscard]] bool entering() const noexcept;
     [[nodiscard]] bool exiting() const noexcept;
     [[nodiscard]] MoveDirection transition_direction() const noexcept;
+    [[nodiscard]] bool actioning() const noexcept;
+    [[nodiscard]] bool hooking() const noexcept;
+    [[nodiscard]] std::uint8_t action_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t action_animation() const noexcept;
+    [[nodiscard]] MoveDirection action_direction() const noexcept;
+    [[nodiscard]] std::uint64_t world_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t color_switch_progress() const noexcept;
+    [[nodiscard]] std::int8_t color_switch_direction() const noexcept;
     [[nodiscard]] std::uint64_t state_fingerprint() const noexcept;
 
 private:
@@ -109,12 +260,52 @@ private:
     [[nodiscard]] bool in_bounds(int x, int y) const noexcept;
     [[nodiscard]] bool can_enter(int x, int y) const noexcept;
     [[nodiscard]] bool can_accept_object(int x, int y) const noexcept;
+    [[nodiscard]] bool can_rock_enter(int x, int y) const noexcept;
+    [[nodiscard]] bool can_special_object_enter(int x, int y) const noexcept;
+    [[nodiscard]] bool step_base47_followup_at(
+        std::uint16_t x,
+        std::uint16_t y);
     [[nodiscard]] bool is_closed_door(int x, int y) const noexcept;
     [[nodiscard]] bool try_unlock_adjacent_lock();
-    void open_linked_doors(std::uint8_t lock_id);
+    [[nodiscard]] bool commit_unlock_action();
+    void refresh_linked_doors(std::uint8_t lock_id);
+    [[nodiscard]] bool step_linked_doors();
+    void set_linked_lock_animation(std::uint8_t lock_id, bool active);
+    void initialize_combat_gates();
+    void activate_combat_gate(std::size_t tile);
+    void set_combat_gate_targets(std::uint8_t group, bool open);
+    void advance_combat_gate();
     [[nodiscard]] bool try_push(int x, int y, int dx, int dy);
     [[nodiscard]] MoveResult step_transition();
     [[nodiscard]] bool settle_world();
+    [[nodiscard]] bool step_breakable_objects(
+        std::uint16_t min_x,
+        std::uint16_t max_x,
+        std::uint16_t min_y,
+        std::uint16_t max_y);
+    [[nodiscard]] bool step_tibet_ice_traps();
+    [[nodiscard]] bool step_falling_icicles();
+    [[nodiscard]] bool step_mines();
+    [[nodiscard]] bool step_sword_knights();
+    [[nodiscard]] bool step_retractable_spikes();
+    [[nodiscard]] bool step_pressure_switches();
+    [[nodiscard]] bool step_color_switch();
+    [[nodiscard]] bool step_ice_wasps();
+    [[nodiscard]] bool step_ice_projectiles();
+    [[nodiscard]] bool step_ice_lasers();
+    [[nodiscard]] bool step_ice_beams();
+    void begin_ice_projectile_impact(std::size_t tile);
+    void initialize_ice_lasers();
+    void reset_ice_beam_from_emitter(std::uint16_t x, std::uint16_t y);
+    [[nodiscard]] static int frozen_appearance(std::uint8_t base) noexcept;
+    [[nodiscard]] bool ice_beam_can_cross(std::size_t tile) const noexcept;
+    [[nodiscard]] bool freeze_object(std::size_t tile);
+    [[nodiscard]] bool freeze_player();
+    void consume_freeze_input(std::optional<MoveDirection> direction);
+    [[nodiscard]] bool frozen_object_touches_beam(std::uint16_t x, std::uint16_t y) const noexcept;
+    [[nodiscard]] bool thaw_frozen_object(std::size_t tile);
+    void remove_ice_laser_pair(std::size_t tile);
+    void clear_color_switch_target(std::size_t tile);
     [[nodiscard]] bool move_patrolling_objects(
         std::uint16_t min_x,
         std::uint16_t max_x,
@@ -125,6 +316,21 @@ private:
     [[nodiscard]] bool collect_at_player();
     [[nodiscard]] bool collect_reward(std::size_t tile, bool from_chest);
     [[nodiscard]] bool step_chest();
+    [[nodiscard]] bool step_action();
+    [[nodiscard]] bool step_hook();
+    [[nodiscard]] bool strike_tool_target();
+    [[nodiscard]] std::optional<MoveDirection> find_hook_direction(
+        MoveDirection facing) const noexcept;
+    [[nodiscard]] bool can_hook_target(std::uint8_t base, std::int32_t state) const noexcept;
+    void begin_hook(MoveDirection direction);
+    [[nodiscard]] std::uint8_t hook_action_animation(bool pulling) const noexcept;
+    void contact_hook_target(std::size_t target);
+    void move_hook_target(int dx);
+    void cancel_hook();
+    void clear_hook_chain();
+    [[nodiscard]] bool is_hook_target(std::size_t tile) const noexcept;
+    [[nodiscard]] std::optional<MoveDirection> find_strike_enemy_direction(
+        MoveDirection facing) const noexcept;
     [[nodiscard]] bool apply_damage(std::uint8_t amount);
     [[nodiscard]] bool apply_flame_damage();
     void advance_effects();
@@ -138,7 +344,13 @@ private:
     void reduce_diamond_gate(std::size_t amount);
     [[nodiscard]] bool is_pushable(std::uint8_t base) const noexcept;
     [[nodiscard]] bool is_falling(std::uint8_t base) const noexcept;
+    [[nodiscard]] bool crush_falling_target(std::size_t tile);
+    void remove_enemy_with_effect(std::size_t tile);
     [[nodiscard]] bool is_patroller(std::uint8_t base) const noexcept;
+    void wake_object_physics_near(
+        std::uint16_t center_x,
+        std::uint16_t center_y);
+    [[nodiscard]] bool strike_enemy(std::size_t tile);
     void move_object(
         std::size_t source,
         std::size_t destination,
@@ -150,24 +362,35 @@ private:
     void begin_entrance(std::uint16_t target_x, std::uint16_t target_y);
     void begin_exit(std::size_t tile);
     void close_door(std::uint16_t x, std::uint16_t y);
-    void capture_checkpoint();
+    void capture_checkpoint(bool emit_event = true);
 
     WorldLevel level_;
     std::uint16_t player_x_ = 0;
     std::uint16_t player_y_ = 0;
+    bool push_attempted_ = false;
     std::size_t diamonds_collected_ = 0;
     std::size_t diamond_total_ = 0;
     std::size_t special_collectibles_collected_ = 0;
     std::size_t special_collectible_total_ = 0;
     std::vector<std::pair<std::uint8_t, std::uint8_t>> special_collectible_markers_;
     std::vector<std::pair<std::uint8_t, std::uint8_t>> processed_markers_;
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> immediate_processed_markers_;
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> immediate_saved_markers_;
     std::vector<ObjectMotionState> object_motions_;
+    // Source cGame.field_336: only objects with a live activity timer are
+    // visited by the map scan. This prevents dormant rocks from moving as
+    // soon as a level entrance finishes.
+    std::vector<std::uint8_t> object_activity_ticks_;
     std::vector<GameplayEffectState> effects_;
+    std::vector<IceBeamState> ice_beams_;
+    std::vector<GameplayEvent> pending_events_;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
     WorldLevel checkpoint_level_;
     std::uint16_t checkpoint_player_x_ = 0;
     std::uint16_t checkpoint_player_y_ = 0;
+    std::uint16_t next_checkpoint_order_ = 0;
+    std::uint16_t checkpoint_next_checkpoint_order_ = 0;
     std::size_t checkpoint_diamonds_collected_ = 0;
     std::size_t checkpoint_special_collectibles_collected_ = 0;
     std::uint8_t checkpoint_gold_keys_ = 0;
@@ -175,9 +398,20 @@ private:
     std::vector<std::pair<std::uint8_t, std::uint8_t>> checkpoint_special_collectible_markers_;
     std::vector<std::pair<std::uint8_t, std::uint8_t>> checkpoint_processed_markers_;
     std::vector<ObjectMotionState> checkpoint_object_motions_;
+    std::vector<std::uint8_t> checkpoint_object_activity_ticks_;
+    std::vector<IceBeamState> checkpoint_ice_beams_;
     std::optional<std::size_t> checkpoint_diamond_gate_tile_;
     std::size_t checkpoint_diamond_gate_remaining_ = 0;
+    std::uint8_t checkpoint_color_switch_progress_ = 0;
+    std::int8_t checkpoint_color_switch_direction_ = 0;
+    std::array<std::uint8_t, 256> combat_gate_remaining_{};
+    std::array<std::uint8_t, 256> checkpoint_combat_gate_remaining_{};
+    std::array<std::vector<std::size_t>, 256> combat_gate_door_targets_{};
+    std::int16_t active_combat_gate_ = -1;
+    std::int16_t checkpoint_active_combat_gate_ = -1;
     std::uint8_t health_ = kMaxHealth;
+    std::uint8_t max_health_ = kMaxHealth;
+    std::uint8_t tool_state_ = 0;
     std::uint8_t lives_ = 5;
     std::uint8_t gold_keys_ = 0;
     std::uint8_t silver_keys_ = 0;
@@ -185,12 +419,53 @@ private:
     std::uint8_t hurt_ticks_ = 0;
     std::uint8_t crush_ticks_ = 0;
     std::uint8_t player_motion_ticks_ = 0;
+    std::optional<std::uint64_t> player_motion_started_tick_;
     MoveDirection player_motion_direction_ = MoveDirection::Right;
+    bool player_frozen_ = false;
+    std::uint8_t freeze_inputs_remaining_ = 0;
+    std::int8_t freeze_offset_x_ = 0;
+    std::int8_t freeze_offset_y_ = 0;
     std::optional<std::size_t> chest_tile_;
     std::uint8_t chest_ticks_ = 0;
+    std::uint8_t chest_search_animation_ = 40;
+    bool chest_search_started_ = false;
+    bool chest_open_sound_played_ = false;
+    bool chest_reward_collected_ = false;
     bool chest_displaying_reward_ = false;
     std::optional<std::uint8_t> chest_reward_base_;
+    std::optional<std::uint64_t> last_chest_search_end_ms_;
+    std::uint64_t current_time_ms_ = 0;
     std::uint64_t world_ticks_ = 0;
+    std::optional<std::uint64_t> world_settle_tick_;
+    std::optional<std::uint64_t> rock_physics_tick_;
+    std::uint8_t color_switch_progress_ = 0;
+    std::int8_t color_switch_direction_ = 0;
+    std::uint64_t color_switch_advanced_tick_ = ~std::uint64_t{0};
+    enum class ActionKind : std::uint8_t {
+        None,
+        Strike,
+        Hook,
+        Unlock,
+    };
+    enum class HookPhase : std::uint8_t {
+        None,
+        Extending,
+        Pulling,
+    };
+    ActionKind action_kind_ = ActionKind::None;
+    bool action_active_ = false;
+    bool action_hit_applied_ = false;
+    std::uint8_t action_ticks_ = 0;
+    std::uint8_t action_animation_ = 0;
+    MoveDirection action_direction_ = MoveDirection::Right;
+    std::optional<std::size_t> unlock_tile_;
+    HookPhase hook_phase_ = HookPhase::None;
+    std::uint16_t hook_tip_x_ = 0;
+    std::uint16_t hook_target_x_ = 0;
+    std::uint16_t hook_target_y_ = 0;
+    std::uint8_t hook_progress_ = 0;
+    std::int8_t hook_distance_ = 0;
+    std::int32_t hook_target_original_state_ = -1;
     bool play_door_transitions_ = false;
     bool entering_ = false;
     bool exiting_ = false;

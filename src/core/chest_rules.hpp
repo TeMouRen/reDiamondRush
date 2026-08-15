@@ -1,0 +1,73 @@
+#pragma once
+
+#include <cstdint>
+
+namespace dr {
+
+enum class ChestRewardPersistence : std::uint8_t {
+    ReopensOnLevelEntry,
+    RemovedOnLevelComplete,
+    RemovedImmediately,
+    SavedImmediately,
+};
+
+// The original game persists chest coordinates according to the reward object,
+// not the chest's foreground code (14/33) or its visual style.
+[[nodiscard]] constexpr ChestRewardPersistence chest_reward_persistence(
+    std::uint8_t base) noexcept {
+    switch (base) {
+    case 4:  // Gold key
+    case 5:  // Silver key
+    case 7:  // Full health
+    case 41: // Ordinary diamonds
+        return ChestRewardPersistence::ReopensOnLevelEntry;
+    case 2:  // Special collectible
+    case 40:
+    case 42:
+        return ChestRewardPersistence::RemovedOnLevelComplete;
+    case 6:  // Extra life
+    case 24:
+    case 26:
+    case 27:
+        return ChestRewardPersistence::RemovedImmediately;
+    case 51:
+    case 52:
+    case 53:
+        return ChestRewardPersistence::SavedImmediately;
+    default:
+        return ChestRewardPersistence::RemovedOnLevelComplete;
+    }
+}
+
+[[nodiscard]] constexpr bool chest_reward_reopens_on_level_entry(
+    std::uint8_t base) noexcept {
+    return chest_reward_persistence(base) ==
+        ChestRewardPersistence::ReopensOnLevelEntry;
+}
+
+[[nodiscard]] constexpr bool chest_reward_removes_marker_immediately(
+    std::uint8_t base) noexcept {
+    const auto persistence = chest_reward_persistence(base);
+    return persistence == ChestRewardPersistence::RemovedImmediately ||
+        persistence == ChestRewardPersistence::SavedImmediately;
+}
+
+[[nodiscard]] constexpr bool chest_reward_saves_immediately(
+    std::uint8_t base) noexcept {
+    return chest_reward_persistence(base) ==
+        ChestRewardPersistence::SavedImmediately;
+}
+
+// cGame.method_196() suppresses the base-2 special collectible while a chest
+// with trigger 14/33 is still in its closed/opening state (state <= 11).
+// This is deliberately narrower than hiding every object under a chest.
+[[nodiscard]] constexpr bool chest_hides_special_reward(
+    std::uint8_t base,
+    std::int32_t trigger) noexcept {
+    const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
+    const auto chest_state = trigger >> 8;
+    return base == 2 &&
+        (trigger_code == 14 || trigger_code == 33) && chest_state <= 11;
+}
+
+} // namespace dr
