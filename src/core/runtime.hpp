@@ -18,6 +18,8 @@
 
 namespace dr {
 
+class RuntimeTestAccess;
+
 class Runtime {
 public:
     explicit Runtime(std::filesystem::path resource_root);
@@ -41,21 +43,29 @@ public:
     [[nodiscard]] std::wstring status_text() const;
 
 private:
+    friend class RuntimeTestAccess;
+
     void handle_press(int vk_code);
     void handle_navigation(int direction);
     void navigate_world_map(int direction);
     void handle_action();
     void begin_confirmation(ConfirmationAction action, ScreenState return_screen);
     void execute_confirmation();
+    void enter_shop();
+    void refresh_shop_state();
+    void buy_shop_item();
     void enter_world(std::size_t world_index);
     void enter_level(std::size_t level_index);
     void load_active_level();
-    void process_gameplay_input();
-    [[nodiscard]] bool move_player(MoveDirection direction);
+    void process_gameplay_input(bool gated_before_step);
+    [[nodiscard]] bool gameplay_input_gated() const noexcept;
+    [[nodiscard]] bool move_player(MoveDirection direction, bool turn_requested);
     [[nodiscard]] std::optional<MoveDirection> held_move_direction() const noexcept;
     void set_player_animation(std::uint8_t animation);
+    void refresh_player_support();
+    void post_update_player_animation();
     void restore_checkpoint();
-    void restore_checkpoint_after_suicide();
+    void finish_checkpoint_restore();
     void play_level_theme();
     void sync_gameplay_frame();
     void play_gameplay_events(std::uint64_t now_ms);
@@ -88,9 +98,11 @@ private:
     std::optional<GameplaySession> gameplay_;
     double elapsed_seconds_ = 0.0;
     double gameplay_step_accumulator_ = 0.0;
-    std::uint64_t player_motion_until_tick_ = 0;
-    std::optional<MoveDirection> buffered_move_direction_;
-    std::uint8_t turn_motion_ticks_ = 0;
+    std::uint8_t input_turn_cooldown_ticks_ = 0;
+    bool no_keys_pressed_ = true;
+    bool gameplay_action_pending_ = false;
+    bool gameplay_suicide_pending_ = false;
+    bool player_has_support_ = true;
     std::size_t immediate_progress_applied_count_ = 0;
     std::size_t immediate_save_applied_count_ = 0;
 };

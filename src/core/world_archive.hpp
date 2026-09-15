@@ -10,11 +10,14 @@ namespace dr {
 
 struct WorldLevel final {
     std::uint8_t world_index = 0;
+    std::uint16_t archive_level_index = 0;
     std::uint16_t width = 0;
     std::uint16_t height = 0;
     std::vector<std::uint8_t> base_tiles;
     std::vector<std::int32_t> state_tiles;
     std::vector<std::int32_t> trigger_tiles;
+    // Runtime-generated environment cells such as the original f203e water grid.
+    std::vector<std::int32_t> environment_tiles;
 
     [[nodiscard]] std::size_t tile_count() const noexcept {
         return static_cast<std::size_t>(width) * static_cast<std::size_t>(height);

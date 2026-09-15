@@ -64,6 +64,15 @@ enum class GameplayTriggerLayer : std::uint8_t {
     AbovePlayer,
 };
 
+// cGame's cached background pass draws f120a values 80..254 through
+// f104a[42]. Values below 80 use the floor/object passes; 255 is empty.
+[[nodiscard]] constexpr int background_static_terrain_composition(
+    std::uint8_t base) noexcept {
+    return base >= 80 && base != 0xffu
+        ? static_cast<int>(base) - 80
+        : -1;
+}
+
 [[nodiscard]] constexpr GameplayTriggerLayer gameplay_trigger_layer(
     std::int32_t trigger) noexcept {
     if (trigger == -1) {

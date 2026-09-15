@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -12,15 +13,17 @@ namespace dr {
 namespace {
 
 constexpr std::uint8_t kEmpty = 0xff;
+constexpr std::int32_t kTileSize = 24;
 constexpr std::uint8_t kEntrance = 79;
 constexpr std::uint8_t kDiamond = 1;
 constexpr std::uint8_t kSpecialCollectible = 2;
 constexpr std::uint8_t kExitTrigger = 5;
+constexpr std::uint8_t kAutoWalkExitTrigger = 28;
 constexpr std::uint8_t kDoorTrigger = 7;
+constexpr std::uint8_t kStateGateTrigger = 3;
 constexpr std::array<std::uint8_t, 3> kDiggableTerrainFramesByWorld{8, 6, 7};
 constexpr std::int32_t kRuntimeDoorState = 0x10000;
 constexpr std::int32_t kCombatDoorState = 0x20000;
-constexpr std::uint8_t kHurtAnimationSteps = 5;
 constexpr std::uint8_t kObjectStep = 6;
 constexpr std::uint8_t kObjectActivityTicks = 24;
 constexpr std::uint8_t kObjectActivityWakeTicks = 48;
@@ -39,17 +42,29 @@ constexpr std::uint8_t kCommonEffectSteps = 10;
 constexpr std::uint8_t kCheckpointEffectSteps = 22;
 constexpr std::uint8_t kTerrainEffectSteps = 8;
 constexpr std::uint8_t kEnemyDeathEffectSteps = 14;
+constexpr std::uint8_t kToolImpactEffectSteps = 8;
 // gen0.f[3], animation 0 has durations 2+2+1+1+2+2+2 in the source asset.
 constexpr std::uint8_t kMineAnimationSteps = 12;
 constexpr std::uint8_t kHookStep = 6;
 constexpr std::uint8_t kHookMotionUnits = 18;
+constexpr std::uint8_t kHookSegmentStartActivityTicks = 30;
 constexpr std::uint8_t kUnlockCommitStep = 2;
-constexpr std::uint8_t kUnlockAnimationSteps = 12;
+constexpr std::uint8_t kUnlockAnimationSteps = 17;
 constexpr std::uint8_t kUpStrikeAnimationSteps = 11;
 constexpr std::uint8_t kHorizontalStrikeAnimationSteps = 12;
+constexpr std::uint8_t kVerticalBlockedStrikeAnimationSteps = 16;
+constexpr std::uint8_t kHorizontalBlockedStrikeAnimationSteps = 17;
 constexpr std::uint8_t kIceProjectileStep = 12;
 constexpr std::uint8_t kIceProjectileSpawnOffset = 18;
 constexpr std::uint8_t kIceProjectileImpactSteps = 14;
+constexpr std::uint8_t kPatrollerMotionUnits = 21;
+constexpr std::uint8_t kPatrollerMotionStep = 3;
+constexpr std::uint8_t kWallCrawlerMotionUnits = 18;
+constexpr std::uint8_t kWallCrawlerMotionStep = 5;
+constexpr std::int32_t kPatrollerStoredDirectionMask = 0x7000;
+constexpr std::int32_t kPatrollerTargetXMask = 0x00fe0000;
+constexpr std::int32_t kPatrollerTargetYMask = 0x7f000000;
+constexpr std::int32_t kMonkeyAnimationTickMask = 0x001fe000;
 constexpr std::uint32_t kFrozenAppearanceMask = 0x0fc00000u;
 constexpr std::uint32_t kFrozenOriginalBase43 = 0x10000000u;
 constexpr std::uint8_t kFrozenPlayerAppearance = 33;
@@ -64,30 +79,73 @@ constexpr std::pair<int, int> ice_direction_delta(std::uint8_t direction) noexce
     }
 }
 
+constexpr std::uint8_t opposite_direction(std::uint8_t direction) noexcept {
+    switch (direction) {
+    case 1: return 3;
+    case 2: return 4;
+    case 3: return 1;
+    case 4: return 2;
+    default: return 0;
+    }
+}
+
+constexpr std::uint8_t direction_code(MoveDirection direction) noexcept {
+    switch (direction) {
+    case MoveDirection::Up: return 1;
+    case MoveDirection::Right: return 2;
+    case MoveDirection::Down: return 3;
+    case MoveDirection::Left: return 4;
+    }
+    return 0;
+}
+
+constexpr MoveDirection move_direction(std::uint8_t direction) noexcept {
+    switch (direction) {
+    case 1: return MoveDirection::Up;
+    case 2: return MoveDirection::Right;
+    case 3: return MoveDirection::Down;
+    case 4: return MoveDirection::Left;
+    default: return MoveDirection::Up;
+    }
+}
+
+constexpr std::uint8_t monkey_animation_duration(std::uint8_t animation) noexcept {
+    constexpr std::array<std::uint8_t, 11> kDurations{
+        32, 32, 12, 12, 24, 24, 24, 24, 24, 24, 100};
+    return animation < kDurations.size() ? kDurations[animation] : 1;
+}
+
 constexpr std::uint8_t ice_wasp_animation_duration(std::uint8_t animation) noexcept {
     switch (animation) {
     case 0:
     case 1:
     case 2:
     case 3:
-        return 14;
+        return 28;
     case 4:
     case 5:
     case 6:
     case 7:
-        return 8;
+        return 16;
     case 8:
     case 9:
     case 15:
     case 16:
     case 17:
-        return 1;
+        return 2;
     case 10:
     case 11:
-        return 4;
+        return 8;
     default:
         return 1;
     }
+}
+
+constexpr std::uint8_t ice_wasp_projectile_tick(std::uint8_t animation) noexcept {
+    // gen3.f entry 7 animations 4..7 begin with a two-tick AFrame.
+    // cGame.method_312() fires at method_205(sprite, animation, 1), the end
+    // of that first AFrame, rather than at an arbitrary global tick.
+    return animation >= 4 && animation <= 7 ? 2 : 0;
 }
 
 bool is_contact_enemy(std::uint8_t base) noexcept {
@@ -98,7 +156,7 @@ bool is_crushable_enemy(std::uint8_t base) noexcept {
     // cGame.method_351() has one additional rock-only target (base 11).
     // It remains a solid tile for hero movement, so it must not be folded
     // into is_contact_enemy().
-    return base == 11 || is_contact_enemy(base);
+    return base == 11 || base == 16 || is_contact_enemy(base);
 }
 
 bool is_rock_support(std::uint8_t base) noexcept {
@@ -115,6 +173,19 @@ std::uint8_t diggable_terrain_frames(std::uint8_t world_index) noexcept {
     return kDiggableTerrainFramesByWorld[world_index];
 }
 
+std::uint8_t combat_gate_enemy_message(const WorldLevel& level) noexcept {
+    if (level.world_index == 0 && level.archive_level_index == 8) {
+        return 51;
+    }
+    if (level.world_index == 1 && level.archive_level_index == 9) {
+        return 52;
+    }
+    if (level.world_index == 2 && level.archive_level_index == 10) {
+        return 53;
+    }
+    return 56;
+}
+
 }  // namespace
 
 GameplaySession::GameplaySession(
@@ -128,6 +199,9 @@ GameplaySession::GameplaySession(
       tool_state_(tool_state),
       lives_(player_lives),
       play_door_transitions_(play_door_transitions) {
+    if (level_.environment_tiles.size() != level_.tile_count()) {
+        level_.environment_tiles.assign(level_.tile_count(), 0);
+    }
     health_ = max_health_;
     normalize_loaded_level();
     initialize_combat_gates();
@@ -135,6 +209,18 @@ GameplaySession::GameplaySession(
     rebuild_linked_door_states();
     object_motions_.assign(level_.tile_count(), {});
     object_activity_ticks_.assign(level_.tile_count(), 0);
+    if (is_angkor_boss() && level_.width == 35 && level_.height == 14) {
+        // cGame.loadLevelData() selects special type 4 for w0/l8 and
+        // initializes field_180=0, field_182=3, field_183=0.
+        angkor_boss_.active = true;
+        angkor_boss_.health = 3;
+        angkor_boss_.phase = 0;
+        angkor_boss_.animation = 0;
+        angkor_boss_.anchor_x = 10 * kTileSize;
+        // method_186() uses var4=-1000 in phases 0 and 6, so the b0.f
+        // sprite begins 1000 pixels below its arena anchor.
+        angkor_boss_.anchor_y = 1256;
+    }
     // cGame.method_296() starts field_336 at zero and enables it per object
     // type. Keep the initialization table explicit instead of waking every
     // map cell, because method_304 uses this timer as its dispatch gate.
@@ -148,6 +234,7 @@ GameplaySession::GameplaySession(
         case 6:
         case 7:
         case 8:
+        case 9:
         case 11:
         case 19:
         case 22:
@@ -202,12 +289,17 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     if (dead_) {
         return MoveResult::Died;
     }
+    if (hurt_ticks_ > 0 || burn_ticks_ > 0 || death_ticks_ > 0 || suicide_ticks_ > 0 ||
+        health_ == 0) {
+        return MoveResult::Blocked;
+    }
     push_attempted_ = false;
     if (player_frozen_) {
         consume_freeze_input(direction);
         return MoveResult::Moved;
     }
-    if (entering_ || exiting_ || chest_tile_ || action_active_) {
+    if (entering_ || exiting_ || combat_gate_cutscene_phase_ != 0 ||
+        chest_tile_ || treasure_completion_ticks_ || action_active_) {
         return MoveResult::Moved;
     }
 
@@ -232,31 +324,50 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     const auto target_index = index(static_cast<std::uint16_t>(target_x),
                                     static_cast<std::uint16_t>(target_y));
     const auto target_base = level_.base_tiles[target_index];
-    if (is_contact_enemy(target_base)) {
-        // The handset collision loop lets the hero pass through a creature
-        // during the post-hit invulnerability window. The creature remains in
-        // the map; only the hero's collision is temporarily non-solid.
-        if (invulnerability_ticks_ > 0 ||
-            !enemy_contact_damage_active(
-                target_base,
-                level_.state_tiles[target_index])) {
-            player_x_ = static_cast<std::uint16_t>(target_x);
-            player_y_ = static_cast<std::uint16_t>(target_y);
-            player_motion_ticks_ = 18;
-            player_motion_started_tick_ = world_ticks_ + 1;
-            player_motion_direction_ = direction;
-            wake_object_physics_near(source_x, source_y);
-            wake_object_physics_near(player_x_, player_y_);
-            return MoveResult::Moved;
-        }
-        if (enemy_contact_damage_active(
-                target_base,
-                level_.state_tiles[target_index])) {
-            return apply_damage(1) ? MoveResult::Died : MoveResult::Damaged;
-        }
+    const auto target_trigger_value = level_.trigger_tiles[target_index];
+    const auto target_trigger = static_cast<std::uint8_t>(target_trigger_value & 0xff);
+    // Java aBoolean() lets foreground-3 states below 3 continue into the
+    // player-layer switch, but state 3 and above skip that switch and block.
+    if (target_trigger == kStateGateTrigger && (target_trigger_value >> 8) >= 3) {
         return MoveResult::Blocked;
     }
-    if (is_pushable(target_base)) {
+    // Java aBoolean() handles a closed foreground-7 door before dispatching
+    // the player layer. Keep that gate ahead of enemy entry and pushing too;
+    // otherwise a rock or dynamic enemy can bypass the closed door.
+    if (is_closed_door(target_x, target_y)) {
+        return MoveResult::Blocked;
+    }
+    if (target_base == 46 || target_base == 49) {
+        // Java aBoolean() blocks player-layer 49 explicitly; base 46 reaches
+        // the same blocked result through its default branch. Their object
+        // dispatch and hazard collision paths remain separate from entry.
+        return MoveResult::Blocked;
+    }
+    if (target_base == 19 || target_base == 43 || target_base == 45) {
+        // cGame.method_288() enters these dynamic enemy tiles. Contact is
+        // resolved by the following method_304() object-dispatch frame, not
+        // by the input method before the player changes tiles. This is what
+        // permits a player to cross an enemy during the hurt invulnerability
+        // window and keeps stunned enemies non-solid.
+        player_x_ = static_cast<std::uint16_t>(target_x);
+        player_y_ = static_cast<std::uint16_t>(target_y);
+        player_motion_ticks_ = 18;
+        player_motion_started_tick_ = world_ticks_ + 1;
+        player_motion_direction_ = direction;
+        crush_ticks_ = 0;
+        crush_timeout_ticks_ = kCrushTimeoutSteps;
+        crush_pressure_active_ = false;
+        wake_object_physics_near(source_x, source_y);
+        wake_object_physics_near(player_x_, player_y_);
+        return MoveResult::Moved;
+    }
+    if (target_base == 48) {
+        pushed = try_push_two_cell_ice_object(target_x, target_y, dx, dy);
+        if (!pushed) {
+            push_attempted_ = dx != 0;
+            return MoveResult::Blocked;
+        }
+    } else if (is_pushable(target_base)) {
         pushed = try_push(target_x, target_y, dx, dy);
         if (!pushed) {
             push_attempted_ = dx != 0;
@@ -276,16 +387,35 @@ MoveResult GameplaySession::move(MoveDirection direction) {
             (level_.state_tiles[index(
                 static_cast<std::uint16_t>(target_x),
                 static_cast<std::uint16_t>(target_y + 1))] & 7) == 3;
-        if (!can_enter(target_x, target_y) || below_target_is_falling_rock) {
+        // Java's empty-target branch also rejects the cell immediately next
+        // to an extended retractable spike before committing the move. The
+        // original stores the slow and fast extension as two global timers,
+        // so reproduce that predicate instead of using rendered occupancy.
+        const auto target_blocked_by_retractable_spike =
+            target_base == kEmpty &&
+            retractable_spike_blocks_player_entry(target_x, target_y);
+        if (!can_enter(target_x, target_y) ||
+            below_target_is_falling_rock ||
+            target_blocked_by_retractable_spike) {
+            // The original method_288 keeps the hero in place but carries the
+            // horizontal push bit through to the push animation when a
+            // falling rock owns the landing cell below the empty target.
+            if (below_target_is_falling_rock) {
+                push_attempted_ = true;
+            }
             return MoveResult::Blocked;
         }
     }
 
     player_x_ = static_cast<std::uint16_t>(target_x);
     player_y_ = static_cast<std::uint16_t>(target_y);
+    player_turning_ = false;
     player_motion_ticks_ = 18;
     player_motion_started_tick_ = world_ticks_ + 1;
     player_motion_direction_ = direction;
+    crush_ticks_ = 0;
+    crush_timeout_ticks_ = kCrushTimeoutSteps;
+    crush_pressure_active_ = false;
     // Leaving a tile can uncover the support/roll side of a boulder. The
     // handset wakes the old and new player neighborhoods for that transition;
     // waking only the destination leaves an upper rock dormant one tile behind.
@@ -308,12 +438,14 @@ MoveResult GameplaySession::move(MoveDirection direction) {
             chest_reward_collected_ = false;
             chest_displaying_reward_ = false;
             chest_reward_base_.reset();
+            chest_reward_amount_ = 0;
         }
     } else {
         collected = collect_at_player();
     }
-    if ((level_.trigger_tiles[player_tile] & 0xff) == 26) {
-        activate_combat_gate(player_tile);
+    if (is_angkor_level5() &&
+        (level_.trigger_tiles[player_tile] & 0xff) == 1) {
+        trigger_angkor_level5_line(player_tile);
     }
     const auto player_trigger_after_move = level_.trigger_tiles[player_tile];
     if ((player_trigger_after_move & 0xff) == 4) {
@@ -324,11 +456,16 @@ MoveResult GameplaySession::move(MoveDirection direction) {
             capture_checkpoint();
         }
     }
-    if ((level_.trigger_tiles[player_tile] & 0xff) == kExitTrigger) {
+    const auto exit_trigger = static_cast<std::uint8_t>(
+        level_.trigger_tiles[player_tile] & 0xff);
+    if (exit_trigger == kExitTrigger || exit_trigger == kAutoWalkExitTrigger) {
         if (!play_door_transitions_) {
             completed_ = true;
             return MoveResult::Completed;
         }
+        // Java case 28 sets xBoolean just like case 5. The update loop then
+        // owns the player's direction until the hero leaves the stage; the
+        // existing transition state provides the same input lock here.
         begin_exit(player_tile);
         return MoveResult::Moved;
     }
@@ -343,7 +480,10 @@ bool GameplaySession::activate(MoveDirection direction) {
         consume_freeze_input(std::nullopt);
         return true;
     }
-    if (completed_ || dead_ || entering_ || exiting_ || chest_tile_ ||
+    if (completed_ || dead_ || hurt_ticks_ > 0 || burn_ticks_ > 0 || death_ticks_ > 0 ||
+        suicide_ticks_ > 0 ||
+        health_ == 0 || entering_ || exiting_ || combat_gate_cutscene_phase_ != 0 ||
+        chest_tile_ || treasure_completion_ticks_ ||
         player_motion_ticks_ > 0 || action_active_) {
         return false;
     }
@@ -353,22 +493,7 @@ bool GameplaySession::activate(MoveDirection direction) {
         if (tool_state_ == 0) {
             return false;
         }
-        if (tool_state_ >= 2) {
-            if (const auto hook_direction = find_hook_direction(direction)) {
-                begin_hook(*hook_direction);
-                return true;
-            }
-        }
-        const auto strike_direction = find_strike_enemy_direction(direction);
-        action_kind_ = ActionKind::Strike;
-        action_active_ = true;
-        action_hit_applied_ = false;
-        action_ticks_ = 0;
-        action_direction_ = strike_direction.value_or(direction);
-        action_animation_ = action_direction_ == MoveDirection::Up ? 13u :
-            action_direction_ == MoveDirection::Right ? 14u :
-            action_direction_ == MoveDirection::Down ? 15u : 16u;
-        return true;
+        return begin_tool_action(direction);
     }
     restore_checkpoint_with_effect();
     pending_events_.push_back(GameplayEvent::Checkpoint);
@@ -388,27 +513,79 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
     }
     current_time_ms_ = now_ms;
     ++world_ticks_;
+    crush_timeout_returned_this_step_ = false;
+    player_animation_gated_this_step_ =
+        hurt_ticks_ > 0 || burn_ticks_ > 0 || death_ticks_ > 0 ||
+        suicide_ticks_ > 0 || entering_ || exiting_ || player_frozen_ ||
+        combat_gate_cutscene_phase_ != 0 || chest_tile_.has_value() ||
+        action_active_;
+    if (crush_pressure_active_ && crush_timeout_ticks_ > 0) {
+        --crush_timeout_ticks_;
+    }
+    if (combat_gate_message_ticks_ > 0) {
+        --combat_gate_message_ticks_;
+    }
     advance_effects();
     static_cast<void>(step_linked_doors());
-    if (invulnerability_ticks_ > 0) {
+    if (treasure_completion_ticks_) {
+        ++*treasure_completion_ticks_;
+        if (*treasure_completion_ticks_ > 140) {
+            completed_ = true;
+            return MoveResult::Completed;
+        }
+    }
+    const bool burn_was_active = burn_ticks_ > 0;
+    const bool hurt_was_active = hurt_ticks_ > 0;
+    bool death_started_this_step = false;
+    if (burn_was_active) {
+        --burn_ticks_;
+        if (burn_ticks_ == 0) {
+            if (health_ == 0) {
+                death_ticks_ = kDeathTransitionSteps;
+                death_started_this_step = true;
+                pending_events_.push_back(GameplayEvent::HeroDeath);
+            } else {
+                invulnerability_ticks_ = kDamageInvulnerabilitySteps;
+            }
+        }
+    } else if (hurt_was_active) {
+        --hurt_ticks_;
+        invulnerability_ticks_ = kDamageInvulnerabilitySteps;
+        if (hurt_ticks_ == 0 && health_ == 0) {
+            death_ticks_ = kDeathTransitionSteps;
+            death_started_this_step = true;
+            pending_events_.push_back(GameplayEvent::HeroDeath);
+        }
+    } else if (invulnerability_ticks_ > 0) {
         --invulnerability_ticks_;
     }
-    if (hurt_ticks_ > 0) {
-        --hurt_ticks_;
+    if (death_ticks_ > 0 && !death_started_this_step) {
+        --death_ticks_;
+        if (death_ticks_ == 0) {
+            return finish_player_death();
+        }
+    }
+    if (suicide_ticks_ > 0) {
+        --suicide_ticks_;
+        if (suicide_ticks_ == 0) {
+            return finish_player_death();
+        }
     }
     if (entering_ || exiting_) {
         return step_transition();
     }
-    if (player_motion_ticks_ <= 6) {
-        static_cast<void>(try_unlock_adjacent_lock());
-    }
     const auto advance_player_motion = [this]() {
         if (player_motion_ticks_ == 0) {
             player_motion_started_tick_.reset();
+            player_turning_ = false;
             return;
         }
+        // A hit can start knockback from inside the same world scan. In that
+        // case the scheduled start is one tick ahead and must not be consumed
+        // by the tail of the current frame. Input-driven movement schedules
+        // the same boundary at the beginning of the next frame.
         if (player_motion_started_tick_ &&
-            *player_motion_started_tick_ == world_ticks_) {
+            *player_motion_started_tick_ >= world_ticks_) {
             player_motion_started_tick_.reset();
             return;
         }
@@ -416,46 +593,78 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
             player_motion_ticks_ > 6 ? player_motion_ticks_ - 6 : 0);
         if (player_motion_ticks_ == 0) {
             player_motion_started_tick_.reset();
+            player_turning_ = false;
         }
     };
-    if (action_active_) {
-        const auto action_was_hook = action_kind_ == ActionKind::Hook;
-        static_cast<void>(step_action());
-        // cGame.method_263() finishes the pull and clears its hook state at
-        // the end of this frame. The ordinary map scan starts on the next
-        // 20 Hz frame, so a freshly pulled boulder cannot roll again here.
-        if (!action_was_hook || action_active_) {
-            static_cast<void>(settle_world());
+    if (combat_gate_cutscene_phase_ != 0) {
+        // Target i.aO() keeps scanning nearby map objects while i.aN()
+        // advances the combat-gate camera later in the same frame.
+        static_cast<void>(settle_world());
+        if (crush_timeout_returned_this_step_) {
+            return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
         advance_player_motion();
+        const auto result = step_combat_gate_cutscene();
+        return dead_ ? MoveResult::Died : result;
+    }
+    if (player_motion_ticks_ <= 6) {
+        static_cast<void>(try_unlock_adjacent_lock());
+    }
+    if (action_active_) {
+        static_cast<void>(step_action());
+        // cGame.method_263() is followed by method_304() in the same update,
+        // including the frame that finishes the hook pull. Do not defer the
+        // freshly transferred boulder's falling scan to the next tick.
+        static_cast<void>(settle_world());
+        if (crush_timeout_returned_this_step_) {
+            return dead_ ? MoveResult::Died : MoveResult::Moved;
+        }
+        advance_player_motion();
+        if (combat_gate_cutscene_phase_ != 0) {
+            const auto result = step_combat_gate_cutscene();
+            return dead_ ? MoveResult::Died : result;
+        }
         return dead_ ? MoveResult::Died : MoveResult::Moved;
     }
     if (chest_tile_) {
         const auto collected = step_chest();
         static_cast<void>(settle_world());
+        if (crush_timeout_returned_this_step_) {
+            return dead_ ? MoveResult::Died : MoveResult::Moved;
+        }
         advance_player_motion();
+        if (combat_gate_cutscene_phase_ != 0) {
+            const auto result = step_combat_gate_cutscene();
+            return dead_ ? MoveResult::Died : result;
+        }
         if (dead_) {
             return MoveResult::Died;
         }
         return collected ? MoveResult::Collected : MoveResult::Moved;
     }
     static_cast<void>(settle_world());
+    if (crush_timeout_returned_this_step_) {
+        return dead_ ? MoveResult::Died : MoveResult::Moved;
+    }
     advance_player_motion();
+    if (combat_gate_cutscene_phase_ != 0) {
+        const auto result = step_combat_gate_cutscene();
+        return dead_ ? MoveResult::Died : result;
+    }
     return dead_ ? MoveResult::Died : MoveResult::Moved;
 }
 
-void GameplaySession::suicide() {
-    if (dead_ || completed_) {
-        return;
+bool GameplaySession::suicide() {
+    if (dead_ || completed_ || health_ == 0 || hurt_ticks_ > 0 || burn_ticks_ > 0 ||
+        death_ticks_ > 0 || suicide_ticks_ > 0 || crush_ticks_ > 0 ||
+        player_frozen_ || entering_ || exiting_ || combat_gate_cutscene_phase_ != 0 ||
+        chest_tile_ || treasure_completion_ticks_ ||
+        player_motion_ticks_ > 0 || action_active_) {
+        return false;
     }
-    health_ = 0;
-    hurt_ticks_ = kHurtAnimationSteps;
-    invulnerability_ticks_ = 0;
-    pending_events_.push_back(GameplayEvent::HeroHurt);
-    dead_ = true;
-    if (lives_ > 0) {
-        --lives_;
-    }
+    suicide_ticks_ = kSuicideAnimationSteps;
+    pending_events_.push_back(GameplayEvent::HeroDeath);
+    return true;
 }
 
 void GameplaySession::restore_checkpoint() {
@@ -481,13 +690,48 @@ void GameplaySession::restore_checkpoint() {
     color_switch_direction_ = checkpoint_color_switch_direction_;
     combat_gate_remaining_ = checkpoint_combat_gate_remaining_;
     active_combat_gate_ = checkpoint_active_combat_gate_;
+    combat_gate_cutscene_target_x_ = -1;
+    combat_gate_cutscene_target_y_ = -1;
+    combat_gate_cutscene_phase_ = 0;
+    combat_gate_cutscene_delay_ = 0;
+    combat_gate_message_text_ = 57;
+    combat_gate_message_ticks_ = 0;
+    combat_camera_focus_x_ = static_cast<std::int32_t>(player_x_) * kTileSize;
+    combat_camera_focus_y_ = static_cast<std::int32_t>(player_y_) * kTileSize;
+    combat_camera_target_x_ = combat_camera_focus_x_;
+    combat_camera_target_y_ = combat_camera_focus_y_;
+    angkor_level5_stage_ = checkpoint_angkor_level5_stage_;
+    angkor_level5_fire_line_ = checkpoint_angkor_level5_fire_line_;
+    angkor_level5_flash_ticks_ = 0;
+    angkor_level5_pillar_animation_ = 0;
+    angkor_level5_pillar_animation_tick_ = 0;
+    angkor_level5_fire_animation_ = 2;
+    angkor_level5_fire_animation_tick_ = 0;
+    angkor_boss_ = checkpoint_angkor_boss_;
+    if (is_angkor_level5() && in_bounds(18, 63)) {
+        // cGame.method_347() removes the pressure boulder when restoring a
+        // checkpoint, so the trigger cannot immediately restart the chase.
+        const auto pressure_tile = index(18, 63);
+        level_.base_tiles[pressure_tile] = kEmpty;
+        level_.state_tiles[pressure_tile] = -1;
+        object_motions_[pressure_tile] = {};
+        object_activity_ticks_[pressure_tile] = 0;
+    }
     color_switch_advanced_tick_ = world_ticks_;
     health_ = max_health_;
     invulnerability_ticks_ = 0;
     hurt_ticks_ = 0;
+    burn_ticks_ = 0;
+    death_ticks_ = 0;
+    suicide_ticks_ = 0;
     crush_ticks_ = 0;
+    crush_timeout_ticks_ = kCrushTimeoutSteps;
+    crush_pressure_active_ = false;
+    player_animation_gated_this_step_ = false;
+    crush_timeout_returned_this_step_ = false;
     player_motion_ticks_ = 0;
     player_motion_started_tick_.reset();
+    player_turning_ = false;
     player_frozen_ = false;
     freeze_inputs_remaining_ = 0;
     freeze_offset_x_ = 0;
@@ -500,6 +744,8 @@ void GameplaySession::restore_checkpoint() {
     chest_reward_collected_ = false;
     chest_displaying_reward_ = false;
     chest_reward_base_.reset();
+    chest_reward_amount_ = 0;
+    treasure_completion_ticks_.reset();
     last_chest_search_end_ms_.reset();
     action_active_ = false;
     action_kind_ = ActionKind::None;
@@ -625,6 +871,18 @@ std::uint8_t GameplaySession::hurt_ticks() const noexcept {
     return hurt_ticks_;
 }
 
+std::uint8_t GameplaySession::burn_ticks() const noexcept {
+    return burn_ticks_;
+}
+
+std::uint8_t GameplaySession::death_ticks() const noexcept {
+    return death_ticks_;
+}
+
+std::uint8_t GameplaySession::suicide_ticks() const noexcept {
+    return suicide_ticks_;
+}
+
 std::uint8_t GameplaySession::crush_ticks() const noexcept {
     return crush_ticks_;
 }
@@ -633,8 +891,32 @@ std::uint8_t GameplaySession::player_motion_ticks() const noexcept {
     return player_motion_ticks_;
 }
 
+bool GameplaySession::player_turning() const noexcept {
+    return player_turning_;
+}
+
 MoveDirection GameplaySession::player_motion_direction() const noexcept {
     return player_motion_direction_;
+}
+
+void GameplaySession::begin_player_turn(MoveDirection direction) {
+    player_motion_direction_ = direction;
+    player_motion_ticks_ = 18;
+    player_motion_started_tick_ = world_ticks_ + 1;
+    player_turning_ = true;
+}
+
+void GameplaySession::mark_player_input_committed_after_world_step() noexcept {
+    if (player_motion_started_tick_ &&
+        *player_motion_started_tick_ == world_ticks_ + 1) {
+        *player_motion_started_tick_ = world_ticks_;
+    }
+}
+
+void GameplaySession::reset_push_hold_counter() noexcept {
+    // Source aXInt is reset by UVoid's no-direction branch. A push is
+    // accepted only after aBoolean() has decremented 6 through -1.
+    push_hold_counter_ = 6;
 }
 
 bool GameplaySession::push_attempted() const noexcept {
@@ -710,6 +992,10 @@ std::optional<std::uint8_t> GameplaySession::chest_reward_base() const noexcept 
     return chest_reward_base_;
 }
 
+std::uint16_t GameplaySession::chest_reward_amount() const noexcept {
+    return chest_reward_amount_;
+}
+
 bool GameplaySession::entering() const noexcept {
     return entering_;
 }
@@ -754,6 +1040,41 @@ std::int8_t GameplaySession::color_switch_direction() const noexcept {
     return color_switch_direction_;
 }
 
+bool GameplaySession::combat_gate_cutscene_active() const noexcept {
+    return combat_gate_cutscene_phase_ != 0;
+}
+
+std::int32_t GameplaySession::combat_camera_focus_x() const noexcept {
+    return combat_camera_focus_x_;
+}
+
+std::int32_t GameplaySession::combat_camera_focus_y() const noexcept {
+    return combat_camera_focus_y_;
+}
+
+std::uint8_t GameplaySession::combat_gate_message_text() const noexcept {
+    return combat_gate_message_text_;
+}
+
+std::uint8_t GameplaySession::combat_gate_message_ticks() const noexcept {
+    return combat_gate_message_ticks_;
+}
+
+AngkorLevel5State GameplaySession::angkor_level5_state() const noexcept {
+    return AngkorLevel5State{
+        is_angkor_level5(),
+        angkor_level5_stage_,
+        angkor_level5_fire_line_,
+        angkor_level5_pillar_animation_,
+        angkor_level5_pillar_animation_tick_,
+        angkor_level5_fire_animation_,
+        angkor_level5_flash_ticks_};
+}
+
+AngkorBossState GameplaySession::angkor_boss_state() const noexcept {
+    return angkor_boss_;
+}
+
 std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     constexpr std::uint64_t offset = 1469598103934665603ull;
     constexpr std::uint64_t prime = 1099511628211ull;
@@ -761,6 +1082,13 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     const auto mix = [&hash](std::uint8_t value) {
         hash ^= value;
         hash *= prime;
+    };
+    const auto mix_int32 = [&mix](std::int32_t value) {
+        const auto bits = static_cast<std::uint32_t>(value);
+        mix(static_cast<std::uint8_t>(bits));
+        mix(static_cast<std::uint8_t>(bits >> 8u));
+        mix(static_cast<std::uint8_t>(bits >> 16u));
+        mix(static_cast<std::uint8_t>(bits >> 24u));
     };
     mix(static_cast<std::uint8_t>(player_x_));
     mix(static_cast<std::uint8_t>(player_x_ >> 8));
@@ -784,8 +1112,15 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(level_.world_index);
     mix(invulnerability_ticks_);
     mix(hurt_ticks_);
+    mix(burn_ticks_);
+    mix(death_ticks_);
+    mix(suicide_ticks_);
     mix(crush_ticks_);
+    mix(crush_timeout_ticks_);
+    mix(static_cast<std::uint8_t>(crush_pressure_active_));
     mix(player_motion_ticks_);
+    mix(static_cast<std::uint8_t>(player_turning_));
+    mix_int32(push_hold_counter_);
     const auto motion_start_delta = player_motion_started_tick_
         ? static_cast<std::uint8_t>(
             *player_motion_started_tick_ >= world_ticks_
@@ -805,6 +1140,11 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(chest_ticks_);
     mix(chest_search_animation_);
     mix(chest_reward_base_.value_or(kEmpty));
+    mix(static_cast<std::uint8_t>(chest_reward_amount_));
+    mix(static_cast<std::uint8_t>(chest_reward_amount_ >> 8u));
+    mix(static_cast<std::uint8_t>(treasure_completion_ticks_.has_value()));
+    mix(static_cast<std::uint8_t>(treasure_completion_ticks_.value_or(0)));
+    mix(static_cast<std::uint8_t>(treasure_completion_ticks_.value_or(0) >> 8u));
     mix(static_cast<std::uint8_t>(action_active_));
     mix(static_cast<std::uint8_t>(action_kind_));
     mix(static_cast<std::uint8_t>(action_hit_applied_));
@@ -813,8 +1153,21 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(static_cast<std::uint8_t>(action_direction_));
     mix(static_cast<std::uint8_t>(unlock_tile_.value_or(level_.tile_count())));
     mix(static_cast<std::uint8_t>(active_combat_gate_));
+    mix(static_cast<std::uint8_t>(combat_gate_cutscene_target_x_));
+    mix(static_cast<std::uint8_t>(combat_gate_cutscene_target_y_));
+    mix(combat_gate_cutscene_phase_);
+    mix(combat_gate_cutscene_delay_);
+    mix(combat_gate_message_text_);
+    mix(combat_gate_message_ticks_);
+    mix_int32(combat_camera_focus_x_);
+    mix_int32(combat_camera_focus_y_);
+    mix_int32(combat_camera_target_x_);
+    mix_int32(combat_camera_target_y_);
     for (const auto remaining : combat_gate_remaining_) {
         mix(remaining);
+    }
+    for (const auto text : combat_gate_message_text_by_group_) {
+        mix(text);
     }
     mix(static_cast<std::uint8_t>(hook_phase_));
     mix(static_cast<std::uint8_t>(hook_tip_x_));
@@ -833,6 +1186,35 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(static_cast<std::uint8_t>(world_ticks_ % 90));
     mix(color_switch_progress_);
     mix(static_cast<std::uint8_t>(color_switch_direction_));
+    mix(angkor_level5_stage_);
+    mix(static_cast<std::uint8_t>(angkor_level5_fire_line_));
+    mix(static_cast<std::uint8_t>(angkor_level5_fire_line_ >> 8));
+    mix(angkor_level5_pillar_animation_);
+    mix(static_cast<std::uint8_t>(angkor_level5_pillar_animation_tick_));
+    mix(static_cast<std::uint8_t>(angkor_level5_pillar_animation_tick_ >> 8));
+    mix(angkor_level5_fire_animation_);
+    mix(static_cast<std::uint8_t>(angkor_level5_flash_ticks_));
+    mix(static_cast<std::uint8_t>(angkor_level5_flash_ticks_ >> 8));
+    mix(static_cast<std::uint8_t>(angkor_boss_.active));
+    mix(static_cast<std::uint8_t>(angkor_boss_.defeated));
+    mix(angkor_boss_.phase);
+    const auto boss_phase_ticks = static_cast<std::uint16_t>(
+        angkor_boss_.phase_ticks);
+    mix(static_cast<std::uint8_t>(boss_phase_ticks));
+    mix(static_cast<std::uint8_t>(boss_phase_ticks >> 8));
+    mix(angkor_boss_.health);
+    mix(angkor_boss_.lane);
+    mix(angkor_boss_.animation);
+    mix(static_cast<std::uint8_t>(angkor_boss_.animation_tick));
+    mix(static_cast<std::uint8_t>(angkor_boss_.animation_tick >> 8));
+    mix(static_cast<std::uint8_t>(angkor_boss_.attack_ticks));
+    mix(angkor_boss_.damage_phase);
+    mix(static_cast<std::uint8_t>(angkor_boss_.auxiliary_active));
+    mix(angkor_boss_.auxiliary_animation);
+    mix(static_cast<std::uint8_t>(angkor_boss_.auxiliary_animation_tick));
+    mix(static_cast<std::uint8_t>(angkor_boss_.auxiliary_animation_tick >> 8));
+    mix(static_cast<std::uint8_t>(angkor_boss_.attack_locked));
+    mix(static_cast<std::uint8_t>(angkor_boss_.attack_active));
     mix(static_cast<std::uint8_t>(entering_));
     mix(static_cast<std::uint8_t>(exiting_));
     for (const auto value : level_.base_tiles) {
@@ -1171,54 +1553,656 @@ void GameplaySession::set_linked_lock_animation(
 }
 
 bool GameplaySession::try_push(int x, int y, int dx, int dy) {
-    if (dx == 0 || dy != 0) {
-        return false;
-    }
     // A handset push is committed only while the hero is standing still.
     // Keeping this guard in the session as well as Runtime prevents direct
     // callers from chaining a second push through the first motion frame.
     if (player_motion_ticks_ > 0) {
         return false;
     }
+    // Java aBoolean() decrements aXInt for every contact with player-layer
+    // 0/8/9/47. Ordinary play resets it to 6 on an idle no-direction frame,
+    // so six attempts only brace against the object and the seventh can push.
+    --push_hold_counter_;
+    if (push_hold_counter_ >= 0 || dx == 0 || dy != 0) {
+        return false;
+    }
     const auto source = index(
         static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    if (object_motions_[source].progress > 0) {
-        return false;
-    }
-
-    // The handset spends six input ticks preparing a push. An unsupported
-    // rock begins falling during that delay, so it cannot be pushed through
-    // the air on the next input. This port commits discrete moves, therefore
-    // the equivalent support check has to happen here.
     const auto support_y = y + 1;
-    if (!in_bounds(x, support_y)) {
-        return false;
-    }
-    const auto support = index(
-        static_cast<std::uint16_t>(x),
-        static_cast<std::uint16_t>(support_y));
-    if (level_.base_tiles[support] == kEmpty && !is_closed_door(x, support_y)) {
-        return false;
-    }
-    if (is_contact_enemy(level_.base_tiles[support]) &&
-        (level_.trigger_tiles[support] & 0xff) != 35) {
-        return false;
+    if (in_bounds(x, support_y)) {
+        const auto support = index(
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(support_y));
+        // cGame.method_288() only rejects the special moving-enemy support
+        // case. It does not require a non-empty support tile below the rock;
+        // the ordinary falling dispatcher resolves that state on its own.
+        if (is_contact_enemy(level_.base_tiles[support]) &&
+            (level_.trigger_tiles[support] & 0xff) != 35) {
+            return false;
+        }
     }
     const int destination_x = x + dx;
     const int destination_y = y + dy;
-    if (!can_accept_object(destination_x, destination_y) ||
+    if (!in_bounds(destination_x, destination_y)) {
+        return false;
+    }
+    const auto destination = index(
+        static_cast<std::uint16_t>(destination_x),
+        static_cast<std::uint16_t>(destination_y));
+    const auto destination_trigger_value = level_.trigger_tiles[destination];
+    const auto destination_trigger = static_cast<std::uint8_t>(
+        destination_trigger_value & 0xff);
+    // Java aBoolean() applies this extra foreground-7 check only to the
+    // two-cell rock destination. It is separate from eBoolean(), whose
+    // trigger exclusion list intentionally does not include code 7.
+    const bool destination_foreground_door_closed =
+        destination_trigger == kDoorTrigger &&
+        ((destination_trigger_value >> 8) & 0xf0) == 0;
+    const bool destination_accepts_push =
+        level_.base_tiles[destination] == kEmpty &&
+        destination_trigger != 14 && destination_trigger != 33 &&
+        destination_trigger != 5 && destination_trigger != 28 &&
+        !destination_foreground_door_closed;
+    if (!destination_accepts_push ||
         (static_cast<std::uint16_t>(destination_x) == player_x_ &&
          static_cast<std::uint16_t>(destination_y) == player_y_)) {
         return false;
     }
-    const auto destination = index(static_cast<std::uint16_t>(destination_x),
-                                   static_cast<std::uint16_t>(destination_y));
     move_object(
         source,
         destination,
         dx < 0 ? ObjectMotionPhase::PushedLeft : ObjectMotionPhase::PushedRight,
         18);
     return true;
+}
+
+bool GameplaySession::try_push_two_cell_ice_object(
+    int x,
+    int y,
+    int dx,
+    int dy) {
+    // Java aBoolean()'s player-layer 48 branch moves the complete vertical
+    // pair, rather than treating the adjacent cell as an ordinary wall.
+    if (player_motion_ticks_ > 0) {
+        return false;
+    }
+    --push_hold_counter_;
+    if (push_hold_counter_ >= 0 || dx == 0 || dy != 0) {
+        return false;
+    }
+
+    const auto target = index(
+        static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
+    const bool target_is_upper = (level_.state_tiles[target] & 8) != 0;
+    const int first_offset = target_is_upper ? 0 : -1;
+    const int second_offset = target_is_upper ? 1 : 0;
+    const int destination_x = x + dx * 2;
+    if (!in_bounds(destination_x, y + first_offset) ||
+        !in_bounds(destination_x, y + second_offset) ||
+        !in_bounds(x, y + second_offset + 1)) {
+        return false;
+    }
+
+    const auto source_first = index(
+        static_cast<std::uint16_t>(x),
+        static_cast<std::uint16_t>(y + first_offset));
+    const auto source_second = index(
+        static_cast<std::uint16_t>(x),
+        static_cast<std::uint16_t>(y + second_offset));
+    const auto destination_first = index(
+        static_cast<std::uint16_t>(destination_x),
+        static_cast<std::uint16_t>(y + first_offset));
+    const auto destination_second = index(
+        static_cast<std::uint16_t>(destination_x),
+        static_cast<std::uint16_t>(y + second_offset));
+    const auto support = index(
+        static_cast<std::uint16_t>(x),
+        static_cast<std::uint16_t>(y + second_offset + 1));
+    // The source checks both destination player-layer cells and requires a
+    // non-empty cell beneath the pair before committing the transfer.
+    if (level_.base_tiles[source_first] != 48 ||
+        level_.base_tiles[source_second] != 48 ||
+        level_.base_tiles[destination_first] != kEmpty ||
+        level_.base_tiles[destination_second] != kEmpty ||
+        level_.base_tiles[support] == kEmpty) {
+        return false;
+    }
+
+    const auto first_state = level_.state_tiles[source_first];
+    const auto second_state = level_.state_tiles[source_second];
+    const auto emitter = static_cast<std::size_t>(
+        static_cast<std::uint32_t>(first_state) >> 24u);
+    if (emitter < ice_beams_.size()) {
+        // The upper half carries the emitter index. Clear the old beam before
+        // rebuilding it from the pair's new upper cell below.
+        ice_beams_[emitter] = {};
+    }
+
+    level_.base_tiles[destination_first] = 48;
+    level_.base_tiles[destination_second] = 48;
+    level_.state_tiles[destination_first] = first_state;
+    level_.state_tiles[destination_second] =
+        (second_state & ~0xf) | (dx > 0 ? 2 : 4);
+    level_.base_tiles[source_first] = kEmpty;
+    level_.base_tiles[source_second] = kEmpty;
+    level_.state_tiles[source_first] = -1;
+    level_.state_tiles[source_second] = -1;
+    object_motions_[source_first] = {};
+    object_motions_[source_second] = {};
+    object_activity_ticks_[source_first] = 0;
+    object_activity_ticks_[source_second] = 0;
+    object_motions_[destination_first] = {};
+    object_motions_[destination_second] = ObjectMotionState{
+        dx > 0 ? ObjectMotionPhase::PushedRight
+               : ObjectMotionPhase::PushedLeft,
+        kRockFallMotionUnits,
+        0,
+        0};
+    wake_object_physics_near(
+        static_cast<std::uint16_t>(destination_x),
+        static_cast<std::uint16_t>(y + second_offset));
+    reset_ice_beam_from_emitter(
+        static_cast<std::uint16_t>(destination_x),
+        static_cast<std::uint16_t>(y + first_offset));
+    return true;
+}
+
+bool GameplaySession::is_angkor_level5() const noexcept {
+    return level_.world_index == 0 && level_.archive_level_index == 5;
+}
+
+bool GameplaySession::is_angkor_boss() const noexcept {
+    // The map node at w0/l8 is the Angkor boss encounter. w0/l13 is the
+    // original game's post-world transition and uses a different dispatcher.
+    return level_.world_index == 0 && level_.archive_level_index == 8;
+}
+
+bool GameplaySession::boss_hits_player() const noexcept {
+    if (!angkor_boss_.active || angkor_boss_.defeated ||
+        !angkor_boss_.attack_active || angkor_boss_.attack_locked) {
+        return false;
+    }
+    const auto boss_x = static_cast<int>(angkor_boss_.anchor_x / kTileSize);
+    const auto player_y_pixels = static_cast<int>(player_y_) * kTileSize;
+    const auto boss_top = angkor_boss_.anchor_y - 40;
+    const auto boss_bottom = angkor_boss_.anchor_y + 256;
+    return static_cast<int>(player_x_) >= boss_x &&
+        static_cast<int>(player_x_) <= boss_x + 1 &&
+        player_y_pixels > boss_top && player_y_pixels < boss_bottom;
+}
+
+bool GameplaySession::step_angkor_boss() {
+    if (!is_angkor_boss() || !angkor_boss_.active ||
+        angkor_boss_.defeated) {
+        return false;
+    }
+
+    auto& boss = angkor_boss_;
+    ++boss.phase_ticks;
+    ++boss.animation_tick;
+    if (boss.auxiliary_active) {
+        ++boss.auxiliary_animation_tick;
+    }
+    boss.attack_active = false;
+    const auto lane_x = static_cast<std::int32_t>(
+        10 + boss.lane * (boss.lane > 0 ? 3 : 2));
+    boss.anchor_x = lane_x * kTileSize;
+
+    // cGame.method_278() restores the two field_334 placeholders before
+    // running the phase switch. method_280() may temporarily replace them
+    // with falling base-0 rocks; once those leave the source cell, the
+    // placeholder is restored on the next dispatcher tick.
+    for (const auto x : {12, 15}) {
+        if (!in_bounds(x, 2)) {
+            continue;
+        }
+        const auto tile = index(
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(2));
+        if (level_.base_tiles[tile] == kEmpty) {
+            level_.base_tiles[tile] = 31;
+            level_.state_tiles[tile] = -1;
+            object_motions_[tile] = {};
+            object_activity_ticks_[tile] = 0;
+        }
+    }
+
+    const auto clear_boss_objects = [this, lane_x](int min_y, int max_y) {
+        bool changed = false;
+        for (int x = lane_x; x <= lane_x + 1; ++x) {
+            for (int y = min_y; y <= max_y; ++y) {
+                if (!in_bounds(x, y)) {
+                    continue;
+                }
+                const auto tile = index(
+                    static_cast<std::uint16_t>(x),
+                    static_cast<std::uint16_t>(y));
+                if (level_.base_tiles[tile] != 0) {
+                    continue;
+                }
+                // This is cGame.method_273()/method_235(): the boss clears
+                // the two-cell shaft and emits the normal break feedback.
+                level_.base_tiles[tile] = kEmpty;
+                level_.state_tiles[tile] = -1;
+                object_motions_[tile] = {};
+                object_activity_ticks_[tile] = kObjectActivityWakeTicks;
+                pending_events_.push_back(GameplayEvent::Break);
+                changed = true;
+            }
+        }
+        return changed;
+    };
+
+    const auto set_boss_marker = [this](int x, int y, std::uint8_t base) {
+        if (!in_bounds(x, y)) {
+            return;
+        }
+        const auto tile = index(
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(y));
+        level_.base_tiles[tile] = base;
+        level_.state_tiles[tile] = -1;
+        object_motions_[tile] = {};
+        object_activity_ticks_[tile] = 0;
+    };
+
+    const auto clear_boss_marker = [this](int x, int y) {
+        if (!in_bounds(x, y)) {
+            return;
+        }
+        const auto tile = index(
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(y));
+        level_.base_tiles[tile] = kEmpty;
+        level_.state_tiles[tile] = -1;
+        object_motions_[tile] = {};
+        object_activity_ticks_[tile] = 0;
+    };
+
+    const auto spawn_boss_rocks = [this] {
+        // cGame.method_280(): the two fixed rock shafts are re-seeded only
+        // when their landing cells are empty. The original writes base 0 at
+        // (12,2)/(15,2), then wakes the normal falling-object scan.
+        for (const auto x : {12, 15}) {
+            if (!in_bounds(x, 5) || !in_bounds(x, 2)) {
+                continue;
+            }
+            const auto landing = index(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(5));
+            if (level_.base_tiles[landing] != kEmpty) {
+                continue;
+            }
+            const auto source = index(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(2));
+            level_.base_tiles[source] = 0;
+            level_.state_tiles[source] = -1;
+            object_motions_[source] = {};
+            object_activity_ticks_[source] = kObjectActivityWakeTicks;
+            wake_object_physics_near(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(2));
+        }
+    };
+
+    auto set_animation = [&boss](std::uint8_t animation) {
+        boss.animation = animation;
+        boss.animation_tick = 0;
+    };
+
+    bool changed = false;
+    switch (boss.phase) {
+    case 0:
+        // cGame.method_278(): the snake stays above the arena until the hero
+        // reaches the right-hand approach cell.
+        if (player_x_ >= 10) {
+            boss.phase = 6;
+            boss.phase_ticks = 0;
+        }
+        break;
+    case 6:
+        if (boss.phase_ticks > 10) {
+            boss.phase = 1;
+            boss.phase_ticks = 0;
+            set_animation(2);
+        }
+        break;
+    case 1:
+        if (boss.phase_ticks > 40) {
+            boss.phase = 2;
+            boss.phase_ticks = 0;
+        } else if (boss.phase_ticks > 20) {
+            changed = clear_boss_objects(7, 8) || changed;
+            set_boss_marker(lane_x, 8, 50);
+        }
+        break;
+    case 2:
+        {
+            const auto objects_cleared = clear_boss_objects(7, 8);
+            changed = objects_cleared || changed;
+            if (objects_cleared && boss.health > 0) {
+                --boss.health;
+                boss.damage_phase = 2;
+                boss.phase = 3;
+                boss.phase_ticks = 0;
+                clear_boss_marker(lane_x, 8);
+                set_animation(3);
+                pending_events_.push_back(GameplayEvent::EnemyHurt);
+            }
+            if (boss.phase_ticks > 15 && boss.animation != 6) {
+                set_animation(6);
+            }
+            if (boss.phase_ticks > 30) {
+                boss.phase = 4;
+                boss.phase_ticks = 0;
+                clear_boss_marker(lane_x, 8);
+                set_animation(0);
+            }
+        }
+        break;
+    case 3:
+        if (boss.phase_ticks > 40) {
+            if (boss.health == 0) {
+                boss.phase = 7;
+                boss.phase_ticks = 0;
+            } else if (boss.damage_phase == 10) {
+                boss.phase = 9;
+                boss.phase_ticks = 0;
+            } else if (boss.damage_phase == 2 || boss.damage_phase == 1) {
+                boss.phase = 4;
+                boss.phase_ticks = 0;
+                set_animation(2);
+            }
+        }
+        break;
+    case 4:
+        boss.attack_active = true;
+        changed = clear_boss_objects(
+            std::clamp(static_cast<int>((boss.anchor_y - 40) / kTileSize), 0, 10),
+            10) || changed;
+        if (boss_hits_player()) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
+        }
+        if (boss.phase_ticks >= (boss.health <= 1 ? 5 : 10)) {
+            boss.phase = 5;
+            boss.phase_ticks = 0;
+            set_animation(4);
+        }
+        break;
+    case 5:
+        boss.attack_active = true;
+        if (boss_hits_player()) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
+        }
+        // b0.f animation 4 is the 256-pixel vertical strike. In the source,
+        // method_278() changes phase as soon as method_275() reaches the
+        // player's vertical band; its first frame already spans that band.
+        if (boss.phase_ticks >= 1) {
+            spawn_boss_rocks();
+            set_boss_marker(lane_x, 4, 50);
+            boss.attack_locked = false;
+            boss.phase = 10;
+            boss.attack_ticks = 0;
+            boss.damage_phase = 10;
+            set_animation(8);
+        }
+        break;
+    case 7:
+        clear_boss_marker(lane_x, 4);
+        // method_184() draws gen0.f[3] animation 1 independently of the
+        // b0.f Boss animation. method_278() plays Mine at ticks 1 and 17.
+        if ((boss.phase_ticks & 111) == 1) {
+            pending_events_.push_back(GameplayEvent::Mine);
+        }
+        if (boss.phase_ticks > 80) {
+            boss.phase = 8;
+            // cGame.method_327() completes the Boss encounter's group only
+            // after the 80-tick death phase. w0/l8 uses combat group zero;
+            // set_combat_gate_targets() starts the linked door animations.
+            const auto event_count_before_open = pending_events_.size();
+            set_combat_gate_targets(0, true);
+            if (pending_events_.size() == event_count_before_open) {
+                // The JAR plays Working even when the linked target is
+                // already visually open.
+                pending_events_.push_back(GameplayEvent::Working);
+            }
+            combat_gate_remaining_[0] = 0;
+            if (active_combat_gate_ == 0) {
+                active_combat_gate_ = -1;
+            }
+            boss.defeated = true;
+            boss.active = false;
+        }
+        break;
+    case 8:
+        break;
+    case 9:
+        boss.phase_ticks -= 2;
+        boss.attack_active = true;
+        if (boss_hits_player()) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
+        }
+        // method_278() tests method_275() against the bottom of the arena;
+        // with b0.f's 256-pixel strike frames this is reached at the first
+        // few negative field_181 values, not after a positive timer.
+        if (boss.phase_ticks <= -5) {
+            boss.phase = 6;
+            boss.phase_ticks = 0;
+            const auto relative_x = static_cast<int>(player_x_) - 10;
+            auto next_lane = relative_x / 3;
+            if (relative_x == next_lane * 3 + 2) {
+                next_lane += static_cast<int>((world_ticks_ % 50u) / 25u);
+            }
+            boss.lane = static_cast<std::uint8_t>(
+                std::clamp(next_lane, 0, 2));
+        }
+        break;
+    case 10:
+        // method_278() increments field_181 at entry and decrements it again
+        // in this case, keeping the vertical strike at a fixed height while
+        // field_132 advances the attack animation.
+        --boss.phase_ticks;
+        boss.attack_active = true;
+        if (boss_hits_player()) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
+        }
+        ++boss.attack_ticks;
+        if (boss.attack_ticks == 28) {
+            set_animation(7);
+        }
+        if (boss.attack_ticks >= 50) {
+            boss.phase = 11;
+            boss.attack_ticks = 0;
+            boss.auxiliary_active = true;
+            boss.auxiliary_animation = 2;
+            boss.auxiliary_animation_tick = 0;
+            set_animation(8);
+        }
+        break;
+    case 11:
+        --boss.phase_ticks;
+        ++boss.attack_ticks;
+        boss.attack_active = true;
+        if (!boss.attack_locked && player_y_ == 4 &&
+            static_cast<int>(player_x_) >= lane_x - 3 &&
+            static_cast<int>(player_x_) <= lane_x + 4) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
+            boss.attack_locked = true;
+        }
+        if (boss.attack_ticks >= 12) {
+            clear_boss_marker(lane_x, 4);
+            boss.phase = 9;
+            boss.attack_ticks = 0;
+            boss.attack_locked = false;
+            boss.auxiliary_active = false;
+            boss.attack_active = false;
+        }
+        break;
+    case 12:
+    default:
+        break;
+    }
+
+    // method_186's b0.f anchor. These values deliberately use the original
+    // 24-pixel arena coordinates rather than a renderer-only approximation.
+    switch (boss.phase) {
+    case 1:
+        boss.anchor_y = 256 - boss.phase_ticks;
+        break;
+    case 2:
+    case 3:
+    case 7:
+        boss.anchor_y = 216;
+        break;
+    case 4:
+        boss.anchor_y = 256 - 40 + (boss.phase_ticks * 2 << 1);
+        break;
+    case 5:
+        boss.anchor_y = 256 - 15;
+        break;
+    case 9:
+    case 10:
+    case 11:
+        boss.anchor_y = 256 - 15 - boss.phase_ticks * 18;
+        break;
+    default:
+        boss.anchor_y = 256 - (-1000);
+        break;
+    }
+    return changed || boss.attack_active || boss.phase_ticks != 0 ||
+        boss.auxiliary_active;
+}
+
+void GameplaySession::clear_angkor_level5_line(std::size_t tile) {
+    if (tile >= level_.tile_count() ||
+        (level_.trigger_tiles[tile] & 0xff) != 1) {
+        return;
+    }
+
+    // cGame.method_287() clears one orthogonally connected trigger-1 group,
+    // not every trigger-1 tile in the level.
+    std::vector<std::size_t> pending{tile};
+    while (!pending.empty()) {
+        const auto current = pending.back();
+        pending.pop_back();
+        if (current >= level_.tile_count() ||
+            (level_.trigger_tiles[current] & 0xff) != 1) {
+            continue;
+        }
+        level_.trigger_tiles[current] = -1;
+        const auto x = static_cast<int>(current % level_.width);
+        const auto y = static_cast<int>(current / level_.width);
+        for (const auto [dx, dy] : {
+                 std::pair<int, int>{-1, 0},
+                 std::pair<int, int>{1, 0},
+                 std::pair<int, int>{0, -1},
+                 std::pair<int, int>{0, 1}}) {
+            if (in_bounds(x + dx, y + dy)) {
+                pending.push_back(index(
+                    static_cast<std::uint16_t>(x + dx),
+                    static_cast<std::uint16_t>(y + dy)));
+            }
+        }
+    }
+}
+
+void GameplaySession::trigger_angkor_level5_line(std::size_t tile) {
+    if (angkor_level5_stage_ >= 3) {
+        return;
+    }
+    angkor_level5_flash_ticks_ = 120;
+    ++angkor_level5_stage_;
+    clear_angkor_level5_line(tile);
+}
+
+bool GameplaySession::step_angkor_level5() {
+    if (!is_angkor_level5()) {
+        return false;
+    }
+
+    bool changed = false;
+    if (angkor_level5_flash_ticks_ > 0) {
+        --angkor_level5_flash_ticks_;
+        changed = true;
+        if (angkor_level5_flash_ticks_ == 10) {
+            angkor_level5_flash_ticks_ = 60;
+        }
+    }
+
+    const auto pressure_tile = in_bounds(18, 63)
+        ? index(18, 63)
+        : level_.tile_count();
+    if (angkor_level5_stage_ == 0 && pressure_tile < level_.tile_count() &&
+        level_.base_tiles[pressure_tile] == 0 &&
+        object_motions_[pressure_tile].progress == 0) {
+        // cGame.method_283() starts only after the boulder has arrived and
+        // stopped on this exact cell. It is not a generic pressure switch.
+        angkor_level5_flash_ticks_ = 120;
+        angkor_level5_stage_ = 1;
+        changed = true;
+    }
+
+    if (angkor_level5_stage_ != 3) {
+        if (angkor_level5_pillar_animation_ != 0 ||
+            angkor_level5_pillar_animation_tick_ != 0) {
+            angkor_level5_pillar_animation_ = 0;
+            angkor_level5_pillar_animation_tick_ = 0;
+            changed = true;
+        }
+        return changed;
+    }
+
+    if (angkor_level5_pillar_animation_ == 0) {
+        angkor_level5_pillar_animation_ = 1;
+        angkor_level5_pillar_animation_tick_ = 1;
+        changed = true;
+    } else if (angkor_level5_pillar_animation_ == 1) {
+        ++angkor_level5_pillar_animation_tick_;
+        changed = true;
+        // mm0.f[1] animation 1 has source durations 20,8,2,2,2,2,2.
+        if (angkor_level5_pillar_animation_tick_ >= 38) {
+            angkor_level5_pillar_animation_ = 2;
+            angkor_level5_pillar_animation_tick_ = 0;
+            if (player_y_ == level_.height - 4) {
+                angkor_level5_fire_line_ = 817;
+            }
+        }
+    }
+
+    if (angkor_level5_pillar_animation_ != 2) {
+        return changed;
+    }
+
+    if (angkor_level5_fire_animation_ == 2) {
+        ++angkor_level5_fire_animation_tick_;
+        changed = true;
+        // mm0.f[0] animation 2 has two one-tick frames before the looping
+        // wall animation becomes active.
+        if (angkor_level5_fire_animation_tick_ >= 2) {
+            angkor_level5_fire_animation_ = 0;
+            angkor_level5_fire_animation_tick_ = 0;
+        }
+    } else if (angkor_level5_fire_line_ < 1704) {
+        ++angkor_level5_fire_line_;
+        changed = true;
+        if (static_cast<int>(level_.height) * 24 - angkor_level5_fire_line_ <=
+                static_cast<int>(player_y_) * 24 + 18 &&
+            player_x_ < 17) {
+            static_cast<void>(apply_burn_damage(max_health_));
+        }
+    }
+    return changed;
 }
 
 bool GameplaySession::settle_world() {
@@ -1230,6 +2214,12 @@ bool GameplaySession::settle_world() {
         return false;
     }
     bool changed = false;
+    if (is_angkor_boss() && level_.width == 35 && level_.height == 14) {
+        // Keep the special b0.f state machine in the same 20 Hz slot as the
+        // source dispatcher. Door/foreground triggers still need the regular
+        // scan in this port because the archive gate is represented there.
+        changed = step_angkor_boss() || changed;
+    }
     bool player_under_pressure = false;
     const auto min_x = static_cast<std::uint16_t>(
         std::max(1, static_cast<int>(player_x_) - 8));
@@ -1239,6 +2229,14 @@ bool GameplaySession::settle_world() {
         std::max(1, static_cast<int>(player_y_) - 8));
     const auto max_y = static_cast<std::uint16_t>(
         std::min(static_cast<int>(level_.height) - 2, static_cast<int>(player_y_) + 8));
+    const auto player_tile = index(player_x_, player_y_);
+    if (player_motion_ticks_ <= 6 &&
+        (level_.trigger_tiles[player_tile] & 0xff) == 26) {
+        // Target i.aO() dispatches trigger 26 only after the hero overlaps
+        // it with at most six movement pixels remaining.
+        activate_combat_gate(player_tile);
+        changed = true;
+    }
     changed = move_patrolling_objects(min_x, max_x, min_y, max_y) || changed;
     if (dead_) {
         return true;
@@ -1284,6 +2282,34 @@ bool GameplaySession::settle_world() {
         }
         return kObjectStep;
     };
+    const auto diamond_overlaps_player = [this](
+        std::uint16_t object_x,
+        std::uint16_t object_y,
+        std::int32_t object_state,
+        std::uint8_t object_progress) noexcept {
+        constexpr int direction_x[5]{0, 0, -1, 0, 1};
+        constexpr int direction_y[5]{0, 1, 0, -1, 0};
+        const auto object_direction = static_cast<std::uint8_t>(object_state & 7);
+        const auto player_direction = player_turning_
+            ? 0u
+            : direction_code(player_motion_direction_);
+        const auto player_progress = static_cast<int>(
+            player_turning_ ? 0u : player_motion_ticks_);
+        const auto object_pixel_x = static_cast<int>(object_x) * 24 +
+            (object_direction <= 4
+                 ? direction_x[object_direction] * object_progress
+                 : 0);
+        const auto object_pixel_y = static_cast<int>(object_y) * 24 +
+            (object_direction <= 4
+                 ? direction_y[object_direction] * object_progress
+                 : 0);
+        const auto player_pixel_x = static_cast<int>(player_x_) * 24 +
+            direction_x[player_direction] * player_progress;
+        const auto player_pixel_y = static_cast<int>(player_y_) * 24 +
+            direction_y[player_direction] * player_progress;
+        return std::abs(static_cast<int>(object_pixel_x - player_pixel_x)) < 24 &&
+            std::abs(static_cast<int>(object_pixel_y - player_pixel_y)) < 24;
+    };
     for (std::uint16_t y = static_cast<std::uint16_t>(max_y + 1); y-- > min_y;) {
         for (std::uint16_t x = min_x; x <= max_x; ++x) {
             const auto source = index(x, y);
@@ -1291,31 +2317,70 @@ bool GameplaySession::settle_world() {
                 continue;
             }
             auto& activity_ticks = object_activity_ticks_[source];
+            const auto hook_target = is_hook_target(source);
             if (activity_ticks == 0) {
                 // The original map pass only visits tiles whose field_336
                 // timer was woken by a nearby interaction or object move.
                 continue;
             }
-            activity_ticks = activity_ticks > kObjectStep
-                ? static_cast<std::uint8_t>(activity_ticks - kObjectStep)
-                : 0;
             if (player_frozen_ && x == player_x_ && y == player_y_) {
                 continue;
             }
-            if (is_hook_target(source)) {
+            // Java ahVoid() resolves the hook-target branch before its
+            // field_336 decrement. A rock being pulled must keep its wake
+            // timer until method_263() has finished the transfer; otherwise
+            // the final hook frame leaves an unsupported rock dormant.
+            if (hook_target) {
                 changed = true;
                 continue;
             }
+            activity_ticks = activity_ticks > kObjectStep
+                ? static_cast<std::uint8_t>(activity_ticks - kObjectStep)
+                : 0;
 
-            // cGame.bn() runs rocks and ordinary diamonds through the same
+            // cGame.bn() runs all five falling-object bases through the same
             // fall/side-roll state machine. They may only start a side roll
             // when another falling object supports them; solid terrain is
             // support, not a reason to slide sideways across the level.
             if (level_.base_tiles[source] == 0 ||
-                level_.base_tiles[source] == kDiamond) {
+                level_.base_tiles[source] == kDiamond ||
+                level_.base_tiles[source] == 8 ||
+                level_.base_tiles[source] == 9 ||
+                level_.base_tiles[source] == 47) {
                 const auto falling_base = level_.base_tiles[source];
                 auto& falling_state = level_.state_tiles[source];
                 auto& motion = object_motions_[source];
+                const auto run_base47_followup =
+                    [this, x, y, source, falling_base, &changed]() {
+                        if (falling_base == 47 &&
+                            level_.base_tiles[source] == 47) {
+                            changed = step_base47_followup_at(x, y) || changed;
+                        }
+                    };
+                if (falling_state == -1) {
+                    // A populated target-JAR cell always has a state word;
+                    // -1 is only the empty-cell sentinel used by synthetic
+                    // and partially normalized archive data.
+                    falling_state = 0;
+                }
+                const auto encoded_fall_chain = static_cast<std::uint8_t>(
+                    std::min(31, std::max(0, (falling_state & 0x3e0000) >> 17)));
+                if (motion.fall_chain < encoded_fall_chain) {
+                    motion.fall_chain = encoded_fall_chain;
+                }
+                // cGame.method_351() can collect a diamond that is moving
+                // through the hero's current cell. It must not collect an
+                // adjacent diamond merely because the two 24-pixel sprites
+                // overlap while the hero is walking away from the lower
+                // member of a vertical stack; that is the false pickup seen
+                // on the handset layout.
+                if (falling_base == kDiamond && x == player_x_ &&
+                    y == player_y_ && diamond_overlaps_player(
+                        x, y, falling_state, motion.progress)) {
+                    collect_falling_diamond(source);
+                    changed = true;
+                    continue;
+                }
 
                 // During the source-side roll preparation the rock stays in
                 // its original tile.  Moving it to the diagonal destination
@@ -1333,6 +2398,9 @@ bool GameplaySession::settle_world() {
                         side_x, static_cast<int>(y) + 1);
                     const auto below_free = can_falling_object_enter(
                         x, static_cast<int>(y) + 1);
+                    const auto support_not_preparing_roll =
+                        (level_.state_tiles[index(
+                             x, static_cast<std::uint16_t>(y + 1))] & 0x200) == 0;
                     if (below_free) {
                         // method_351 keeps the roll marker while its existing
                         // field_335 counter is still positive. It clears the
@@ -1349,9 +2417,10 @@ bool GameplaySession::settle_world() {
                         }
                         activity_ticks = kObjectActivityTicks;
                         changed = true;
+                        run_base47_followup();
                         continue;
                     }
-                    if (side_free && diagonal_free) {
+                    if (side_free && diagonal_free && support_not_preparing_roll) {
                         if (motion.progress >= kObjectStep ||
                             (world_ticks_ & 3u) == 0) {
                             motion.progress = static_cast<std::uint8_t>(
@@ -1377,10 +2446,12 @@ bool GameplaySession::settle_world() {
                             level_.state_tiles[destination] =
                                 (level_.state_tiles[destination] & ~7) | 3;
                             changed = true;
+                            run_base47_followup();
                             continue;
                         }
                         activity_ticks = kObjectActivityTicks;
                         changed = true;
+                        run_base47_followup();
                         continue;
                     }
 
@@ -1395,12 +2466,12 @@ bool GameplaySession::settle_world() {
                     }
                     activity_ticks = kObjectActivityTicks;
                     changed = true;
+                    run_base47_followup();
                     continue;
                 }
 
                 if (motion.progress > 0) {
                     const auto phase = motion.phase;
-                    const auto previous_progress = motion.progress;
                     const auto progress_step = object_motion_step(
                         source, motion.progress);
                     motion.progress = static_cast<std::uint8_t>(
@@ -1412,28 +2483,37 @@ bool GameplaySession::settle_world() {
                          phase == ObjectMotionPhase::RollDownLeft ||
                          phase == ObjectMotionPhase::RollDownRight) &&
                         motion.progress == 0 && (falling_state & 7) == 3;
-                    if ((phase == ObjectMotionPhase::RollDownLeft ||
-                         phase == ObjectMotionPhase::RollDownRight ||
-                         (phase == ObjectMotionPhase::FallDown &&
-                          (falling_state & 0xc00) != 0)) &&
-                        (previous_progress == 12 || motion.progress == 0)) {
-                        const auto next_angle = phase ==
-                                ObjectMotionPhase::RollDownRight
-                            // method_351 updates the complete state word
-                            // before masking the eight-pixel angle field;
-                            // the low direction bits therefore participate
-                            // in the left-roll borrow.
+                    const auto angle_direction = falling_state & 0xc00;
+                    const bool angled_rock_motion =
+                        phase == ObjectMotionPhase::FallDown ||
+                        phase == ObjectMotionPhase::RollDownLeft ||
+                        phase == ObjectMotionPhase::RollDownRight ||
+                        phase == ObjectMotionPhase::PushedLeft ||
+                        phase == ObjectMotionPhase::PushedRight;
+                    if (angled_rock_motion &&
+                        (angle_direction == 0x400 || angle_direction == 0x800) &&
+                        (motion.progress == 12 || motion.progress == 0)) {
+                        // method_351 switches on the state marker, not the
+                        // current C++ phase. The complete state word is
+                        // advanced before the eight-pixel angle field is
+                        // masked, so the low direction bits participate.
+                        const auto next_angle = angle_direction == 0x400
                             ? (falling_state + 8) & 0x38
                             : (falling_state - 8) & 0x38;
                         falling_state = (falling_state & ~0x38) | next_angle;
-                        if (motion.progress == 0) {
-                            falling_state &= ~7;
-                        }
                     }
                     if (downward_landing) {
                         const auto landing_tile = index(
                             x, static_cast<std::uint16_t>(y + 1));
                         const auto landing_base = level_.base_tiles[landing_tile];
+                        // cGame.method_351() clears the pressure-plate
+                        // transition bits on the frame a vertical object
+                        // finishes its last 12 pixels. They are not the
+                        // boulder's persistent roll angle (bits 0x38);
+                        // the impact branch below may re-add only 0x40.
+                        if ((level_.trigger_tiles[source] & 0xff) == 6) {
+                            falling_state &= ~0x1c0;
+                        }
                         // method_351 emits the boulder sound when the
                         // method_309 destination test fails. That test is
                         // about the target trigger too, so an empty tile
@@ -1446,7 +2526,9 @@ bool GameplaySession::settle_world() {
                                 falling_state |= 64;
                             }
                         }
-                        falling_state &= ~7;
+                        if (!is_player_tile(x, static_cast<int>(y) + 1)) {
+                            falling_state &= ~7;
+                        }
                     }
                     if (motion.progress == 0) {
                         motion.phase = ObjectMotionPhase::Idle;
@@ -1455,6 +2537,7 @@ bool GameplaySession::settle_world() {
                         ? kRockLandingActivityTicks
                         : kObjectActivityTicks;
                     changed = true;
+                    run_base47_followup();
                     continue;
                 }
 
@@ -1462,24 +2545,72 @@ bool GameplaySession::settle_world() {
                 if (x == player_x_ && static_cast<std::uint16_t>(y + 1) == player_y_) {
                     activity_ticks = kObjectActivityTicks;
                     if (falling_base == kDiamond) {
-                        // The original lets a moving diamond complete its
-                        // collision with the hero, but an idle diamond is
-                        // supported by the occupied tile above the hero.
-                        if (motion.fall_chain > 0 && player_motion_ticks_ == 0) {
-                            collect_falling_diamond(source);
+                        // bn() moves only an already downward-moving diamond
+                        // into the player's grid cell. The next frame's
+                        // 24-pixel overlap test above performs collection;
+                        // an idle diamond remains supported by the occupied
+                        // tile and never auto-collects from overhead.
+                        if ((falling_state & 7) == 3 &&
+                            can_rock_enter(x, static_cast<int>(y) + 1)) {
+                            move_object(
+                                source,
+                                below,
+                                ObjectMotionPhase::FallDown,
+                                kRockFallMotionUnits,
+                                motion.fall_chain,
+                                true);
                         }
                         changed = true;
                         continue;
                     }
                     motion = {};
                     player_under_pressure = true;
-                    if (player_motion_ticks_ == 0 && crush_ticks_ < kCrushGraceSteps) {
-                        ++crush_ticks_;
+                    if ((falling_state & 7) == 3) {
+                        if (falling_base == 0 || falling_base == 9) {
+                            // method_351() uses the same state48 two-point hit
+                            // for ordinary and frozen falling objects. This is
+                            // normal damage, not an instant max-health crush.
+                            static_cast<void>(apply_damage(2));
+                        }
+                        falling_state &= ~7;
                     }
-                    if (crush_ticks_ >= kCrushGraceSteps) {
-                        static_cast<void>(apply_damage(max_health_));
+                    const bool crush_animation_active =
+                        player_motion_ticks_ == 0 && hurt_ticks_ == 0 &&
+                        burn_ticks_ == 0 && death_ticks_ == 0 &&
+                        suicide_ticks_ == 0 && !player_frozen_ &&
+                        !entering_ && !exiting_ &&
+                        combat_gate_cutscene_phase_ == 0 && !chest_tile_ &&
+                        !action_active_ && !player_animation_gated_this_step_;
+                    if (!crush_animation_active) {
+                        crush_ticks_ = 0;
+                    } else {
+                        crush_pressure_active_ = true;
+                        if (crush_timeout_ticks_ == 0) {
+                            // av() resets l to 40 and clears f88b before its
+                            // max-health pressure damage. This independent
+                            // timeout guarantees that animation-end damage
+                            // rejected by invulnerability is retried.
+                            crush_timeout_ticks_ = kCrushTimeoutSteps;
+                            invulnerability_ticks_ = 0;
+                            static_cast<void>(apply_damage(max_health_));
+                            crush_ticks_ = 0;
+                            crush_timeout_returned_this_step_ = true;
+                            return true;
+                        } else {
+                            if (crush_ticks_ < kCrushGraceSteps) {
+                                ++crush_ticks_;
+                            }
+                            if (crush_ticks_ == kCrushGraceSteps) {
+                                // aB() case 11 checks b.a() before the final
+                                // animation update and calls
+                                // a(f116i[8], 32, 0) while pressure remains.
+                                static_cast<void>(apply_damage(max_health_));
+                                crush_ticks_ = 0;
+                            }
+                        }
                     }
                     changed = true;
+                    run_base47_followup();
                     continue;
                 }
                 if (falling_base == 0 &&
@@ -1520,8 +2651,37 @@ bool GameplaySession::settle_world() {
                     // method_351 waits for the supporting falling object to
                     // finish its current motion before preparing a side roll.
                     if (object_motions_[below].progress > 0) {
+                        run_base47_followup();
                         continue;
                     }
+                    const auto fall_chain = std::max(
+                        motion.fall_chain,
+                        static_cast<std::uint8_t>(
+                            (falling_state & 0x3e0000) >> 17));
+                    if (fall_chain >= 2) {
+                        // The target bn() turns a base-8 object into base 54
+                        // after two completed falls. If the supporting object
+                        // is base 8, it is the one that shatters instead.
+                        const auto shatter = falling_base == 8
+                            ? source
+                            : (level_.base_tiles[below] == 8 ? below : source);
+                        if (falling_base == 8 ||
+                            level_.base_tiles[below] == 8) {
+                            level_.base_tiles[shatter] = 54;
+                            level_.state_tiles[shatter] = 0;
+                            object_motions_[shatter] = {};
+                            object_activity_ticks_[shatter] =
+                                kObjectActivityWakeTicks;
+                            wake_object_physics_near(
+                                static_cast<std::uint16_t>(shatter % level_.width),
+                                static_cast<std::uint16_t>(shatter / level_.width));
+                            changed = true;
+                            run_base47_followup();
+                            continue;
+                        }
+                    }
+                    falling_state &= ~0x3e0000;
+                    motion.fall_chain = 0;
                     const auto can_prepare_roll = [this, x, y](int dx) {
                         const auto side_x = static_cast<int>(x) + dx;
                         return can_rock_enter(side_x, y) &&
@@ -1547,155 +2707,43 @@ bool GameplaySession::settle_world() {
                         activity_ticks = kObjectActivityTicks;
                         changed = true;
                     }
+                } else {
+                    const auto fall_chain = std::max(
+                        motion.fall_chain,
+                        static_cast<std::uint8_t>(
+                            (falling_state & 0x3e0000) >> 17));
+                    if (falling_base == 8 && fall_chain >= 2) {
+                        // With no falling-object support, the original also
+                        // shatters a base-8 object after two falls.
+                        level_.base_tiles[source] = 54;
+                        level_.state_tiles[source] = 0;
+                        object_motions_[source] = {};
+                        object_activity_ticks_[source] =
+                            kObjectActivityWakeTicks;
+                        wake_object_physics_near(x, y);
+                        changed = true;
+                        continue;
+                    }
+                    // method_351 clears the transient fall count, angle and
+                    // direction when a falling object meets non-supporting
+                    // terrain instead of silently retaining a stale state.
+                    falling_state = (falling_state & ~0x3e0000 & ~0xc00) & ~7;
+                    motion.fall_chain = 0;
                 }
+                run_base47_followup();
                 continue;
             }
 
-            auto& motion = object_motions_[source];
-            const auto run_base47_followup = [this, x, y, source, &changed]() {
-                if (level_.base_tiles[source] == 47) {
-                    changed = step_base47_followup_at(x, y) || changed;
-                }
-            };
-            if (motion.progress > 0 &&
-                motion.phase != ObjectMotionPhase::RollPrepLeft &&
-                motion.phase != ObjectMotionPhase::RollPrepRight) {
-                const auto progress_step = object_motion_step(
-                    source, motion.progress);
-                motion.progress = static_cast<std::uint8_t>(
-                    motion.progress > progress_step
-                        ? motion.progress - progress_step
-                        : 0);
-                if (motion.progress == 0) {
-                    motion.phase = ObjectMotionPhase::Idle;
-                }
-                activity_ticks = kObjectActivityTicks;
-                changed = true;
-                run_base47_followup();
-                continue;
-            }
-            const auto below = index(x, static_cast<std::uint16_t>(y + 1));
-            if (x == player_x_ && static_cast<std::uint16_t>(y + 1) == player_y_) {
-                activity_ticks = kObjectActivityTicks;
-                if (level_.base_tiles[source] == kDiamond) {
-                    // cGame.bn() collects base 1 only after its movement state
-                    // has already entered the downward path. A stationary
-                    // diamond directly above the hero is supported by the
-                    // occupied tile and must remain in place.
-                    if (motion.fall_chain > 0 && player_motion_ticks_ == 0) {
-                        collect_falling_diamond(source);
-                    }
-                    changed = true;
-                    run_base47_followup();
-                    continue;
-                }
-                motion = {};
-                player_under_pressure = true;
-                if (player_motion_ticks_ == 0 && crush_ticks_ < kCrushGraceSteps) {
-                    ++crush_ticks_;
-                }
-                if (crush_ticks_ >= kCrushGraceSteps) {
-                    static_cast<void>(apply_damage(max_health_));
-                }
-                changed = true;
-                run_base47_followup();
-                continue;
-            }
-            if (!can_falling_object_enter(x, static_cast<int>(y) + 1)) {
-                if (level_.base_tiles[source] == 0 && motion.fall_chain > 0 &&
-                    crush_falling_target(below)) {
-                    move_object(
-                        source,
-                        below,
-                        ObjectMotionPhase::FallDown,
-                        kRockFallMotionUnits,
-                        static_cast<std::uint8_t>(
-                            std::min(31, static_cast<int>(motion.fall_chain) + 1)));
-                    changed = true;
-                    run_base47_followup();
-                    continue;
-                }
-                if (!is_rock_support(level_.base_tiles[below])) {
-                    motion = {};
-                    run_base47_followup();
-                    continue;
-                }
-                int roll_x = -1;
-                if (!can_falling_object_enter(static_cast<int>(x) - 1, y) ||
-                    !can_falling_object_enter(static_cast<int>(x) - 1,
-                        static_cast<int>(y) + 1)) {
-                    roll_x = 1;
-                }
-                if (!can_falling_object_enter(static_cast<int>(x) + roll_x, y) ||
-                    !can_falling_object_enter(static_cast<int>(x) + roll_x,
-                        static_cast<int>(y) + 1) ||
-                    (static_cast<int>(player_x_) == static_cast<int>(x) + roll_x &&
-                     player_y_ == y)) {
-            if (level_.base_tiles[source] == 0 && motion.fall_chain > 0) {
-                        pending_events_.push_back(GameplayEvent::Boulder);
-                    }
-                    motion = {};
-                    run_base47_followup();
-                    continue;
-                }
-                const auto prep_phase = roll_x < 0
-                    ? ObjectMotionPhase::RollPrepLeft
-                    : ObjectMotionPhase::RollPrepRight;
-                if (motion.phase != prep_phase) {
-                    motion.phase = prep_phase;
-                    // aqVoid() seeds the side-roll counter from the rock state,
-                    // then raises it slowly until the diagonal transfer starts.
-                    const auto state = level_.state_tiles[source];
-                    motion.progress = static_cast<std::uint8_t>(
-                        ((state & 0x7000) >> 12) + 1);
-                    motion.fall_chain = 0;
-                    changed = true;
-                    run_base47_followup();
-                    continue;
-                }
-                if (motion.progress < kRockRollMotionUnits) {
-                    if (motion.progress < kObjectStep) {
-                        if ((world_ticks_ & 3u) == 0) {
-                            ++motion.progress;
-                        }
-                    } else {
-                        ++motion.progress;
-                    }
-                    changed = true;
-                    run_base47_followup();
-                    continue;
-                }
-                const auto destination_x = static_cast<std::uint16_t>(
-                    static_cast<int>(x) + roll_x);
-                const auto diagonal = index(destination_x, static_cast<std::uint16_t>(y + 1));
-                move_object(
-                    source,
-                    diagonal,
-                    roll_x < 0
-                        ? ObjectMotionPhase::RollDownLeft
-                        : ObjectMotionPhase::RollDownRight,
-                    kRockRollMotionUnits,
-                    1);
-                changed = true;
-                run_base47_followup();
-                continue;
-            }
-            const auto fall_chain = static_cast<std::uint8_t>(
-                std::min(31, static_cast<int>(motion.fall_chain) + 1));
-            move_object(
-                source,
-                below,
-                ObjectMotionPhase::FallDown,
-                kRockFallMotionUnits,
-                fall_chain);
-            changed = true;
-            run_base47_followup();
         }
     }
     }
     if (!player_under_pressure && crush_ticks_ != 0) {
         crush_ticks_ = 0;
         changed = true;
+    }
+    changed = step_angkor_level5() || changed;
+    if (dead_) {
+        return true;
     }
     changed = step_ice_beams() || changed;
     changed = apply_flame_damage() || changed;
@@ -1707,80 +2755,647 @@ bool GameplaySession::move_patrolling_objects(
     std::uint16_t max_x,
     std::uint16_t min_y,
     std::uint16_t max_y) {
-    struct Patroller final {
-        std::uint16_t x;
-        std::uint16_t y;
-    };
-    std::vector<Patroller> patrollers;
-    for (std::uint16_t y = min_y; y <= max_y; ++y) {
+    bool changed = false;
+    // cGame.method_304() scans bottom-to-top and left-to-right. Preserve that
+    // order: an enemy transferred right or up can be visited again later in
+    // the same frame, exactly as the handset dispatcher does.
+    for (std::uint16_t y = static_cast<std::uint16_t>(max_y + 1); y-- > min_y;) {
         for (std::uint16_t x = min_x; x <= max_x; ++x) {
-            if (is_patroller(level_.base_tiles[index(x, y)])) {
-                patrollers.push_back(Patroller{x, y});
+            const auto tile = index(x, y);
+            // Java dispatches base 32 through bX_void() before the generic
+            // object pass. GameplaySession::step_hook() performs that same
+            // dispatch earlier in step(), so consuming its q_void wake here
+            // would subtract a second six-pixel activity step in one tick.
+            if (level_.base_tiles[tile] == 32) {
+                continue;
+            }
+            auto& activity_ticks = object_activity_ticks_[tile];
+            if (activity_ticks == 0 || is_hook_target(tile)) {
+                continue;
+            }
+            activity_ticks = activity_ticks > kObjectStep
+                ? static_cast<std::uint8_t>(activity_ticks - kObjectStep)
+                : 0;
+            const auto base = level_.base_tiles[tile];
+            if (base == 11) {
+                changed = step_wall_crawler_at(x, y) || changed;
+            } else if (base == 14) {
+                changed = step_base14_at(x, y) || changed;
+            } else if (is_patroller(base)) {
+                changed = step_patroller_at(x, y, base) || changed;
+            } else if (base == 45) {
+                changed = step_monkey_at(x, y) || changed;
             }
         }
     }
+    return changed;
+}
 
-    bool changed = false;
-    for (const auto patroller : patrollers) {
-        const auto source = index(patroller.x, patroller.y);
-        if (!is_patroller(level_.base_tiles[source])) {
-            continue;
+bool GameplaySession::step_patroller_at(
+    std::uint16_t x,
+    std::uint16_t y,
+    std::uint8_t base) {
+    const auto source = index(x, y);
+    if (level_.base_tiles[source] != base || !is_patroller(base)) {
+        return false;
+    }
+    if (is_hook_target(source)) {
+        return true;
+    }
+    if ((level_.trigger_tiles[source] & 0xff) != 35 &&
+        enemy_hit_by_dynamic_hazard(x, y)) {
+        remove_enemy_with_effect(source);
+        pending_events_.push_back(GameplayEvent::EnemyHurt);
+        return true;
+    }
+
+    auto& motion = object_motions_[source];
+    auto state = level_.state_tiles[source];
+    const auto report_source_contact = [&]() {
+        const auto contact_direction = static_cast<std::uint8_t>(state & 7);
+        if (static_cast<std::uint16_t>(x) == player_x_ &&
+            static_cast<std::uint16_t>(y) == player_y_ &&
+            enemy_contact_damage_active(base, state)) {
+            // method_325 can clear var10 to zero when the patrol direction is
+            // blocked, but method_350 still reports the overlap. That frame
+            // hurts the hero without a directional knockback.
+            static_cast<void>(apply_damage(
+                1,
+                contact_direction >= 1 && contact_direction <= 4
+                    ? contact_direction
+                    : 0));
         }
-        if (is_hook_target(source)) {
-            changed = true;
-            continue;
+    };
+    if (motion.progress > 0) {
+        motion.progress = static_cast<std::uint8_t>(
+            motion.progress > kPatrollerMotionStep
+                ? motion.progress - kPatrollerMotionStep
+                : 0);
+        if (motion.progress == 0) {
+            motion.phase = ObjectMotionPhase::Idle;
         }
-        auto& state = level_.state_tiles[source];
-        if ((state & 0xf8) != 0) {
-            if ((world_ticks_ & 3u) == 0) {
-                state = (state & ~0xf8) | std::max(0, (state & 0xf8) - 8);
+        report_source_contact();
+        return true;
+    }
+
+    const auto hurt_state = state & 0xf8;
+    if (hurt_state != 0) {
+        if ((world_ticks_ & 3u) == 0) {
+            state = (state & ~0xf8) | std::max(0, hurt_state - 8);
+            if (base == 43 && (state & 0xf8) == 0) {
+                state = (state & ~0xf00) | 0xc00;
             }
-            changed = true;
-            continue;
+            level_.state_tiles[source] = state;
         }
-        if (object_motions_[source].progress > 0) {
-            auto& motion = object_motions_[source];
+        // cGame.method_325() rewrites field_336=24 on every hurt frame.
+        // Refresh the equivalent activity budget while the 0x78 hurt state
+        // is counting down.
+        object_activity_ticks_[source] = kObjectActivityTicks;
+        // i.e(byte) performs its shared overlap test after decrementing the
+        // 0xf8 countdown. The exact frame that reaches zero is already a
+        // damaging frame for bases 19, 43 and 49.
+        report_source_contact();
+        return true;
+    }
+
+    const bool scripted_contact =
+        (level_.trigger_tiles[source] & 0xff) == 35;
+    if (scripted_contact && motion.progress <= 6) {
+        return true;
+    }
+
+    std::uint8_t direction = static_cast<std::uint8_t>(state & 7);
+    std::uint8_t progress = kPatrollerMotionUnits;
+    bool blocked_turn = false;
+    const bool base43_chase = base == 43 && (state & 0xf00) != 0;
+    if (base43_chase) {
+        progress = 18;
+        direction = enemy_direction_toward(
+            x, y, player_x_, player_y_, true);
+        state = (state & ~7) | direction;
+        state -= 0x100;
+    } else if ((state & kPatrollerTargetXMask) != 0) {
+        const auto target_x = static_cast<std::uint16_t>(
+            (state & kPatrollerTargetXMask) >> 17);
+        const auto target_y = static_cast<std::uint16_t>(
+            (state & kPatrollerTargetYMask) >> 24);
+        if (x == target_x && y == target_y) {
+            state &= ~kPatrollerTargetXMask;
+            direction = (static_cast<std::uint32_t>(state) & 0x80000000u) == 0
+                ? 2u
+                : 1u;
+            state = (state & ~7) | direction;
+            progress = 0;
+        } else {
+            direction = enemy_direction_toward(
+                x, y, target_x, target_y, true);
+            state = (state & ~7) | direction;
+            if (direction == 0) {
+                progress = 0;
+            }
+        }
+    } else if (direction == 0) {
+        direction = static_cast<std::uint8_t>(
+            (state & kPatrollerStoredDirectionMask) >> 12);
+        state = (state & ~7) | direction;
+        const auto [dx, dy] = ice_direction_delta(direction);
+        if (direction == 0 || !can_patroller_enter(
+                static_cast<int>(x) + dx,
+                static_cast<int>(y) + dy) ||
+            retractable_spike_occupies(
+                static_cast<int>(x) + dx,
+                static_cast<int>(y) + dy)) {
+            progress = 0;
+        }
+    } else {
+        const auto [dx, dy] = ice_direction_delta(direction);
+        if (!can_patroller_enter(
+                static_cast<int>(x) + dx,
+                static_cast<int>(y) + dy) ||
+            retractable_spike_occupies(
+                static_cast<int>(x) + dx,
+                static_cast<int>(y) + dy)) {
+            const auto stored_direction = opposite_direction(direction);
+            state = (state & ~kPatrollerStoredDirectionMask) |
+                (static_cast<std::int32_t>(stored_direction) << 12);
+            state &= ~7;
+            direction = 0;
+            blocked_turn = true;
+        }
+    }
+
+    level_.state_tiles[source] = state;
+    report_source_contact();
+    if (direction == 0 || progress == 0) {
+        motion = blocked_turn
+            ? ObjectMotionState{
+                  ObjectMotionPhase::Idle,
+                  kPatrollerMotionUnits,
+                  0,
+                  0}
+            : ObjectMotionState{};
+        object_activity_ticks_[source] = kObjectActivityWakeTicks;
+        wake_object_physics_near(x, y);
+        return true;
+    }
+
+    const auto [dx, dy] = ice_direction_delta(direction);
+    const auto target_x = static_cast<int>(x) + dx;
+    const auto target_y = static_cast<int>(y) + dy;
+    if (!can_patroller_enter(target_x, target_y) ||
+        retractable_spike_occupies(target_x, target_y)) {
+        return true;
+    }
+
+    const auto destination = index(
+        static_cast<std::uint16_t>(target_x),
+        static_cast<std::uint16_t>(target_y));
+    const bool hits_player =
+        static_cast<std::uint16_t>(target_x) == player_x_ &&
+        static_cast<std::uint16_t>(target_y) == player_y_;
+    move_object(
+        source,
+        destination,
+        ObjectMotionPhase::Idle,
+        progress,
+        0,
+        true);
+    object_activity_ticks_[destination] = kObjectActivityWakeTicks;
+    if (hits_player) {
+        // cGame.method_325() passes the patroller movement direction to
+        // method_61(), which starts the opposite-direction knockback.
+        static_cast<void>(apply_damage(1, direction));
+    }
+    return true;
+}
+
+bool GameplaySession::step_wall_crawler_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    const auto source = index(x, y);
+    if (level_.base_tiles[source] != 11) {
+        return false;
+    }
+    if (is_hook_target(source)) {
+        return true;
+    }
+    auto state = level_.state_tiles[source];
+    auto& motion = object_motions_[source];
+    const auto finish_source_frame = [&]() {
+        // cGame.method_331() checks the original dispatcher coordinates after
+        // the wall-following branch. A crawler that moved into the player's
+        // tile is therefore not hit until that destination is processed on a
+        // later scan position; a player left on the source tile is checked
+        // even when the source base was cleared by the move.
+        if (player_x_ == x && player_y_ == y) {
+            static_cast<void>(apply_burn_damage(1));
+        }
+        if (motion.progress > 0) {
             motion.progress = static_cast<std::uint8_t>(
-                motion.progress > 3 ? motion.progress - 3 : 0);
-            if (motion.progress == 0) {
-                motion.phase = ObjectMotionPhase::Idle;
-            }
-            changed = true;
-            continue;
+                motion.progress > kWallCrawlerMotionStep
+                    ? motion.progress - kWallCrawlerMotionStep
+                    : 0);
         }
-        auto direction = static_cast<std::uint8_t>(level_.state_tiles[source] & 7u);
-        int dx = 0;
-        int dy = 0;
-        switch (direction) {
-        case 1: dy = -1; break;
-        case 2: dx = 1; break;
-        case 3: dy = 1; break;
-        case 4: dx = -1; break;
-        default: continue;
+        return true;
+    };
+    const auto destruction_frame = (state & 0xf00) >> 8;
+    if (destruction_frame != 0) {
+        if (destruction_frame >= 4) {
+            level_.base_tiles[source] = kEmpty;
+            level_.state_tiles[source] = -1;
+            motion = {};
+        } else if (((world_ticks_ >> 1u) & 1u) == 0) {
+            level_.state_tiles[source] = state + 0x100;
         }
-        const auto target_x = static_cast<int>(patroller.x) + dx;
-        const auto target_y = static_cast<int>(patroller.y) + dy;
-        if (!can_patroller_enter(target_x, target_y)) {
-            direction = direction == 1 ? 3 : direction == 3 ? 1 :
-                direction == 2 ? 4 : 2;
-            level_.state_tiles[source] =
-                (level_.state_tiles[source] & ~7) | direction;
-            changed = true;
-            continue;
-        }
+        return finish_source_frame();
+    }
 
+    if (motion.progress > 4) {
+        return finish_source_frame();
+    }
+
+    const bool reversed = (state & 16) != 0;
+    const auto direction = static_cast<std::uint8_t>(state & 7);
+    auto move_to = [&](int target_x, int target_y, std::int32_t target_state) {
+        if (!can_patroller_enter(target_x, target_y)) {
+            return false;
+        }
         const auto destination = index(
             static_cast<std::uint16_t>(target_x),
             static_cast<std::uint16_t>(target_y));
-        if (static_cast<std::uint16_t>(target_x) == player_x_ &&
-            static_cast<std::uint16_t>(target_y) == player_y_) {
-            static_cast<void>(apply_damage(1));
+        level_.state_tiles[source] = target_state;
+        move_object(
+            source,
+            destination,
+            ObjectMotionPhase::Idle,
+            kWallCrawlerMotionUnits,
+            0,
+            true);
+        return true;
+    };
+
+    bool moved = false;
+    if (direction != 0) {
+        int normal_x = 0;
+        int normal_y = 0;
+        int move_x = 0;
+        int move_y = 0;
+        std::uint8_t first_turn = 0;
+        std::uint8_t second_turn = 0;
+        switch (direction) {
+        case 1:
+            normal_x = reversed ? -1 : 1;
+            move_y = -1;
+            first_turn = reversed ? 4 : 2;
+            second_turn = reversed ? 2 : 4;
+            break;
+        case 2:
+            normal_y = reversed ? -1 : 1;
+            move_x = 1;
+            first_turn = reversed ? 1 : 3;
+            second_turn = reversed ? 3 : 1;
+            break;
+        case 3:
+            normal_x = reversed ? 1 : -1;
+            move_y = 1;
+            first_turn = reversed ? 2 : 4;
+            second_turn = reversed ? 4 : 2;
+            break;
+        case 4:
+            normal_y = reversed ? 1 : -1;
+            move_x = -1;
+            first_turn = reversed ? 3 : 1;
+            second_turn = reversed ? 1 : 3;
+            break;
+        default:
+            break;
+        }
+
+        const bool forward_open = can_patroller_enter(
+            static_cast<int>(x) + move_x,
+            static_cast<int>(y) + move_y);
+        const bool normal_open = can_patroller_enter(
+            static_cast<int>(x) + normal_x,
+            static_cast<int>(y) + normal_y);
+        const bool diagonal_open = can_patroller_enter(
+            static_cast<int>(x) + normal_x - move_x,
+            static_cast<int>(y) + normal_y - move_y);
+        if (forward_open && normal_open && diagonal_open) {
+            if (motion.progress == 0) {
+                moved = move_to(
+                    static_cast<int>(x) + move_x,
+                    static_cast<int>(y) + move_y,
+                    state);
+            }
+        } else if (normal_open) {
+            moved = move_to(
+                static_cast<int>(x) + normal_x,
+                static_cast<int>(y) + normal_y,
+                (state & ~7) | first_turn);
+        } else if (forward_open) {
+            if (motion.progress == 0) {
+                moved = move_to(
+                    static_cast<int>(x) + move_x,
+                    static_cast<int>(y) + move_y,
+                    state);
+            }
+        } else {
+            level_.state_tiles[source] = (state & ~7) | second_turn;
+        }
+    } else {
+        if (x > 0 && level_.base_tiles[index(x - 1, y)] != kEmpty) {
+            state = (state & ~7) | (reversed ? 1 : 3);
+        } else if (y + 1 < level_.height &&
+                   level_.base_tiles[index(x, y + 1)] != kEmpty) {
+            state = (state & ~7) | (reversed ? 2 : 4);
+        }
+        if (x + 1 < level_.width &&
+            level_.base_tiles[index(x + 1, y)] != kEmpty) {
+            state = (state & ~7) | (reversed ? 3 : 1);
+        }
+        if (y + 1 < level_.height &&
+            level_.base_tiles[index(x, y + 1)] != kEmpty) {
+            state = (state & ~7) | (reversed ? 4 : 2);
+        }
+        level_.state_tiles[source] = state;
+    }
+
+    if (!moved && level_.base_tiles[source] == 11) {
+        // The target method_331() calls method_61(1,64,0) after its
+        // wall-following update, then decrements field_335 by five.
+        return finish_source_frame();
+    }
+    wake_object_physics_near(x, y);
+    return finish_source_frame();
+}
+
+bool GameplaySession::step_monkey_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    const auto source = index(x, y);
+    if (level_.base_tiles[source] != 45) {
+        return false;
+    }
+    auto state = level_.state_tiles[source];
+    const auto hit_count = static_cast<std::uint8_t>((state & 0x1c00) >> 10);
+    const auto animation = static_cast<std::uint8_t>(state & 0xf);
+    const auto duration = monkey_animation_duration(animation);
+    auto animation_tick = static_cast<std::uint16_t>(
+        (state & kMonkeyAnimationTickMask) >> 13);
+    ++animation_tick;
+    state = (state & ~kMonkeyAnimationTickMask) |
+        (static_cast<std::int32_t>(animation_tick) << 13);
+    level_.state_tiles[source] = state;
+    object_motions_[source].progress =
+        animation >= 4 && animation <= 9 ? 12 : 0;
+    object_activity_ticks_[source] = kObjectActivityTicks;
+
+    if (animation_tick <= duration / 2) {
+        return true;
+    }
+
+    if (enemy_hit_by_dynamic_hazard(x, y)) {
+        remove_enemy_with_effect(source);
+        pending_events_.push_back(GameplayEvent::EnemyHurt);
+        return true;
+    }
+
+    if (static_cast<std::uint16_t>(x) == player_x_ &&
+        static_cast<std::uint16_t>(y) == player_y_ && animation != 10) {
+        auto contact_direction = direction_code(player_motion_direction_);
+        switch (animation) {
+        case 4:
+        case 5: contact_direction = 1; break;
+        case 6: contact_direction = 2; break;
+        case 7:
+        case 8: contact_direction = 3; break;
+        case 9: contact_direction = 4; break;
+        default: break;
+        }
+        static_cast<void>(apply_damage(1, contact_direction));
+    }
+
+    int attack_x = x;
+    int attack_y = y;
+    // The port stores the hero's current facing in the same direction field
+    // used for the last cell motion; this is the C++ counterpart of
+    // field_326[field_233 & 7] at the target call sites.
+    auto attack_direction = direction_code(player_motion_direction_);
+    switch (animation) {
+    case 4:
+    case 5: ++attack_y; attack_direction = 1; break;
+    case 6: --attack_x; attack_direction = 2; break;
+    case 7:
+    case 8: --attack_y; attack_direction = 3; break;
+    case 9: ++attack_x; attack_direction = 4; break;
+    case 10: attack_x = -1; attack_y = -1; break;
+    default: break;
+    }
+    if (attack_x >= 0 && attack_y >= 0 && in_bounds(attack_x, attack_y) &&
+        static_cast<std::uint16_t>(attack_x) == player_x_ &&
+        static_cast<std::uint16_t>(attack_y) == player_y_) {
+        // cGame.method_206() maps animations 4/5/6/7/8/9 to directions
+        // 1/2/3/4 before calling method_61(1,48,direction).
+        static_cast<void>(apply_damage(1, attack_direction));
+    }
+
+    if (animation_tick < duration) {
+        return true;
+    }
+
+    const auto target_direction = enemy_direction_toward(
+        x, y, player_x_, player_y_, true);
+    const bool faces_left = animation == 0 || animation == 3 ||
+        animation == 4 || animation == 7 || animation == 9;
+    const bool target_is_left = target_direction == 4;
+    std::uint8_t next_animation = 0;
+    int destination_x = x;
+    int destination_y = y;
+    if (faces_left != target_is_left) {
+        next_animation = target_is_left ? 3 : 2;
+    } else {
+        const auto [dx, dy] = ice_direction_delta(target_direction);
+        destination_x += dx;
+        destination_y += dy;
+        const bool player_at_destination =
+            in_bounds(destination_x, destination_y) &&
+            static_cast<std::uint16_t>(destination_x) == player_x_ &&
+            static_cast<std::uint16_t>(destination_y) == player_y_;
+        if (target_is_left) {
+            if (player_at_destination && animation != 0) {
+                next_animation = 0;
+                destination_x = x;
+                destination_y = y;
+            } else {
+                switch (target_direction) {
+                case 1: next_animation = 4; break;
+                case 3: next_animation = 7; break;
+                case 4: next_animation = 9; break;
+                default: next_animation = 0; break;
+                }
+            }
+        } else {
+            if (player_at_destination && animation != 1) {
+                next_animation = 1;
+                destination_x = x;
+                destination_y = y;
+            } else {
+                switch (target_direction) {
+                case 1: next_animation = 5; break;
+                case 2: next_animation = 6; break;
+                case 3: next_animation = 8; break;
+                default: next_animation = 1; break;
+                }
+            }
+        }
+    }
+
+    const bool scripted_contact =
+        (level_.trigger_tiles[source] & 0xff) == 35;
+    if (scripted_contact || !in_bounds(destination_x, destination_y) ||
+        level_.base_tiles[index(
+            static_cast<std::uint16_t>(destination_x),
+            static_cast<std::uint16_t>(destination_y))] != kEmpty) {
+        if (destination_x != x || destination_y != y) {
+            next_animation = 0;
+        }
+        destination_x = x;
+        destination_y = y;
+    }
+
+    const auto next_state =
+        (static_cast<std::int32_t>(hit_count) << 10) | next_animation;
+    if (destination_x == x && destination_y == y) {
+        level_.state_tiles[source] = next_state;
+        object_motions_[source] = {};
+    } else {
+        level_.state_tiles[source] = next_state;
+        move_object(
+            source,
+            index(
+                static_cast<std::uint16_t>(destination_x),
+                static_cast<std::uint16_t>(destination_y)),
+            ObjectMotionPhase::Idle,
+            0,
+            0,
+            true);
+    }
+    wake_object_physics_near(x, y);
+    return true;
+}
+
+std::uint8_t GameplaySession::enemy_direction_toward(
+    std::uint16_t x,
+    std::uint16_t y,
+    std::uint16_t target_x,
+    std::uint16_t target_y,
+    bool reject_blocked_vertical) const noexcept {
+    const auto delta_x = static_cast<int>(x) - static_cast<int>(target_x);
+    const auto delta_y = static_cast<int>(y) - static_cast<int>(target_y);
+    const auto abs_x = std::abs(delta_x);
+    const auto abs_y = std::abs(delta_y);
+    std::uint8_t direction = 0;
+    if (abs_x > abs_y) {
+        direction = delta_x > 0 ? 4u : delta_x < 0 ? 2u : 0u;
+        if (direction != 0) {
+            const auto [dx, dy] = ice_direction_delta(direction);
+            const auto next_x = static_cast<int>(x) + dx;
+            const auto next_y = static_cast<int>(y) + dy;
+            if (!can_patroller_enter(next_x, next_y) ||
+                retractable_spike_occupies(next_x, next_y)) {
+                direction = 0;
+            }
+        }
+    }
+    if (direction == 0) {
+        direction = delta_y > 0 ? 1u : delta_y < 0 ? 3u : 0u;
+        if (direction != 0 && reject_blocked_vertical) {
+            const auto [dx, dy] = ice_direction_delta(direction);
+            const auto next_x = static_cast<int>(x) + dx;
+            const auto next_y = static_cast<int>(y) + dy;
+            if (!can_patroller_enter(next_x, next_y) ||
+                retractable_spike_occupies(next_x, next_y)) {
+                direction = delta_x > 0 ? 4u : delta_x < 0 ? 2u : 0u;
+                if (direction != 0) {
+                    const auto [fallback_x, fallback_y] =
+                        ice_direction_delta(direction);
+                    const auto target = index(
+                        static_cast<std::uint16_t>(
+                            static_cast<int>(x) + fallback_x),
+                        static_cast<std::uint16_t>(
+                            static_cast<int>(y) + fallback_y));
+                    if (!in_bounds(
+                            static_cast<int>(x) + fallback_x,
+                            static_cast<int>(y) + fallback_y) ||
+                        level_.base_tiles[target] != kEmpty) {
+                        direction = 0;
+                    }
+                }
+            }
+        }
+    }
+    return direction;
+}
+
+bool GameplaySession::retractable_spike_occupies(int x, int y) const noexcept {
+    if (!in_bounds(x, y)) {
+        return true;
+    }
+    for (std::uint16_t source_y = 0; source_y < level_.height; ++source_y) {
+        for (std::uint16_t source_x = 0; source_x < level_.width; ++source_x) {
+            const auto tile = index(source_x, source_y);
+            if (level_.base_tiles[tile] != 28) {
+                continue;
+            }
+            const auto spike = retractable_spike_state(
+                world_ticks_, level_.state_tiles[tile]);
+            for (int segment = 0; segment < spike.occupied_tiles; ++segment) {
+                if (static_cast<int>(source_x) == x &&
+                    static_cast<int>(source_y) +
+                            segment * static_cast<int>(spike.direction_y) == y) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool GameplaySession::retractable_spike_blocks_player_entry(
+    int x,
+    int y) const noexcept {
+    if (!in_bounds(x, y)) {
+        return true;
+    }
+
+    // move() runs before step() advances the world tick, but Java computes
+    // the spike timers for the current frame before its movement dispatch.
+    const auto evaluation_tick = world_ticks_;
+    const auto slow_extension =
+        retractable_spike_state(evaluation_tick, 0).extension_pixels;
+    const auto fast_extension =
+        retractable_spike_state(evaluation_tick, 8).extension_pixels;
+    if (slow_extension < 24 && fast_extension < 24) {
+        return false;
+    }
+
+    for (const auto adjacent_y : {y - 1, y + 1}) {
+        if (!in_bounds(x, adjacent_y)) {
+            continue;
+        }
+        const auto tile = index(
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(adjacent_y));
+        if (level_.base_tiles[tile] != 28) {
+            continue;
+        }
+        const auto state = level_.state_tiles[tile];
+        if (fast_extension >= 24 ||
+            (slow_extension >= 24 && (state & 8) == 0)) {
             return true;
         }
-        move_object(source, destination, ObjectMotionPhase::Idle, 21);
-        changed = true;
     }
-    return changed;
+    return false;
 }
 
 bool GameplaySession::can_patroller_enter(int x, int y) const noexcept {
@@ -1791,23 +3406,82 @@ bool GameplaySession::can_patroller_enter(int x, int y) const noexcept {
     if (level_.base_tiles[tile] != kEmpty) {
         return false;
     }
-    const auto trigger = level_.trigger_tiles[tile] & 0xff;
-    return trigger != 4 && trigger != 7 && trigger != 14 && trigger != 32 && trigger != 33;
+    const auto trigger_value = level_.trigger_tiles[tile];
+    const auto trigger = trigger_value & 0xff;
+    // Exact cGame.method_310() predicate used by methods 206, 324, 325 and
+    // 331. Trigger 7 is passable only after its linked door state is open.
+    return trigger != 14 && trigger != 33 && trigger != 4 && trigger != 32 &&
+        (trigger != 7 || ((trigger_value >> 8) & 0xf0) != 0);
 }
 
-bool GameplaySession::apply_damage(std::uint8_t amount) {
-    if (amount == 0 || dead_ || invulnerability_ticks_ > 0) {
+bool GameplaySession::apply_damage(
+    std::uint8_t amount,
+    std::uint8_t knockback_direction) {
+    if (amount == 0 || dead_ || death_ticks_ > 0 || health_ == 0 ||
+        invulnerability_ticks_ > 0 || burn_ticks_ > 0) {
         return dead_;
     }
     health_ = amount >= health_ ? 0 : static_cast<std::uint8_t>(health_ - amount);
+    // i.method_61() may replace animation 19 with the hurt animation. Once
+    // that happens, i.aB() can no longer finish case 19 and call i.aA().
+    suicide_ticks_ = 0;
     pending_events_.push_back(GameplayEvent::HeroHurt);
-    hurt_ticks_ = kHurtAnimationSteps;
+    hurt_ticks_ = GameplaySession::kHurtAnimationSteps;
     invulnerability_ticks_ = kDamageInvulnerabilitySteps;
-    dead_ = health_ == 0;
-    if (dead_ && lives_ > 0) {
-        --lives_;
+    if (knockback_direction >= 1 && knockback_direction <= 4) {
+        const auto first_direction = knockback_direction;
+        auto candidate = first_direction;
+        do {
+            const auto [dx, dy] = ice_direction_delta(candidate);
+            const auto target_x = static_cast<int>(player_x_) + dx;
+            const auto target_y = static_cast<int>(player_y_) + dy;
+            if (in_bounds(target_x, target_y)) {
+                const auto target = index(
+                    static_cast<std::uint16_t>(target_x),
+                    static_cast<std::uint16_t>(target_y));
+                const auto foreground = static_cast<std::int8_t>(
+                    level_.trigger_tiles[target] & 0xff);
+                if (level_.base_tiles[target] == kEmpty && foreground < 0) {
+                    player_x_ = static_cast<std::uint16_t>(target_x);
+                    player_y_ = static_cast<std::uint16_t>(target_y);
+                    player_motion_ticks_ = 18;
+                    player_motion_started_tick_ = world_ticks_ + 1;
+                    player_motion_direction_ = move_direction(candidate);
+                    break;
+                }
+            }
+            candidate = candidate >= 4
+                ? 1
+                : static_cast<std::uint8_t>(candidate + 1);
+        } while (candidate != first_direction);
     }
-    return dead_;
+    return false;
+}
+
+bool GameplaySession::apply_burn_damage(std::uint8_t amount) {
+    // The selected JAR's method_61 case 64 calls method_211(1000) and
+    // returns before the generic directional knockback branch. The direction
+    // argument present at several call sites is therefore not applied here.
+    if (amount == 0 || dead_ || death_ticks_ > 0 || health_ == 0 ||
+        invulnerability_ticks_ > 0 || burn_ticks_ > 0) {
+        return dead_;
+    }
+    health_ = amount >= health_ ? 0 : static_cast<std::uint8_t>(health_ - amount);
+    suicide_ticks_ = 0;
+    hurt_ticks_ = 0;
+    burn_ticks_ = kBurnAnimationSteps;
+    pending_events_.push_back(GameplayEvent::HeroHurt);
+    return false;
+}
+
+MoveResult GameplaySession::finish_player_death() {
+    if (lives_ > 0) {
+        --lives_;
+        restore_checkpoint_with_effect();
+        return MoveResult::Restored;
+    }
+    dead_ = true;
+    return MoveResult::Died;
 }
 
 bool GameplaySession::apply_flame_damage() {
@@ -1830,7 +3504,7 @@ bool GameplaySession::apply_flame_damage() {
                     break;
                 }
                 if (static_cast<std::uint16_t>(flame_x) == player_x_ && y == player_y_) {
-                    static_cast<void>(apply_damage(1));
+                    static_cast<void>(apply_burn_damage(1));
                     return true;
                 }
             }
@@ -1943,6 +3617,11 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     } else if (effective_base == 7) {
         health_ = max_health_;
     }
+    if (base >= 51 && base <= 53) {
+        // cGame.method_321() resets frameCounter when a world treasure is
+        // collected; method_236() returns to the level result after tick 140.
+        treasure_completion_ticks_ = std::uint16_t{0};
+    }
     if (from_chest && !chest_reward_reopens_on_level_entry(effective_base)) {
         const auto coordinate = std::pair{
             static_cast<std::uint8_t>(tile % level_.width),
@@ -1992,6 +3671,7 @@ bool GameplaySession::step_chest() {
         chest_reward_collected_ = false;
         chest_displaying_reward_ = false;
         chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
         return false;
     }
     if (player_motion_ticks_ > 0) {
@@ -2030,6 +3710,10 @@ bool GameplaySession::step_chest() {
         }
         if (!chest_reward_collected_ && chest_ticks_ >= reward_tick) {
             chest_reward_base_ = level_.base_tiles[tile];
+            chest_reward_amount_ = *chest_reward_base_ == 41 &&
+                    level_.state_tiles[tile] > 0
+                ? static_cast<std::uint16_t>(level_.state_tiles[tile])
+                : 0;
             // cGame.method_321() enters the separate animation 47 only for
             // tools, world items and the three saved special items. Keys,
             // diamonds, health and lives are shown by the 40/48 chest
@@ -2046,6 +3730,7 @@ bool GameplaySession::step_chest() {
                 chest_search_started_ = false;
                 chest_open_sound_played_ = false;
                 chest_reward_base_.reset();
+                chest_reward_amount_ = 0;
                 return false;
             }
             chest_reward_collected_ = true;
@@ -2066,6 +3751,7 @@ bool GameplaySession::step_chest() {
         chest_open_sound_played_ = false;
         chest_reward_collected_ = false;
         chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
         return false;
     }
     ++chest_ticks_;
@@ -2081,6 +3767,7 @@ bool GameplaySession::step_chest() {
     chest_reward_collected_ = false;
     chest_displaying_reward_ = false;
     chest_reward_base_.reset();
+    chest_reward_amount_ = 0;
     return false;
 }
 
@@ -2113,9 +3800,15 @@ bool GameplaySession::step_action() {
         action_hit_applied_ = true;
         hit = strike_tool_target();
     }
-    const auto duration = action_direction_ == MoveDirection::Up
-        ? kUpStrikeAnimationSteps
-        : kHorizontalStrikeAnimationSteps;
+    const auto blocked_animation = action_animation_ >= 41 && action_animation_ <= 44;
+    const auto vertical = action_direction_ == MoveDirection::Up ||
+        action_direction_ == MoveDirection::Down;
+    const auto duration = blocked_animation
+        ? (vertical ? kVerticalBlockedStrikeAnimationSteps
+                    : kHorizontalBlockedStrikeAnimationSteps)
+        : (action_direction_ == MoveDirection::Up
+               ? kUpStrikeAnimationSteps
+               : kHorizontalStrikeAnimationSteps);
     if (action_ticks_ >= duration) {
         action_active_ = false;
         action_kind_ = ActionKind::None;
@@ -2126,62 +3819,217 @@ bool GameplaySession::step_action() {
     return hit;
 }
 
-std::optional<MoveDirection> GameplaySession::find_hook_direction(
-    MoveDirection facing) const noexcept {
-    struct Candidate final {
-        MoveDirection direction;
-        bool preferred;
+bool GameplaySession::begin_tool_action(MoveDirection facing) {
+    const auto direction_code = [](MoveDirection direction) noexcept {
+        switch (direction) {
+        case MoveDirection::Up: return 1;
+        case MoveDirection::Right: return 2;
+        case MoveDirection::Down: return 3;
+        case MoveDirection::Left: return 4;
+        }
+        return 1;
     };
-    std::optional<Candidate> left;
-    std::optional<Candidate> right;
-    for (const auto direction : {MoveDirection::Right, MoveDirection::Left}) {
-        const int dx = direction == MoveDirection::Right ? 1 : -1;
-        for (int distance = 1; distance <= 3; ++distance) {
-            const auto x = static_cast<int>(player_x_) + dx * distance;
-            if (!in_bounds(x, player_y_) || is_closed_door(x, player_y_)) {
-                break;
-            }
-            const auto tile = index(static_cast<std::uint16_t>(x), player_y_);
-            const auto base = level_.base_tiles[tile];
-            if (base == kEmpty) {
+    const auto move_direction = [](int direction) noexcept {
+        switch (direction) {
+        case 1: return MoveDirection::Up;
+        case 2: return MoveDirection::Right;
+        case 3: return MoveDirection::Down;
+        case 4: return MoveDirection::Left;
+        default: return MoveDirection::Up;
+        }
+    };
+
+    const int facing_code = direction_code(facing);
+    int hook_direction = -1;
+    int hook_preference = 0;
+    bool hook_ambiguous = false;
+    if (tool_state_ >= 2 && level_.width > 3) {
+        for (const int candidate_direction : {2, 4}) {
+            const int dx = candidate_direction == 2 ? 1 : -1;
+            const bool has_full_reach = dx > 0
+                ? player_x_ < static_cast<std::uint16_t>(level_.width - 3)
+                : player_x_ > 3;
+            if (!has_full_reach) {
                 continue;
             }
-            if (base == 48 && (level_.state_tiles[tile] & 8) != 0) {
+            for (int distance = 1; distance <= 3; ++distance) {
+                const auto x = static_cast<int>(player_x_) + dx * distance;
+                const auto tile = index(static_cast<std::uint16_t>(x), player_y_);
+                const auto base = level_.base_tiles[tile];
+                const auto state = level_.state_tiles[tile];
+                if (is_closed_door(x, player_y_)) {
+                    break;
+                }
+                if (base == 48 && (state & 8) != 0) {
+                    continue;
+                }
+                if (base == kEmpty) {
+                    continue;
+                }
+                if (!can_select_hook_target(base, state) || distance == 1) {
+                    break;
+                }
+                if (base == 11 || base == 19 || base == 43) {
+                    hook_preference |= candidate_direction;
+                }
+                if (hook_direction >= 0) {
+                    hook_ambiguous = true;
+                    hook_direction = hook_preference == 2 ? 2 :
+                        hook_preference == 4 ? 4 : -1;
+                } else {
+                    hook_direction = candidate_direction;
+                }
                 break;
             }
-            if (!can_hook_target(base, level_.state_tiles[tile]) || distance == 1) {
-                break;
-            }
-            const Candidate candidate{
-                direction,
-                base == 11 || base == 19 || base == 43};
-            if (direction == MoveDirection::Right) {
-                right = candidate;
-            } else {
-                left = candidate;
-            }
-            break;
         }
     }
-    if (left && !right) {
-        return left->direction;
+
+    int hammer_direction = -1;
+    if (tool_state_ >= 1) {
+        constexpr std::array<int, 12> kTargetDx{
+            0, 1, 0, -1, 1, 1, -1, -1, 0, 2, 0, -2};
+        constexpr std::array<int, 12> kTargetDy{
+            -1, 0, 1, 0, -1, 1, 1, -1, -2, 0, 2, 0};
+        constexpr std::array<int, 12> kMotionMasks{
+            0, 0, 0, 0, 3, 6, 12, 9, 1, 2, 4, 8};
+        int target_count = 0;
+        for (std::size_t candidate_index = 0;
+             candidate_index < kTargetDx.size();
+             ++candidate_index) {
+            const auto x = static_cast<int>(player_x_) + kTargetDx[candidate_index];
+            const auto y = static_cast<int>(player_y_) + kTargetDy[candidate_index];
+            if (!in_bounds(x, y)) {
+                continue;
+            }
+            const auto tile = index(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(y));
+            const auto base = level_.base_tiles[tile];
+            const auto state = level_.state_tiles[tile];
+            const auto movement_direction = state & 7;
+            bool moving_enemy = false;
+            int selected_direction = -1;
+            bool candidate = false;
+            switch (base) {
+            case 9:
+            case 18:
+            case 30:
+                candidate = kMotionMasks[candidate_index] == 0;
+                break;
+            case 19:
+            case 43:
+                moving_enemy = (state & 0xf8) == 0;
+                break;
+            case 45:
+                moving_enemy = (state & 0xf) != 10;
+                break;
+            case 46:
+            case 49:
+            case 50:
+                if (kMotionMasks[candidate_index] == 0) {
+                    ++target_count;
+                    candidate = true;
+                }
+                break;
+            default:
+                break;
+            }
+
+            if (moving_enemy) {
+                if (kMotionMasks[candidate_index] == 0) {
+                    selected_direction = static_cast<int>(candidate_index) + 1;
+                } else if (object_motions_[tile].progress >= 12) {
+                    if ((kMotionMasks[candidate_index] & 1) != 0 &&
+                        movement_direction == 3) {
+                        selected_direction = kTargetDx[candidate_index] == 0 ? 1 :
+                            kTargetDx[candidate_index] < 0 ? 4 : 2;
+                    } else if ((kMotionMasks[candidate_index] & 8) != 0 &&
+                               movement_direction == 2) {
+                        selected_direction = kTargetDy[candidate_index] == 0 ? 4 :
+                            kTargetDy[candidate_index] < 0 ? 1 : 3;
+                    }
+                }
+                if (selected_direction != -1) {
+                    candidate = true;
+                    ++target_count;
+                }
+            }
+
+            if (!candidate) {
+                continue;
+            }
+            if (target_count == 0) {
+                if (facing_code == static_cast<int>(candidate_index) + 1) {
+                    hammer_direction = facing_code;
+                } else if (hammer_direction < 0) {
+                    hammer_direction = static_cast<int>(candidate_index) + 1;
+                }
+            } else if (target_count != 1) {
+                hammer_direction = facing_code;
+                break;
+            } else {
+                hammer_direction = selected_direction;
+            }
+        }
     }
-    if (right && !left) {
-        return right->direction;
+
+    int selected_direction = facing_code;
+    bool use_hook = false;
+    if (hammer_direction > 0 && hook_direction == facing_code) {
+        use_hook = true;
+    } else if (hammer_direction > 0 && hook_direction < 0 && !hook_ambiguous) {
+        selected_direction = hammer_direction;
+    } else if (hammer_direction >= 0 || hook_direction <= 0 || hook_ambiguous) {
+        if (hook_ambiguous && (facing_code == 2 || facing_code == 4)) {
+            use_hook = true;
+        } else if (hook_ambiguous && hook_direction > 0) {
+            use_hook = true;
+            selected_direction = hook_direction;
+        }
+    } else {
+        use_hook = true;
+        selected_direction = hook_direction;
     }
-    if (!left || !right) {
-        return std::nullopt;
+
+    if (use_hook && begin_hook(move_direction(selected_direction))) {
+        return true;
     }
-    if (facing == MoveDirection::Left || facing == MoveDirection::Right) {
-        return facing;
-    }
-    if (left->preferred != right->preferred) {
-        return left->preferred ? left->direction : right->direction;
-    }
-    return std::nullopt;
+
+    action_kind_ = ActionKind::Strike;
+    action_active_ = true;
+    action_hit_applied_ = false;
+    action_ticks_ = 0;
+    action_direction_ = move_direction(selected_direction);
+    action_animation_ = action_direction_ == MoveDirection::Up ? 13u :
+        action_direction_ == MoveDirection::Right ? 14u :
+        action_direction_ == MoveDirection::Down ? 15u : 16u;
+    return true;
 }
 
-bool GameplaySession::can_hook_target(
+bool GameplaySession::can_select_hook_target(
+    std::uint8_t base,
+    std::int32_t state) const noexcept {
+    if (base == 48 && (state & 8) != 0) {
+        return false;
+    }
+    switch (base) {
+    case 0:
+    case 1:
+    case 8:
+    case 9:
+    case 11:
+    case 14:
+    case 19:
+    case 43:
+    case 47:
+    case 48:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool GameplaySession::can_attach_hook_target(
     std::uint8_t base,
     std::int32_t state) const noexcept {
     if (base == 48 && (state & 8) != 0) {
@@ -2210,16 +4058,30 @@ bool GameplaySession::can_hook_target(
     }
 }
 
-void GameplaySession::begin_hook(MoveDirection direction) {
+bool GameplaySession::begin_hook(MoveDirection direction) {
     const int dx = direction == MoveDirection::Right ? 1 : -1;
-    for (int distance = 2; distance <= 3; ++distance) {
+    for (int distance = 1; distance <= 3; ++distance) {
         const auto x = static_cast<int>(player_x_) + dx * distance;
-        if (!in_bounds(x, player_y_)) {
-            return;
+        if (!in_bounds(x, player_y_) || is_closed_door(x, player_y_)) {
+            break;
         }
         const auto tile = index(static_cast<std::uint16_t>(x), player_y_);
-        if (!can_hook_target(level_.base_tiles[tile], level_.state_tiles[tile])) {
+        const auto base = level_.base_tiles[tile];
+        const auto state = level_.state_tiles[tile];
+        if (base == 48 && (state & 8) != 0) {
             continue;
+        }
+        if (base == kEmpty) {
+            continue;
+        }
+        if (distance == 1 || !can_select_hook_target(base, state)) {
+            break;
+        }
+        const auto tip_x = static_cast<std::uint16_t>(
+            static_cast<int>(player_x_) + dx);
+        const auto tip = index(tip_x, player_y_);
+        if (level_.base_tiles[tip] != kEmpty) {
+            return false;
         }
         action_kind_ = ActionKind::Hook;
         action_active_ = true;
@@ -2228,23 +4090,26 @@ void GameplaySession::begin_hook(MoveDirection direction) {
         action_direction_ = direction;
         action_animation_ = hook_action_animation(false);
         hook_phase_ = HookPhase::Extending;
-        hook_tip_x_ = static_cast<std::uint16_t>(static_cast<int>(player_x_) + dx);
+        hook_tip_x_ = tip_x;
         hook_target_x_ = static_cast<std::uint16_t>(x);
         hook_target_y_ = player_y_;
         hook_progress_ = kHookMotionUnits;
         hook_distance_ = 0;
         hook_target_original_state_ = -1;
-        const auto tip = index(hook_tip_x_, player_y_);
         level_.base_tiles[tip] = 32;
         level_.state_tiles[tip] = 4 | (dx > 0 ? 1 : 0);
+        // Java case 6 seeds the first hook segment with cByte=30. It is not
+        // dispatched until the following world pass.
+        object_activity_ticks_[tip] = kHookSegmentStartActivityTicks;
         object_motions_[tip] = ObjectMotionState{
             dx > 0 ? ObjectMotionPhase::HookExtendRight
                    : ObjectMotionPhase::HookExtendLeft,
             kHookMotionUnits,
             0,
             0};
-        return;
+        return true;
     }
+    return false;
 }
 
 std::uint8_t GameplaySession::hook_action_animation(bool pulling) const noexcept {
@@ -2273,34 +4138,56 @@ std::uint8_t GameplaySession::hook_action_animation(bool pulling) const noexcept
 bool GameplaySession::step_hook() {
     ++action_ticks_;
     const int dx = action_direction_ == MoveDirection::Right ? 1 : -1;
+    const auto wake_hook_dispatch_neighborhood = [this](std::uint16_t x) {
+        // bX_void() writes cByte=24 for the current segment and then calls
+        // q_void_int_int(), which leaves the complete 3x3 neighborhood at
+        // the wake value 48. Keep both writes explicit: the former is the
+        // source state, while the latter is what later map dispatch sees.
+        object_activity_ticks_[index(x, player_y_)] = kObjectActivityTicks;
+        wake_object_physics_near(x, player_y_);
+    };
     if (hook_phase_ == HookPhase::Extending) {
         const auto tip = index(hook_tip_x_, player_y_);
         if (hook_progress_ > 0) {
             hook_progress_ = static_cast<std::uint8_t>(
                 hook_progress_ > kHookStep ? hook_progress_ - kHookStep : 0);
             object_motions_[tip].progress = hook_progress_;
+            wake_hook_dispatch_neighborhood(hook_tip_x_);
             return true;
         }
         const auto next_x = static_cast<int>(hook_tip_x_) + dx;
         if (!in_bounds(next_x, player_y_)) {
+            wake_hook_dispatch_neighborhood(hook_tip_x_);
             cancel_hook();
             return false;
         }
         const auto next = index(static_cast<std::uint16_t>(next_x), player_y_);
-        if (static_cast<std::uint16_t>(next_x) == hook_target_x_ &&
-            level_.base_tiles[next] != kEmpty &&
-            can_hook_target(level_.base_tiles[next], level_.state_tiles[next])) {
+        if (level_.base_tiles[next] != kEmpty &&
+            can_attach_hook_target(level_.base_tiles[next], level_.state_tiles[next])) {
+            wake_hook_dispatch_neighborhood(hook_tip_x_);
+            hook_target_x_ = static_cast<std::uint16_t>(next_x);
+            hook_target_y_ = player_y_;
             contact_hook_target(next);
             return true;
         }
-        if (level_.base_tiles[next] != kEmpty || is_closed_door(next_x, player_y_)) {
+        const auto trigger = level_.trigger_tiles[next] & 0xff;
+        const auto tip_state = level_.state_tiles[tip];
+        const auto remaining_segments = tip_state >> 1;
+        if (level_.base_tiles[next] != kEmpty || trigger == 14 || trigger == 33 ||
+            is_closed_door(next_x, player_y_) || remaining_segments <= 0) {
+            wake_hook_dispatch_neighborhood(hook_tip_x_);
             cancel_hook();
             return false;
         }
+        wake_hook_dispatch_neighborhood(hook_tip_x_);
         hook_tip_x_ = static_cast<std::uint16_t>(next_x);
         hook_progress_ = kHookMotionUnits;
         level_.base_tiles[next] = 32;
-        level_.state_tiles[next] = 2 | (dx > 0 ? 1 : 0);
+        level_.state_tiles[next] = ((remaining_segments - 1) << 1) |
+            (tip_state & 1);
+        // bX_void() creates the next segment with cByte=30 before its
+        // neighborhood wake is observed by the rest of the map pass.
+        object_activity_ticks_[next] = kHookSegmentStartActivityTicks;
         object_motions_[next] = ObjectMotionState{
             dx > 0 ? ObjectMotionPhase::HookExtendRight
                    : ObjectMotionPhase::HookExtendLeft,
@@ -2335,6 +4222,18 @@ bool GameplaySession::step_hook() {
     }
     level_.state_tiles[target] = hook_target_original_state_;
     object_motions_[target] = {};
+    // method_263() calls method_345(current - var1) after the final transfer,
+    // where var1 is the last pull direction. This is the previous source
+    // cell, not an unconditional target-centered wake.
+    const int final_pull_dx = action_direction_ == MoveDirection::Right ? -1 : 1;
+    const int final_source_x = static_cast<int>(hook_target_x_) - final_pull_dx;
+    if (in_bounds(final_source_x, hook_target_y_)) {
+        wake_object_physics_near(
+            static_cast<std::uint16_t>(final_source_x), hook_target_y_);
+    }
+    if (hook_target_x_ == player_x_ && hook_target_y_ == player_y_) {
+        static_cast<void>(collect_at_player());
+    }
     clear_hook_chain();
     action_active_ = false;
     action_kind_ = ActionKind::None;
@@ -2355,6 +4254,11 @@ void GameplaySession::contact_hook_target(std::size_t target) {
         state = 0;
     }
     const auto base = level_.base_tiles[target];
+    if (base == 1 || base == 2 || base == 4 || base == 5 ||
+        base == 6 || base == 7) {
+        hook_distance_ = static_cast<std::int8_t>(hook_distance_ -
+            (action_direction_ == MoveDirection::Right ? 1 : -1));
+    }
     if (base == 0 || base == 8 || base == 9 || base == 47) {
         state &= ~0x7000;
         state &= ~0x200;
@@ -2377,7 +4281,11 @@ void GameplaySession::move_hook_target(int dx) {
     const auto destination = index(destination_x, hook_target_y_);
     // A pulled object stops in front of the hero. It must never overwrite the
     // hero or another object while the hook animation is being resolved.
-    if (destination_x == player_x_ && hook_target_y_ == player_y_) {
+    const auto moved_base = level_.base_tiles[source];
+    const bool collectible_target = moved_base == 1 || moved_base == 2 ||
+        moved_base == 4 || moved_base == 5 || moved_base == 6 || moved_base == 7;
+    if (destination_x == player_x_ && hook_target_y_ == player_y_ &&
+        !collectible_target) {
         cancel_hook();
         return;
     }
@@ -2393,7 +4301,6 @@ void GameplaySession::move_hook_target(int dx) {
         level_.state_tiles[destination] = -1;
         object_motions_[destination] = {};
     }
-    const auto moved_base = level_.base_tiles[source];
     auto moved_state = level_.state_tiles[source];
     if (moved_base == 48) {
         if ((moved_state & 8) == 0) {
@@ -2437,9 +4344,15 @@ void GameplaySession::move_hook_target(int dx) {
         kHookMotionUnits,
         0,
         0};
+    // cGame.method_263() calls method_345() after every hook transfer. The
+    // pulled object therefore re-enters the falling-object dispatcher as soon
+    // as the hook animation has finished; without this wake the new cell can
+    // remain permanently dormant when it has no support below it.
+    object_activity_ticks_[destination] = kObjectActivityTicks;
     level_.base_tiles[source] = kEmpty;
     level_.state_tiles[source] = -1;
     object_motions_[source] = {};
+    wake_object_physics_near(source_x, hook_target_y_);
     hook_target_x_ = destination_x;
     hook_progress_ = kHookMotionUnits;
 }
@@ -2478,39 +4391,27 @@ bool GameplaySession::is_hook_target(std::size_t tile) const noexcept {
         tile == index(hook_target_x_, hook_target_y_);
 }
 
-std::optional<MoveDirection> GameplaySession::find_strike_enemy_direction(
-    MoveDirection facing) const noexcept {
-    const auto is_enemy = [](std::uint8_t base) noexcept {
-        return base == 19 || base == 43 || base == 45 || base == 46 || base == 49;
-    };
-    const auto has_enemy = [&](MoveDirection direction) {
-        int dx = 0;
-        int dy = 0;
-        switch (direction) {
-        case MoveDirection::Left: dx = -1; break;
-        case MoveDirection::Right: dx = 1; break;
-        case MoveDirection::Up: dy = -1; break;
-        case MoveDirection::Down: dy = 1; break;
-        }
-        const auto x = static_cast<int>(player_x_) + dx;
-        const auto y = static_cast<int>(player_y_) + dy;
-        return in_bounds(x, y) && is_enemy(level_.base_tiles[index(
-            static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y))]);
-    };
-
-    if (has_enemy(facing)) {
-        return facing;
+bool GameplaySession::moving_object_overlaps_tile(
+    int tile_x,
+    int tile_y,
+    int object_x,
+    int object_y) const noexcept {
+    if (std::abs(tile_x - object_x) > 1 || std::abs(tile_y - object_y) > 1 ||
+        !in_bounds(object_x, object_y)) {
+        return false;
     }
-    for (const auto direction : {
-             MoveDirection::Right,
-             MoveDirection::Left,
-             MoveDirection::Up,
-             MoveDirection::Down}) {
-        if (direction != facing && has_enemy(direction)) {
-            return direction;
-        }
-    }
-    return std::nullopt;
+    const auto object = index(
+        static_cast<std::uint16_t>(object_x),
+        static_cast<std::uint16_t>(object_y));
+    const auto direction = static_cast<std::uint8_t>(level_.state_tiles[object] & 7);
+    const auto progress = direction == 0 ? 0 : object_motions_[object].progress;
+    const auto [move_x, move_y] = ice_direction_delta(direction);
+    const auto tile_pixel_x = tile_x * 24;
+    const auto tile_pixel_y = tile_y * 24;
+    const auto object_pixel_x = object_x * 24 - move_x * progress;
+    const auto object_pixel_y = object_y * 24 - move_y * progress;
+    return std::abs(tile_pixel_x - object_pixel_x) < 24 &&
+        std::abs(tile_pixel_y - object_pixel_y) < 24;
 }
 
 bool GameplaySession::strike_tool_target() {
@@ -2528,72 +4429,118 @@ bool GameplaySession::strike_tool_target() {
     const auto tile = target_in_bounds
         ? index(static_cast<std::uint16_t>(target_x), static_cast<std::uint16_t>(target_y))
         : 0;
-    const auto base = target_in_bounds ? level_.base_tiles[tile] : kEmpty;
-
-    const auto is_enemy = [](std::uint8_t candidate_base) noexcept {
-        return candidate_base == 19 || candidate_base == 43 ||
-            candidate_base == 45 || candidate_base == 46 || candidate_base == 49;
-    };
-    const auto strike_adjacent_enemy = [&](int candidate_x, int candidate_y) {
-        if (!in_bounds(candidate_x, candidate_y)) {
-            return false;
-        }
-        const auto candidate = index(
-            static_cast<std::uint16_t>(candidate_x),
-            static_cast<std::uint16_t>(candidate_y));
-        return is_enemy(level_.base_tiles[candidate]) && strike_enemy(candidate);
-    };
-
-    // Hammer targeting is centered on the hero. The facing cell wins, but a
-    // creature in another adjacent cell is still a valid lock-on target.
-    if (is_enemy(base) && strike_enemy(tile)) {
-        return true;
-    }
-    constexpr std::array<std::pair<int, int>, 4> kAdjacentOffsets{{
-        {1, 0}, {-1, 0}, {0, -1}, {0, 1}}};
-    for (const auto [offset_x, offset_y] : kAdjacentOffsets) {
-        const auto candidate_x = static_cast<int>(player_x_) + offset_x;
-        const auto candidate_y = static_cast<int>(player_y_) + offset_y;
-        if (candidate_x == target_x && candidate_y == target_y) {
-            continue;
-        }
-        if (strike_adjacent_enemy(candidate_x, candidate_y)) {
-            return true;
-        }
-    }
     if (!target_in_bounds) {
         return false;
     }
-    if (base == 18) {
+    const auto base = level_.base_tiles[tile];
+    const bool ice_hammer = tool_state_ >= 8;
+    bool changed = false;
+    bool consumed = false;
+    bool blocked = false;
+    if (ice_hammer) {
+        spawn_effect(
+            GameplayEffectKind::ToolImpact,
+            static_cast<std::uint16_t>(target_x),
+            static_cast<std::uint16_t>(target_y),
+            0,
+            kToolImpactEffectSteps);
+        changed = true;
+    }
+
+    switch (base) {
+    case 0:
+        blocked = true;
+        break;
+    case 9:
+        consumed = true;
+        changed = thaw_frozen_object(tile) || changed;
+        break;
+    case 10:
+        if (level_.state_tiles[tile] <= 0) {
+            level_.state_tiles[tile] = 1;
+            object_activity_ticks_[tile] = kObjectActivityTicks;
+            consumed = true;
+            changed = true;
+        }
+        break;
+    case 16:
+        consumed = true;
+        blocked = true;
+        break;
+    case 18: {
         const auto player_trigger = level_.trigger_tiles[index(player_x_, player_y_)] & 0xff;
         if (color_switch_direction_ == 0 && player_trigger != 15 && player_trigger != 16) {
             color_switch_direction_ = color_switch_progress_ == 0 ? 1 : -1;
             pending_events_.push_back(GameplayEvent::Switch);
         }
-        return true;
+        consumed = true;
+        changed = true;
+        break;
     }
-    if (base == 30) {
+    case 30:
         if (level_.state_tiles[tile] == 0) {
             level_.state_tiles[tile] = 1;
             pending_events_.push_back(GameplayEvent::Break);
         }
-        return true;
+        consumed = true;
+        changed = true;
+        break;
+    default:
+        if ((base != kEmpty && base >= 80) || is_closed_door(target_x, target_y)) {
+            consumed = true;
+            blocked = true;
+        }
+        break;
     }
-    if (base == 9) {
-        return thaw_frozen_object(tile);
-    }
-    if (base == 10 && level_.state_tiles[tile] <= 0) {
-        // cGame.method_230() only marks the terrain. method_332() removes it
-        // during the following object pass in the same gameplay frame.
-        level_.state_tiles[tile] = 1;
-        object_activity_ticks_[tile] = kObjectActivityTicks;
-        return true;
-    }
-    if (base == 16 || base == 0 || base >= 80) {
+
+    if (blocked) {
         pending_events_.push_back(GameplayEvent::HammerBlocked);
-        return true;
+        action_animation_ = action_direction_ == MoveDirection::Up ? 41u :
+            action_direction_ == MoveDirection::Right ? 42u :
+            action_direction_ == MoveDirection::Down ? 43u : 44u;
+        action_ticks_ = 0;
+        changed = true;
     }
-    return false;
+    if (consumed) {
+        return changed;
+    }
+
+    constexpr std::array<std::pair<int, int>, 5> kHitOffsets{{
+        {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    for (const auto [offset_x, offset_y] : kHitOffsets) {
+        const auto candidate_x = target_x + offset_x;
+        const auto candidate_y = target_y + offset_y;
+        if (!in_bounds(candidate_x, candidate_y)) {
+            continue;
+        }
+        const auto candidate = index(
+            static_cast<std::uint16_t>(candidate_x),
+            static_cast<std::uint16_t>(candidate_y));
+        const auto candidate_base = level_.base_tiles[candidate];
+        bool hit = candidate_base == 1 &&
+            candidate_x == target_x && candidate_y == target_y;
+        const bool enemy = candidate_base == 19 || candidate_base == 43 ||
+            candidate_base == 45 || candidate_base == 46 || candidate_base == 49;
+        if (enemy) {
+            hit = moving_object_overlaps_tile(
+                target_x, target_y, candidate_x, candidate_y);
+        }
+        if (!hit || (candidate_x == player_x_ && candidate_y == player_y_)) {
+            continue;
+        }
+        if (ice_hammer) {
+            if (enemy) {
+                pending_events_.push_back(GameplayEvent::EnemyHurt);
+            }
+            changed = freeze_object(candidate) || changed;
+        } else if (enemy && (candidate_base == 46 || candidate_base == 49)) {
+            pending_events_.push_back(GameplayEvent::EnemyHurt);
+            changed = true;
+        } else if (enemy) {
+            changed = strike_enemy(candidate) || changed;
+        }
+    }
+    return changed;
 }
 
 bool GameplaySession::strike_enemy(std::size_t tile) {
@@ -2604,8 +4551,28 @@ bool GameplaySession::strike_enemy(std::size_t tile) {
     if (base == 46 || base == 49) {
         // The original collision routine reports the hit but deliberately skips
         // the ordinary enemy hurt transition for these two objects.
-    } else if (base == 43 && (level_.state_tiles[tile] & 0x18000) == 0) {
-        remove_enemy_with_effect(tile);
+    } else if (base == 43 && (level_.state_tiles[tile] & 0xf8) == 0) {
+        auto state = level_.state_tiles[tile];
+        if ((state & 0x18000) == 0) {
+            remove_enemy_with_effect(tile);
+        } else {
+            state -= 0x8000;
+            const auto x = static_cast<std::uint16_t>(tile % level_.width);
+            const auto y = static_cast<std::uint16_t>(tile / level_.width);
+            state = (state & ~kPatrollerTargetXMask) |
+                (static_cast<std::int32_t>(x) << 17);
+            state = (state & ~kPatrollerTargetYMask) |
+                (static_cast<std::int32_t>(y) << 24);
+            if ((state & 7) == 1 || (state & 7) == 3) {
+                state = static_cast<std::int32_t>(
+                    static_cast<std::uint32_t>(state) | 0x80000000u);
+            } else {
+                state = static_cast<std::int32_t>(
+                    static_cast<std::uint32_t>(state) & 0x7fffffffu);
+            }
+            level_.state_tiles[tile] = (state & ~0xf8) | 0x78;
+            object_motions_[tile] = {};
+        }
     } else if (base == 45) {
         auto hits = (level_.state_tiles[tile] & 0x1c00) >> 10;
         if (hits >= 3) {
@@ -2619,6 +4586,13 @@ bool GameplaySession::strike_enemy(std::size_t tile) {
     } else {
         level_.state_tiles[tile] = (level_.state_tiles[tile] & ~0xf8) | 0x78;
         object_motions_[tile] = {};
+    }
+    // cGame.method_335()/method_345() wake the struck enemy's field_336
+    // neighborhood. Keep dispatching the hurt countdown until it reaches
+    // zero; otherwise the discrete port leaves a patroller frozen forever
+    // once its old activity window expires.
+    if (level_.base_tiles[tile] == base) {
+        object_activity_ticks_[tile] = kObjectActivityTicks;
     }
     pending_events_.push_back(GameplayEvent::EnemyHurt);
     return true;
@@ -2685,15 +4659,24 @@ bool GameplaySession::step_breakable_objects(
                     if (level_.base_tiles[neighbor] == 30 &&
                         level_.state_tiles[neighbor] == 0) {
                         level_.state_tiles[neighbor] = 1;
+                        object_activity_ticks_[neighbor] = kObjectActivityTicks;
                     }
                 }
             }
-            if (state >= 16) {
+            const auto removal_frame = base == 37 ? 8 : 16;
+            if (state >= removal_frame) {
                 level_.base_tiles[tile] = kEmpty;
-                level_.state_tiles[tile] = -1;
+                level_.state_tiles[tile] = state + 1;
                 object_motions_[tile] = {};
+                // cGame.method_329()/method_330() call method_345() on the
+                // exact frame the obstacle disappears. Without this wake,
+                // a supported rock or diamond stays dormant until the hero
+                // later enters its 3x3 neighborhood.
+                wake_object_physics_near(x, y);
+                object_activity_ticks_[tile] = kObjectActivityTicks;
             } else {
                 ++level_.state_tiles[tile];
+                object_activity_ticks_[tile] = kObjectActivityTicks;
             }
             changed = true;
         }
@@ -2915,15 +4898,19 @@ bool GameplaySession::step_ice_wasps() {
                     motion.progress > 6 ? motion.progress - 6 : 0);
                 if ((player_x_ == x && player_y_ == y) ||
                     (player_x_ == x && player_y_ == y + 1 && motion.progress <= 6)) {
-                    static_cast<void>(apply_damage(1));
+                    // method_312() passes the falling animation's low three
+                    // bits to method_61(1,48,...); animation 9 therefore
+                    // starts its knockback search at direction 1.
+                    static_cast<void>(apply_damage(
+                        1, static_cast<std::uint8_t>(animation & 7u)));
                 }
                 changed = true;
                 continue;
             }
             const auto below = index(x, static_cast<std::uint16_t>(y + 1));
-            if (level_.base_tiles[below] == kEmpty) {
-                level_.state_tiles[tile] = animation;
-                move_object(tile, below, ObjectMotionPhase::Idle, 18);
+        if (level_.base_tiles[below] == kEmpty) {
+            level_.state_tiles[tile] = animation;
+            move_object(tile, below, ObjectMotionPhase::Idle, 18, 0, true);
             } else {
                 level_.state_tiles[tile] = animation == 8 ? 10 : 11;
                 motion = {};
@@ -2935,14 +4922,21 @@ bool GameplaySession::step_ice_wasps() {
         const auto below = index(x, static_cast<std::uint16_t>(y + 1));
         if (level_.base_tiles[below] == kEmpty) {
             level_.state_tiles[tile] = (animation & 1u) == 0 ? 8 : 9;
-            move_object(tile, below, ObjectMotionPhase::Idle, 18);
+            move_object(tile, below, ObjectMotionPhase::Idle, 18, 0, true);
             changed = true;
             continue;
         }
 
-        if ((player_x_ == x && player_y_ == y) ||
-            (std::abs(static_cast<int>(player_x_) - static_cast<int>(x)) +
-                 std::abs(static_cast<int>(player_y_) - static_cast<int>(y)) == 1)) {
+        if (animation != 8 && animation != 9 &&
+            enemy_hit_by_dynamic_hazard(x, y)) {
+            remove_enemy_with_effect(tile);
+            pending_events_.push_back(GameplayEvent::EnemyHurt);
+            changed = true;
+            continue;
+        }
+
+        if (std::abs(static_cast<int>(player_x_) - static_cast<int>(x)) +
+                std::abs(static_cast<int>(player_y_) - static_cast<int>(y)) == 1) {
             if (player_y_ + 1 == y) {
                 animation = 17;
             } else if (player_x_ + 1 == x) {
@@ -2953,7 +4947,7 @@ bool GameplaySession::step_ice_wasps() {
             animation_tick = 0;
         } else {
             ++animation_tick;
-            if (animation_tick == 2) {
+            if (animation_tick == ice_wasp_projectile_tick(animation)) {
                 std::uint8_t projectile_direction = 0;
                 int projectile_x = x;
                 int projectile_y = y;
@@ -2982,15 +4976,8 @@ bool GameplaySession::step_ice_wasps() {
 
             if (animation_tick > ice_wasp_animation_duration(animation)) {
                 animation_tick = 0;
-                const auto delta_x = static_cast<int>(player_x_) - static_cast<int>(x);
-                const auto delta_y = static_cast<int>(player_y_) - static_cast<int>(y);
-                std::uint8_t target_direction = 0;
-                if (std::abs(delta_x) > std::abs(delta_y)) {
-                    target_direction = delta_x < 0 ? 4 : delta_x > 0 ? 2 : 0;
-                }
-                if (target_direction == 0) {
-                    target_direction = delta_y < 0 ? 1 : delta_y > 0 ? 3 : 0;
-                }
+                const auto target_direction = enemy_direction_toward(
+                    x, y, player_x_, player_y_, false);
                 switch (target_direction) {
                 case 1:
                     animation = player_x_ == x && animation != 6 && animation != 7
@@ -3016,6 +5003,99 @@ bool GameplaySession::step_ice_wasps() {
         changed = true;
     }
     return changed;
+}
+
+bool GameplaySession::step_base14_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    const auto source = index(x, y);
+    if (level_.base_tiles[source] != 14 || is_hook_target(source)) {
+        return false;
+    }
+
+    auto state = level_.state_tiles[source];
+    const auto timer = static_cast<std::uint8_t>(
+        (static_cast<std::uint32_t>(state) >> 8u) & 0xffu);
+    auto direction = (state & 8) != 0 ? 4u : 2u;
+    if (timer >= 20) {
+        const auto side_x = direction == 4
+            ? static_cast<int>(x) - 1
+            : static_cast<int>(x) + 1;
+        const auto side_base = in_bounds(side_x, y)
+            ? level_.base_tiles[index(
+                  static_cast<std::uint16_t>(side_x), y)]
+            : 0xff;
+        const auto side_open = side_base == kEmpty || side_base == 16 ||
+            side_base == 19 || side_base == 43;
+        if (can_accept_object(x, static_cast<int>(y) + 1) || side_open) {
+            level_.state_tiles[source] =
+                (state & ~0xff00) | (19 << 8);
+        }
+    } else {
+        auto& motion = object_motions_[source];
+        if (timer > 0) {
+            level_.state_tiles[source] =
+                (state & ~0xff00) |
+                (static_cast<std::int32_t>(timer - 1) << 8);
+            object_activity_ticks_[source] = kObjectActivityTicks;
+        } else if (motion.progress > 0) {
+            motion.progress = static_cast<std::uint8_t>(
+                motion.progress > kObjectStep
+                    ? motion.progress - kObjectStep
+                    : 0);
+        } else {
+            auto destination_x = x;
+            auto destination_y = y;
+            if (can_accept_object(x, static_cast<int>(y) + 1)) {
+                destination_y = static_cast<std::uint16_t>(y + 1);
+                direction = 3;
+            } else {
+                const auto side_x = direction == 4
+                    ? static_cast<int>(x) - 1
+                    : static_cast<int>(x) + 1;
+                if (can_accept_object(side_x, y)) {
+                    destination_x = static_cast<std::uint16_t>(side_x);
+                } else {
+                    direction = 0;
+                    const auto side_base = in_bounds(side_x, y)
+                        ? level_.base_tiles[index(
+                              static_cast<std::uint16_t>(side_x), y)]
+                        : 0xff;
+                    if (side_base != 16 && side_base != 19 &&
+                        side_base != 43) {
+                        // method_336() parks a blocked base-14 mover at
+                        // timer 20 unless the side cell is one of the
+                        // explicit enemy blockers.
+                        state = (state & ~0xff00) | (20 << 8);
+                    }
+                }
+            }
+
+            if (destination_x != x || destination_y != y) {
+                move_object(
+                    source,
+                    index(destination_x, destination_y),
+                    ObjectMotionPhase::Idle,
+                    kRockFallMotionUnits,
+                    0,
+                    true);
+                const auto destination = index(destination_x, destination_y);
+                level_.state_tiles[destination] =
+                    (level_.state_tiles[destination] & ~7) | direction;
+            } else {
+                level_.state_tiles[source] =
+                    (state & ~7) | direction;
+            }
+        }
+    }
+
+    // method_336() tests the object's current tile after advancing its
+    // motion. It does not use the generic player-contact direction.
+    if (player_x_ == x && player_y_ == y) {
+        static_cast<void>(apply_damage(
+            1, static_cast<std::uint8_t>(direction)));
+    }
+    return true;
 }
 
 void GameplaySession::begin_ice_projectile_impact(std::size_t tile) {
@@ -3070,7 +5150,8 @@ bool GameplaySession::step_ice_projectiles() {
         if ((player_x_ == x && player_y_ == y) ||
             (player_x_ == target_x && player_y_ == target_y &&
              motion.progress <= kIceProjectileStep)) {
-            static_cast<void>(apply_damage(1));
+            // cGame.method_306(48) uses method_61(2,48,0).
+            static_cast<void>(apply_damage(2));
         }
 
         if (motion.progress > 0) {
@@ -3343,12 +5424,16 @@ bool GameplaySession::freeze_object(std::size_t tile) {
     }
     const auto original_state = static_cast<std::uint32_t>(level_.state_tiles[tile]);
     const auto preserve_base43 = base == 43 ? kFrozenOriginalBase43 : 0u;
+    const auto x = static_cast<std::uint16_t>(tile % level_.width);
+    const auto y = static_cast<std::uint16_t>(tile / level_.width);
+    wake_object_physics_near(x, y);
     level_.base_tiles[tile] = 9;
     level_.state_tiles[tile] = static_cast<std::int32_t>(
         (original_state & ~kFrozenAppearanceMask) |
         (static_cast<std::uint32_t>(appearance) << 22u) |
         preserve_base43);
     object_motions_[tile] = {};
+    spawn_effect(GameplayEffectKind::Common, x, y, 1, kCommonEffectSteps);
     return true;
 }
 
@@ -3525,7 +5610,8 @@ bool GameplaySession::step_tibet_ice_traps() {
                 continue;
             }
             if (player_x_ == x && player_y_ == y - 1) {
-                static_cast<void>(apply_damage(1));
+                // cGame.method_318() uses the state64 damage path.
+                static_cast<void>(apply_burn_damage(1));
                 if (dead_) {
                     return true;
                 }
@@ -3738,7 +5824,9 @@ bool GameplaySession::step_mines() {
                         }
                         if (player_x_ == static_cast<std::uint16_t>(target_x) &&
                             player_y_ == static_cast<std::uint16_t>(target_y)) {
-                            static_cast<void>(apply_damage(1));
+                            // cGame.method_317() calls method_61(1,64,0)
+                            // for every cell in the mine blast.
+                            static_cast<void>(apply_burn_damage(1));
                         }
                     }
                 }
@@ -3762,29 +5850,42 @@ bool GameplaySession::step_sword_knights() {
                 continue;
             }
 
-            auto& motion = object_motions_[bottom];
-            const auto state = level_.state_tiles[bottom];
+            auto state = level_.state_tiles[bottom];
             const auto direction = (state & 7) == 4 ? 4u : 2u;
-            const auto attack_dx = direction == 4 ? 1 : -1;
+            // method_337 uses x - field_325[direction]: state 4 attacks the
+            // tile to the left, state 2 attacks the tile to the right.
+            const auto attack_dx = direction == 4 ? -1 : 1;
             const auto attack_x = static_cast<int>(x) + attack_dx;
             const bool player_in_attack_line =
                 in_bounds(attack_x, y) &&
                 player_x_ == static_cast<std::uint16_t>(attack_x) &&
                 (player_y_ == y || player_y_ == y + 1);
-
-            if (motion.progress > 0) {
-                motion.progress = static_cast<std::uint8_t>(
-                    motion.progress > 1 ? motion.progress - 1 : 0);
-                if (player_in_attack_line && motion.progress <= 11) {
+            auto progress = object_motions_[bottom].progress;
+            if (progress == 0 && player_in_attack_line &&
+                player_motion_ticks_ <= 12) {
+                progress = 36;
+            } else if (progress > 0) {
+                --progress;
+                if (player_in_attack_line && progress <= 11) {
                     static_cast<void>(apply_damage(1));
                 }
-                changed = true;
-                continue;
             }
 
-            if (player_in_attack_line && player_motion_ticks_ <= 12) {
-                motion.progress = 36;
-                motion.phase = ObjectMotionPhase::Idle;
+            level_.state_tiles[top] = state;
+            level_.state_tiles[bottom] = state;
+            object_motions_[top] = ObjectMotionState{
+                ObjectMotionPhase::Idle, progress, 0, 0};
+            object_motions_[bottom] = ObjectMotionState{
+                ObjectMotionPhase::Idle, progress, 0, 0};
+            if (progress > 0) {
+                object_activity_ticks_[top] = kObjectActivityTicks;
+                object_activity_ticks_[bottom] = kObjectActivityTicks;
+                changed = true;
+            }
+            if (enemy_hit_by_dynamic_hazard(x, y) ||
+                enemy_hit_by_dynamic_hazard(x, static_cast<std::uint16_t>(y + 1))) {
+                remove_enemy_with_effect(bottom);
+                pending_events_.push_back(GameplayEvent::EnemyHurt);
                 changed = true;
             }
         }
@@ -3823,8 +5924,60 @@ bool GameplaySession::is_falling(std::uint8_t base) const noexcept {
     return base == 0 || base == 1 || base == 8 || base == 9 || base == 47;
 }
 
+bool GameplaySession::enemy_hit_by_dynamic_hazard(
+    std::uint16_t x,
+    std::uint16_t y) const noexcept {
+    if (!in_bounds(x, y)) {
+        return false;
+    }
+
+    const auto side_is_active_blade = [this, y](int side_x, bool right_side) {
+        if (!in_bounds(side_x, y)) {
+            return false;
+        }
+        const auto side = index(
+            static_cast<std::uint16_t>(side_x), y);
+        if (level_.base_tiles[side] != 14 ||
+            object_motions_[side].progress > 0) {
+            return false;
+        }
+        const auto state = level_.state_tiles[side];
+        // cGame.method_343() only kills on the side toward which the blade
+        // currently sweeps. Direction 3 is the vertical/downward pose.
+        return (state & 7) != 3 && ((state & 8) != 0) == right_side;
+    };
+    return side_is_active_blade(static_cast<int>(x) + 1, true) ||
+        side_is_active_blade(static_cast<int>(x) - 1, false);
+}
+
 bool GameplaySession::crush_falling_target(std::size_t tile) {
     switch (level_.base_tiles[tile]) {
+    case 16: {
+        const auto x = static_cast<std::uint16_t>(tile % level_.width);
+        const auto y = static_cast<std::uint16_t>(tile / level_.width);
+        std::array<std::size_t, 2> parts{tile, tile};
+        if (y + 1 < level_.height &&
+            level_.base_tiles[index(x, static_cast<std::uint16_t>(y + 1))] == 16) {
+            parts[1] = index(x, static_cast<std::uint16_t>(y + 1));
+        } else if (y > 0 &&
+                   level_.base_tiles[index(x, static_cast<std::uint16_t>(y - 1))] == 16) {
+            parts[1] = index(x, static_cast<std::uint16_t>(y - 1));
+        }
+        for (const auto part : parts) {
+            level_.base_tiles[part] = kEmpty;
+            level_.state_tiles[part] = -1;
+            object_motions_[part] = {};
+            object_activity_ticks_[part] = 0;
+        }
+        spawn_effect(
+            GameplayEffectKind::EnemyDeath,
+            x,
+            y,
+            0,
+            kEnemyDeathEffectSteps);
+        pending_events_.push_back(GameplayEvent::EnemyHurt);
+        return true;
+    }
     case 11:
     case 19:
     case 43:
@@ -3847,6 +6000,29 @@ bool GameplaySession::crush_falling_target(std::size_t tile) {
 void GameplaySession::remove_enemy_with_effect(std::size_t tile) {
     const auto x = static_cast<std::uint16_t>(tile % level_.width);
     const auto y = static_cast<std::uint16_t>(tile / level_.width);
+    if (level_.base_tiles[tile] == 16) {
+        const auto top = y > 0 && level_.base_tiles[index(x, y - 1)] == 16
+            ? index(x, y - 1)
+            : tile;
+        const auto bottom = y + 1 < level_.height &&
+                level_.base_tiles[index(x, y + 1)] == 16
+            ? index(x, y + 1)
+            : tile;
+        for (const auto part : std::array<std::size_t, 2>{top, bottom}) {
+            level_.base_tiles[part] = kEmpty;
+            level_.state_tiles[part] = -1;
+            object_motions_[part] = {};
+            object_activity_ticks_[part] = 0;
+        }
+        spawn_effect(
+            GameplayEffectKind::EnemyDeath,
+            static_cast<std::uint16_t>(top % level_.width),
+            static_cast<std::uint16_t>(top / level_.width),
+            0,
+            kEnemyDeathEffectSteps);
+        advance_combat_gate();
+        return;
+    }
     level_.base_tiles[tile] = kEmpty;
     level_.state_tiles[tile] = -1;
     object_motions_[tile] = {};
@@ -3893,7 +6069,8 @@ void GameplaySession::move_object(
     std::size_t destination,
     ObjectMotionPhase phase,
     std::uint8_t progress,
-    std::uint8_t fall_chain) {
+    std::uint8_t fall_chain,
+    bool allow_player_occupied) {
     if (source >= level_.tile_count() || destination >= level_.tile_count() ||
         source == destination || level_.base_tiles[source] == kEmpty) {
         return;
@@ -3902,7 +6079,8 @@ void GameplaySession::move_object(
     const auto destination_y = static_cast<std::uint16_t>(destination / level_.width);
     const auto source_x = static_cast<std::uint16_t>(source % level_.width);
     const auto source_y = static_cast<std::uint16_t>(source / level_.width);
-    if ((destination_x == player_x_ && destination_y == player_y_) ||
+    if ((!allow_player_occupied &&
+         destination_x == player_x_ && destination_y == player_y_) ||
         level_.base_tiles[destination] != kEmpty) {
         // cGame only commits a move after method_310/method_309 has observed
         // an empty destination. Never overwrite a late-arriving object.
@@ -3934,10 +6112,13 @@ void GameplaySession::move_object(
             moved_state = (moved_state & ~7) | 3;
             break;
         case ObjectMotionPhase::PushedLeft:
-            moved_state = (moved_state & ~7) | 4;
+            // cGame.method_286(): a horizontal push clears the old roll
+            // marker and preparation bit, then records the direction used
+            // by method_351 to advance the 0x38 angle at progress 12 and 0.
+            moved_state = ((moved_state & ~0xe07) | 4 | 0x800);
             break;
         case ObjectMotionPhase::PushedRight:
-            moved_state = (moved_state & ~7) | 2;
+            moved_state = ((moved_state & ~0xe07) | 2 | 0x400);
             break;
         case ObjectMotionPhase::RollDownLeft:
             moved_state = (moved_state & ~7) | 4;
@@ -3947,6 +6128,15 @@ void GameplaySession::move_object(
             break;
         default:
             break;
+        }
+        if (phase == ObjectMotionPhase::FallDown) {
+            // method_351 stores the completed-fall count in bits 17..21;
+            // base-8 shattering and later support decisions read that raw
+            // field rather than a separate C++ counter.
+            const auto encoded_fall_chain = std::min(
+                31, static_cast<int>(fall_chain));
+            moved_state = (moved_state & ~0x3e0000) |
+                (encoded_fall_chain << 17);
         }
     }
     level_.base_tiles[destination] = moved_base;
@@ -3979,6 +6169,7 @@ void GameplaySession::move_object(
 
 void GameplaySession::initialize_combat_gates() {
     combat_gate_remaining_.fill(0);
+    combat_gate_message_text_by_group_.fill(57);
     for (auto& targets : combat_gate_door_targets_) {
         targets.clear();
     }
@@ -4000,6 +6191,12 @@ void GameplaySession::initialize_combat_gates() {
                 base == 46 || base == 49) {
                 if (combat_gate_remaining_[group] < 255) {
                     ++combat_gate_remaining_[group];
+                }
+                auto& message = combat_gate_message_text_by_group_[group];
+                if (base != 36) {
+                    message = combat_gate_enemy_message(level_);
+                } else if (message == 57) {
+                    message = 58;
                 }
                 trigger = -1;
                 continue;
@@ -4047,36 +6244,149 @@ void GameplaySession::initialize_combat_gates() {
 void GameplaySession::activate_combat_gate(std::size_t tile) {
     auto& trigger = level_.trigger_tiles[tile];
     const auto group_state = trigger >> 8;
-    trigger = -1;
+
+    // field_233 stores the remaining interpolation vector from the committed
+    // destination back toward the source tile. Therefore a rightward move
+    // closes x - 1 and a leftward move closes x + 1 in method_319().
+    // Vertical entry still attempts the current tile because only directionX
+    // participates in the source call.
+    int entrance_dx = 0;
+    if (player_motion_direction_ == MoveDirection::Left) {
+        entrance_dx = 1;
+    } else if (player_motion_direction_ == MoveDirection::Right) {
+        entrance_dx = -1;
+    }
+    const auto entrance_x = static_cast<int>(player_x_) + entrance_dx;
+    if (in_bounds(entrance_x, player_y_)) {
+        close_door(
+            static_cast<std::uint16_t>(entrance_x),
+            player_y_);
+    }
+
     if (group_state < 0 || group_state > 255) {
+        trigger = -1;
         return;
     }
 
     const auto group = static_cast<std::uint8_t>(group_state);
     active_combat_gate_ = group;
+    combat_gate_message_text_ = combat_gate_message_text_by_group_[group];
+    combat_gate_message_ticks_ = 0;
+    // i.aO() calls t(1), then i.n(group) calls t(1) again.
     pending_events_.push_back(GameplayEvent::Riddle);
-    set_combat_gate_targets(group, false);
+    pending_events_.push_back(GameplayEvent::Riddle);
 
-    int dx = 0;
-    int dy = 0;
-    switch (player_motion_direction_) {
-    case MoveDirection::Left: dx = -1; break;
-    case MoveDirection::Right: dx = 1; break;
-    case MoveDirection::Up: dy = -1; break;
-    case MoveDirection::Down: dy = 1; break;
-    }
-    const auto adjacent_x = static_cast<int>(player_x_) + dx;
-    const auto adjacent_y = static_cast<int>(player_y_) + dy;
-    if (in_bounds(adjacent_x, adjacent_y)) {
-        close_door(
-            static_cast<std::uint16_t>(adjacent_x),
-            static_cast<std::uint16_t>(adjacent_y));
+    combat_gate_cutscene_target_x_ = -1;
+    combat_gate_cutscene_target_y_ = -1;
+    for (std::uint16_t y = 1; y + 1 < level_.height; ++y) {
+        for (std::uint16_t x = 1; x + 1 < level_.width; ++x) {
+            const auto marker = index(x, y);
+            const auto marker_trigger = level_.trigger_tiles[marker];
+            if ((marker_trigger & 0xff) != 17 ||
+                (marker_trigger >> 8) != group) {
+                continue;
+            }
+
+            int target_y = -1;
+            if (level_.base_tiles[marker] == 18) {
+                target_y = y;
+            } else {
+                const auto above_y = static_cast<std::uint16_t>(y - 1);
+                const auto target_trigger = level_.trigger_tiles[index(x, above_y)];
+                const auto code = static_cast<std::uint8_t>(target_trigger & 0xff);
+                const auto phase = (target_trigger >> 8) & 0xf0;
+                if ((code == kDoorTrigger && phase != 0) ||
+                    code == 14 || code == 33) {
+                    target_y = above_y;
+                }
+            }
+            if (target_y >= 0) {
+                // i.n(int) keeps the last matching marker in scan order.
+                combat_gate_cutscene_target_x_ = static_cast<std::int16_t>(x);
+                combat_gate_cutscene_target_y_ = static_cast<std::int16_t>(target_y);
+            }
+        }
     }
 
-    if (combat_gate_remaining_[group] == 0) {
-        set_combat_gate_targets(group, true);
-        active_combat_gate_ = -1;
+    combat_camera_focus_x_ = static_cast<std::int32_t>(player_x_) * kTileSize;
+    combat_camera_focus_y_ = static_cast<std::int32_t>(player_y_) * kTileSize;
+    combat_camera_target_x_ = combat_camera_focus_x_;
+    combat_camera_target_y_ = combat_camera_focus_y_;
+    combat_gate_cutscene_phase_ = 1;
+    combat_gate_cutscene_delay_ = 0;
+    if (combat_gate_cutscene_target_x_ >= 0 && combat_gate_cutscene_target_y_ >= 0) {
+        combat_camera_target_x_ =
+            static_cast<std::int32_t>(combat_gate_cutscene_target_x_) * kTileSize;
+        combat_camera_target_y_ =
+            static_cast<std::int32_t>(combat_gate_cutscene_target_y_) * kTileSize;
     }
+
+    trigger = -1;
+}
+
+MoveResult GameplaySession::step_combat_gate_cutscene() {
+    const auto move_toward = [](std::int32_t& value,
+                                std::int32_t target,
+                                std::int32_t speed) {
+        if (value < target) {
+            value = std::min(value + speed, target);
+        } else if (value > target) {
+            value = std::max(value - speed, target);
+        }
+    };
+
+    switch (combat_gate_cutscene_phase_) {
+    case 1:
+        move_toward(combat_camera_focus_x_, combat_camera_target_x_, 8);
+        move_toward(combat_camera_focus_y_, combat_camera_target_y_, 8);
+        if (combat_camera_focus_x_ == combat_camera_target_x_ &&
+            combat_camera_focus_y_ == combat_camera_target_y_) {
+            combat_gate_cutscene_phase_ = 2;
+            combat_gate_cutscene_delay_ = 40;
+        }
+        break;
+    case 2:
+        if (combat_gate_cutscene_delay_ > 0) {
+            --combat_gate_cutscene_delay_;
+        }
+        if (combat_gate_cutscene_delay_ == 30 &&
+            combat_gate_cutscene_target_x_ >= 0 &&
+            combat_gate_cutscene_target_y_ >= 0) {
+            close_door(
+                static_cast<std::uint16_t>(combat_gate_cutscene_target_x_),
+                static_cast<std::uint16_t>(combat_gate_cutscene_target_y_));
+        }
+        if (combat_gate_cutscene_delay_ == 0) {
+            combat_gate_cutscene_phase_ = 3;
+            combat_camera_target_x_ = static_cast<std::int32_t>(player_x_) * kTileSize;
+            combat_camera_target_y_ = static_cast<std::int32_t>(player_y_) * kTileSize;
+            combat_gate_message_ticks_ = 80;
+        }
+        break;
+    case 3:
+        move_toward(combat_camera_focus_x_, combat_camera_target_x_, 5);
+        move_toward(combat_camera_focus_y_, combat_camera_target_y_, 5);
+        if (combat_camera_focus_x_ == combat_camera_target_x_ &&
+            combat_camera_focus_y_ == combat_camera_target_y_) {
+            combat_gate_cutscene_phase_ = 4;
+            combat_gate_cutscene_delay_ = 20;
+        }
+        break;
+    case 4:
+        if (combat_gate_cutscene_delay_ > 0) {
+            --combat_gate_cutscene_delay_;
+        }
+        if (combat_gate_cutscene_delay_ == 0) {
+            combat_gate_cutscene_phase_ = 0;
+            combat_gate_cutscene_target_x_ = -1;
+            combat_gate_cutscene_target_y_ = -1;
+        }
+        break;
+    default:
+        combat_gate_cutscene_phase_ = 0;
+        break;
+    }
+    return MoveResult::Moved;
 }
 
 void GameplaySession::set_combat_gate_targets(std::uint8_t group, bool open) {
@@ -4230,6 +6540,17 @@ void GameplaySession::normalize_loaded_level() {
         case 11:
             state = state == 1 ? 16 : 0;
             break;
+        case 16: {
+            const auto y = static_cast<std::uint16_t>(tile / level_.width);
+            if (y > 0 &&
+                (y + 1 >= level_.height ||
+                 level_.base_tiles[tile + level_.width] != 16)) {
+                const auto upper = tile - level_.width;
+                level_.base_tiles[upper] = 16;
+                level_.state_tiles[upper] = state;
+            }
+            break;
+        }
         case 12:
             diamond_gate_tile_ = tile;
             diamond_gate_remaining_ = state > 0
@@ -4238,7 +6559,11 @@ void GameplaySession::normalize_loaded_level() {
             base = kEmpty;
             break;
         case 14:
-            state = state == 4 ? 8 : 0;
+            // cGame keeps the archive direction in the low three bits.  A
+            // missing state byte is the only case that needs initialization;
+            // folding valid 2/4 directions to zero breaks method_336() and
+            // the matching ah()/method_201() animation.
+            state = state < 0 ? 0 : state;
             break;
         case 28:
             if (state > 10) {
@@ -4254,10 +6579,15 @@ void GameplaySession::normalize_loaded_level() {
             break;
         case 40:
         case 42:
-        case 43:
         case 9:
         case 48:
         case 49:
+            break;
+        case 43:
+            // cGame.method_296(): preserve the encoded direction/target
+            // byte, clear the two transient target flags and mark the
+            // palette-1 creature as hammer-active.
+            state = (state & ~0x18000) | 0x10000;
             break;
         case 41:
             if (state <= 0) {
@@ -4461,6 +6791,9 @@ void GameplaySession::capture_checkpoint(bool emit_event) {
     checkpoint_color_switch_direction_ = color_switch_direction_;
     checkpoint_combat_gate_remaining_ = combat_gate_remaining_;
     checkpoint_active_combat_gate_ = active_combat_gate_;
+    checkpoint_angkor_level5_stage_ = angkor_level5_stage_;
+    checkpoint_angkor_level5_fire_line_ = angkor_level5_fire_line_;
+    checkpoint_angkor_boss_ = angkor_boss_;
     if (emit_event) {
         pending_events_.push_back(GameplayEvent::Checkpoint);
     }

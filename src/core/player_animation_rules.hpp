@@ -1,0 +1,78 @@
+#pragma once
+
+#include <cstdint>
+
+namespace dr {
+
+[[nodiscard]] constexpr bool player_uses_environment_animation(
+    std::uint8_t animation) noexcept {
+    return animation <= 9 || animation == 11 ||
+        (animation >= 24 && animation <= 27);
+}
+
+[[nodiscard]] constexpr std::uint8_t map_player_animation_request(
+    std::uint8_t requested,
+    std::uint8_t facing,
+    bool interior_tile,
+    std::int32_t environment_cell,
+    std::uint8_t base_below) noexcept {
+    if (!interior_tile || facing < 1 || facing > 4) {
+        return requested;
+    }
+
+    const auto environment = static_cast<std::uint8_t>(
+        (static_cast<std::uint32_t>(environment_cell) >> 3u) & 0x0fu);
+    if ((environment == 7 || environment == 8) &&
+        player_uses_environment_animation(requested)) {
+        return static_cast<std::uint8_t>(35u + facing);
+    }
+
+    const bool unsupported =
+        static_cast<std::int8_t>(base_below) < 0 || base_below == 14;
+    if (!unsupported) {
+        return requested;
+    }
+
+    switch (requested) {
+    case 0: return 0;
+    case 1: return 35;
+    case 2: return 2;
+    case 3: return 34;
+    case 14: return 28;
+    case 16: return 29;
+    case 20: return 30;
+    case 21: return 32;
+    case 22: return 31;
+    case 23: return 33;
+    case 42: return 46;
+    case 44: return 45;
+    default: return requested;
+    }
+}
+
+[[nodiscard]] constexpr std::uint8_t post_update_player_animation_request(
+    std::uint8_t current,
+    std::uint8_t facing,
+    bool has_support) noexcept {
+    switch (current) {
+    case 5: return has_support ? current : 24;
+    case 7: return has_support ? current : 25;
+    case 8: return has_support ? current : 26;
+    case 9: return has_support ? current : 27;
+    case 24: return has_support ? 5 : current;
+    case 25: return has_support ? 7 : current;
+    case 26: return has_support ? current : 8;
+    case 27: return has_support ? current : 9;
+    case 36:
+    case 37:
+    case 38:
+    case 39:
+        return facing >= 1 && facing <= 4
+            ? static_cast<std::uint8_t>(3u + facing)
+            : current;
+    default:
+        return current;
+    }
+}
+
+} // namespace dr

@@ -19,6 +19,7 @@ enum class ScreenState : std::uint8_t {
     Title,
     MainMenu,
     WorldSelect,
+    Shop,
     LevelSelect,
     LevelPreview,
     Game,
@@ -45,6 +46,7 @@ struct MenuFrame final {
     ConfirmationAction confirmation_action = ConfirmationAction::None;
     std::size_t return_selected_item = 0;
     std::size_t selected_item = 0;
+    std::size_t shop_selected_item = 0;
     std::size_t world_index = 0;
     std::size_t level_index = 0;
     std::size_t archive_level_index = 0;
@@ -61,10 +63,24 @@ struct MenuFrame final {
     std::size_t special_total = 0;
     std::size_t total_collected = 0;
     std::size_t total_special_collected = 0;
+    std::uint16_t shop_balance = 0;
+    std::int32_t shop_price = 150;
+    std::uint8_t shop_message_text = 6;
+    std::uint8_t shop_preview_max_health = 5;
+    bool shop_purchase_notice = false;
+    std::uint64_t shop_notice_until_ms = 0;
     std::uint64_t visual_tick = 0;
     std::uint64_t gameplay_tick = 0;
     std::uint8_t color_switch_progress = 0;
     std::int8_t color_switch_direction = 0;
+    bool angkor_level5_active = false;
+    std::uint8_t angkor_level5_stage = 0;
+    std::uint16_t angkor_level5_fire_line = 816;
+    std::uint8_t angkor_level5_pillar_animation = 0;
+    std::uint16_t angkor_level5_pillar_animation_tick = 0;
+    std::uint8_t angkor_level5_fire_animation = 2;
+    std::uint16_t angkor_level5_flash_ticks = 0;
+    AngkorBossState angkor_boss;
     std::uint64_t player_animation_started_at = 0;
     std::uint8_t player_animation = 0;
     std::uint8_t player_facing = 1;
@@ -76,6 +92,9 @@ struct MenuFrame final {
     std::uint8_t silver_keys = 0;
     std::uint8_t player_invulnerability_ticks = 0;
     std::uint8_t player_hurt_ticks = 0;
+    std::uint8_t player_burn_ticks = 0;
+    std::uint8_t player_death_ticks = 0;
+    std::uint8_t player_suicide_ticks = 0;
     std::uint8_t player_crush_ticks = 0;
     std::uint8_t player_motion_ticks = 0;
     std::uint8_t player_turn_ticks = 0;
@@ -95,9 +114,15 @@ struct MenuFrame final {
     std::uint8_t chest_action_ticks = 0;
     std::uint8_t chest_search_animation = 40;
     std::optional<std::uint8_t> chest_reward_base;
+    std::uint16_t chest_reward_amount = 0;
     std::int8_t compass_dx = 0;
     std::int8_t compass_dy = 0;
     bool last_move_blocked = false;
+    bool combat_gate_cutscene_active = false;
+    std::int32_t combat_camera_focus_x = 0;
+    std::int32_t combat_camera_focus_y = 0;
+    std::uint8_t combat_gate_message_text = 57;
+    std::uint8_t combat_gate_message_ticks = 0;
 };
 
 struct FrameState {

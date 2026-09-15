@@ -11,6 +11,9 @@
 
 namespace dr {
 
+class GameplaySessionTestAccess;
+class RuntimeTestAccess;
+
 enum class MoveDirection : std::uint8_t {
     Left,
     Right,
@@ -24,6 +27,7 @@ enum class MoveResult : std::uint8_t {
     Pushed,
     Collected,
     Damaged,
+    Restored,
     Completed,
     Died,
 };
@@ -36,6 +40,7 @@ enum class GameplayEvent : std::uint8_t {
     ChestSearch,
     ChestOpen,
     HeroHurt,
+    HeroDeath,
     EnemyHurt,
     Break,
     Checkpoint,
@@ -72,6 +77,7 @@ enum class GameplayEffectKind : std::uint8_t {
     Common,
     TerrainBreak,
     EnemyDeath,
+    ToolImpact,
 };
 
 struct GameplayEffectState final {
@@ -96,6 +102,42 @@ struct IceBeamState final {
 struct AngkorFlameState final {
     std::uint8_t animation_frame = 0;
     std::uint8_t reach = 0;
+};
+
+struct AngkorLevel5State final {
+    bool active = false;
+    std::uint8_t trigger_stage = 0;
+    std::uint16_t fire_line = 816;
+    std::uint8_t pillar_animation = 0;
+    std::uint16_t pillar_animation_tick = 0;
+    std::uint8_t fire_animation = 2;
+    std::uint16_t flash_ticks = 0;
+};
+
+// cGame.field_180..183 and the b0.f sprite instance used by world 0 level 8.
+// Keep this separate from ordinary map enemies: the original JAR dispatches
+// this encounter through method_278() instead of the regular object scan.
+struct AngkorBossState final {
+    bool active = false;
+    bool defeated = false;
+    std::uint8_t phase = 0;
+    // cGame.field_181 is signed: method_278() subtracts two in phase 9.
+    std::int16_t phase_ticks = 0;
+    std::uint8_t health = 3;
+    std::uint8_t lane = 0;
+    std::uint8_t animation = 0;
+    std::uint16_t animation_tick = 0;
+    // cGame.field_132 drives the phase-10/11 attack animation separately
+    // from field_181.
+    std::uint8_t attack_ticks = 0;
+    std::uint8_t damage_phase = 0;
+    bool auxiliary_active = false;
+    std::uint8_t auxiliary_animation = 0;
+    std::uint16_t auxiliary_animation_tick = 0;
+    std::int32_t anchor_x = 240;
+    std::int32_t anchor_y = 1256;
+    bool attack_locked = false;
+    bool attack_active = false;
 };
 
 [[nodiscard]] constexpr AngkorFlameState angkor_flame_state(
@@ -162,23 +204,30 @@ struct RetractableSpikeState final {
 [[nodiscard]] constexpr bool enemy_contact_damage_active(
     std::uint8_t base,
     std::int32_t state) noexcept {
-    if (base != 19 && base != 43 && base != 45 && base != 46 && base != 49) {
-        return false;
-    }
-    if (state < 0) {
-        return true;
-    }
     if (base == 19 || base == 43 || base == 49) {
         return (state & 0xf8) == 0;
     }
-    return (state & 0xf8) != 0x78;
+    if (base == 45) {
+        return (state & 0xf) != 10;
+    }
+    return base == 46;
 }
 
 class GameplaySession final {
+    friend class GameplaySessionTestAccess;
+    friend class RuntimeTestAccess;
+
 public:
     static constexpr std::uint8_t kMaxHealth = 4;
-    static constexpr std::uint8_t kCrushGraceSteps = 40;
+    // o.f animation 11 lasts 9+3+7+4+4+2+2 fixed frames. Target i.aB()
+    // applies max-health damage when that animation reaches its end.
+    static constexpr std::uint8_t kCrushGraceSteps = 31;
+    static constexpr std::uint8_t kCrushTimeoutSteps = 40;
     static constexpr std::uint8_t kDamageInvulnerabilitySteps = 40;
+    static constexpr std::uint8_t kHurtAnimationSteps = 8;
+    static constexpr std::uint8_t kBurnAnimationSteps = 16;
+    static constexpr std::uint8_t kDeathTransitionSteps = 80;
+    static constexpr std::uint8_t kSuicideAnimationSteps = 42;
     static constexpr std::uint8_t kFreezeEscapeInputs = 5;
 
     explicit GameplaySession(
@@ -192,7 +241,7 @@ public:
     [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
     [[nodiscard]] MoveResult step();
     [[nodiscard]] MoveResult step(std::uint64_t now_ms);
-    void suicide();
+    [[nodiscard]] bool suicide();
     void restore_checkpoint();
     void restore_checkpoint_with_effect();
     [[nodiscard]] const WorldLevel& level() const noexcept;
@@ -221,9 +270,19 @@ public:
     [[nodiscard]] std::uint8_t tool_state() const noexcept;
     [[nodiscard]] std::uint8_t invulnerability_ticks() const noexcept;
     [[nodiscard]] std::uint8_t hurt_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t burn_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t death_ticks() const noexcept;
+    [[nodiscard]] std::uint8_t suicide_ticks() const noexcept;
     [[nodiscard]] std::uint8_t crush_ticks() const noexcept;
     [[nodiscard]] std::uint8_t player_motion_ticks() const noexcept;
+    [[nodiscard]] bool player_turning() const noexcept;
     [[nodiscard]] MoveDirection player_motion_direction() const noexcept;
+    void begin_player_turn(MoveDirection direction);
+    // Runtime submits input after this tick's world update, so the new
+    // motion must be eligible to advance on the next logical step. Direct
+    // GameplaySession callers retain the standalone move-then-step cadence.
+    void mark_player_input_committed_after_world_step() noexcept;
+    void reset_push_hold_counter() noexcept;
     [[nodiscard]] bool push_attempted() const noexcept;
     [[nodiscard]] const std::vector<ObjectMotionState>& object_motions() const noexcept;
     [[nodiscard]] std::uint8_t object_activity_ticks(
@@ -242,6 +301,7 @@ public:
     [[nodiscard]] std::uint8_t chest_action_ticks() const noexcept;
     [[nodiscard]] std::uint8_t chest_search_animation() const noexcept;
     [[nodiscard]] std::optional<std::uint8_t> chest_reward_base() const noexcept;
+    [[nodiscard]] std::uint16_t chest_reward_amount() const noexcept;
     [[nodiscard]] bool entering() const noexcept;
     [[nodiscard]] bool exiting() const noexcept;
     [[nodiscard]] MoveDirection transition_direction() const noexcept;
@@ -253,6 +313,13 @@ public:
     [[nodiscard]] std::uint64_t world_ticks() const noexcept;
     [[nodiscard]] std::uint8_t color_switch_progress() const noexcept;
     [[nodiscard]] std::int8_t color_switch_direction() const noexcept;
+    [[nodiscard]] bool combat_gate_cutscene_active() const noexcept;
+    [[nodiscard]] std::int32_t combat_camera_focus_x() const noexcept;
+    [[nodiscard]] std::int32_t combat_camera_focus_y() const noexcept;
+    [[nodiscard]] std::uint8_t combat_gate_message_text() const noexcept;
+    [[nodiscard]] std::uint8_t combat_gate_message_ticks() const noexcept;
+    [[nodiscard]] AngkorLevel5State angkor_level5_state() const noexcept;
+    [[nodiscard]] AngkorBossState angkor_boss_state() const noexcept;
     [[nodiscard]] std::uint64_t state_fingerprint() const noexcept;
 
 private:
@@ -275,9 +342,22 @@ private:
     void activate_combat_gate(std::size_t tile);
     void set_combat_gate_targets(std::uint8_t group, bool open);
     void advance_combat_gate();
+    [[nodiscard]] MoveResult step_combat_gate_cutscene();
     [[nodiscard]] bool try_push(int x, int y, int dx, int dy);
+    [[nodiscard]] bool try_push_two_cell_ice_object(
+        int x,
+        int y,
+        int dx,
+        int dy);
     [[nodiscard]] MoveResult step_transition();
     [[nodiscard]] bool settle_world();
+    [[nodiscard]] bool is_angkor_level5() const noexcept;
+    [[nodiscard]] bool step_angkor_level5();
+    [[nodiscard]] bool is_angkor_boss() const noexcept;
+    [[nodiscard]] bool step_angkor_boss();
+    [[nodiscard]] bool boss_hits_player() const noexcept;
+    void trigger_angkor_level5_line(std::size_t tile);
+    void clear_angkor_level5_line(std::size_t tile);
     [[nodiscard]] bool step_breakable_objects(
         std::uint16_t min_x,
         std::uint16_t max_x,
@@ -292,6 +372,9 @@ private:
     [[nodiscard]] bool step_color_switch();
     [[nodiscard]] bool step_ice_wasps();
     [[nodiscard]] bool step_ice_projectiles();
+    [[nodiscard]] bool step_base14_at(
+        std::uint16_t x,
+        std::uint16_t y);
     [[nodiscard]] bool step_ice_lasers();
     [[nodiscard]] bool step_ice_beams();
     void begin_ice_projectile_impact(std::size_t tile);
@@ -311,6 +394,28 @@ private:
         std::uint16_t max_x,
         std::uint16_t min_y,
         std::uint16_t max_y);
+    [[nodiscard]] bool step_wall_crawler_at(
+        std::uint16_t x,
+        std::uint16_t y);
+    [[nodiscard]] bool step_patroller_at(
+        std::uint16_t x,
+        std::uint16_t y,
+        std::uint8_t base);
+    [[nodiscard]] bool step_monkey_at(
+        std::uint16_t x,
+        std::uint16_t y);
+    [[nodiscard]] std::uint8_t enemy_direction_toward(
+        std::uint16_t x,
+        std::uint16_t y,
+        std::uint16_t target_x,
+        std::uint16_t target_y,
+        bool reject_blocked_vertical) const noexcept;
+    [[nodiscard]] bool retractable_spike_occupies(
+        int x,
+        int y) const noexcept;
+    [[nodiscard]] bool retractable_spike_blocks_player_entry(
+        int x,
+        int y) const noexcept;
     [[nodiscard]] bool can_patroller_enter(int x, int y) const noexcept;
     [[nodiscard]] bool dig_at_player();
     [[nodiscard]] bool collect_at_player();
@@ -319,20 +424,34 @@ private:
     [[nodiscard]] bool step_action();
     [[nodiscard]] bool step_hook();
     [[nodiscard]] bool strike_tool_target();
-    [[nodiscard]] std::optional<MoveDirection> find_hook_direction(
-        MoveDirection facing) const noexcept;
-    [[nodiscard]] bool can_hook_target(std::uint8_t base, std::int32_t state) const noexcept;
-    void begin_hook(MoveDirection direction);
+    [[nodiscard]] bool begin_tool_action(MoveDirection facing);
+    [[nodiscard]] bool can_select_hook_target(
+        std::uint8_t base,
+        std::int32_t state) const noexcept;
+    [[nodiscard]] bool can_attach_hook_target(
+        std::uint8_t base,
+        std::int32_t state) const noexcept;
+    [[nodiscard]] bool begin_hook(MoveDirection direction);
     [[nodiscard]] std::uint8_t hook_action_animation(bool pulling) const noexcept;
     void contact_hook_target(std::size_t target);
     void move_hook_target(int dx);
     void cancel_hook();
     void clear_hook_chain();
     [[nodiscard]] bool is_hook_target(std::size_t tile) const noexcept;
-    [[nodiscard]] std::optional<MoveDirection> find_strike_enemy_direction(
-        MoveDirection facing) const noexcept;
-    [[nodiscard]] bool apply_damage(std::uint8_t amount);
+    [[nodiscard]] bool moving_object_overlaps_tile(
+        int tile_x,
+        int tile_y,
+        int object_x,
+        int object_y) const noexcept;
+    [[nodiscard]] bool apply_damage(
+        std::uint8_t amount,
+        std::uint8_t knockback_direction = 0);
+    [[nodiscard]] bool apply_burn_damage(std::uint8_t amount);
     [[nodiscard]] bool apply_flame_damage();
+    [[nodiscard]] bool enemy_hit_by_dynamic_hazard(
+        std::uint16_t x,
+        std::uint16_t y) const noexcept;
+    [[nodiscard]] MoveResult finish_player_death();
     void advance_effects();
     void spawn_effect(
         GameplayEffectKind kind,
@@ -356,7 +475,8 @@ private:
         std::size_t destination,
         ObjectMotionPhase phase,
         std::uint8_t progress,
-        std::uint8_t fall_chain = 0);
+        std::uint8_t fall_chain = 0,
+        bool allow_player_occupied = false);
     void normalize_loaded_level();
     void rebuild_linked_door_states();
     void begin_entrance(std::uint16_t target_x, std::uint16_t target_y);
@@ -368,6 +488,9 @@ private:
     std::uint16_t player_x_ = 0;
     std::uint16_t player_y_ = 0;
     bool push_attempted_ = false;
+    // Direct session callers keep the atomic move API. Runtime explicitly
+    // resets this to the Java input-loop value before accepting player input.
+    std::int32_t push_hold_counter_ = -1;
     std::size_t diamonds_collected_ = 0;
     std::size_t diamond_total_ = 0;
     std::size_t special_collectibles_collected_ = 0;
@@ -407,8 +530,19 @@ private:
     std::array<std::uint8_t, 256> combat_gate_remaining_{};
     std::array<std::uint8_t, 256> checkpoint_combat_gate_remaining_{};
     std::array<std::vector<std::size_t>, 256> combat_gate_door_targets_{};
+    std::array<std::uint8_t, 256> combat_gate_message_text_by_group_{};
     std::int16_t active_combat_gate_ = -1;
     std::int16_t checkpoint_active_combat_gate_ = -1;
+    std::int16_t combat_gate_cutscene_target_x_ = -1;
+    std::int16_t combat_gate_cutscene_target_y_ = -1;
+    std::uint8_t combat_gate_cutscene_phase_ = 0;
+    std::uint8_t combat_gate_cutscene_delay_ = 0;
+    std::uint8_t combat_gate_message_text_ = 57;
+    std::uint8_t combat_gate_message_ticks_ = 0;
+    std::int32_t combat_camera_focus_x_ = 0;
+    std::int32_t combat_camera_focus_y_ = 0;
+    std::int32_t combat_camera_target_x_ = 0;
+    std::int32_t combat_camera_target_y_ = 0;
     std::uint8_t health_ = kMaxHealth;
     std::uint8_t max_health_ = kMaxHealth;
     std::uint8_t tool_state_ = 0;
@@ -417,10 +551,18 @@ private:
     std::uint8_t silver_keys_ = 0;
     std::uint8_t invulnerability_ticks_ = 0;
     std::uint8_t hurt_ticks_ = 0;
+    std::uint8_t burn_ticks_ = 0;
+    std::uint8_t death_ticks_ = 0;
+    std::uint8_t suicide_ticks_ = 0;
     std::uint8_t crush_ticks_ = 0;
+    std::uint8_t crush_timeout_ticks_ = kCrushTimeoutSteps;
+    bool crush_pressure_active_ = false;
+    bool player_animation_gated_this_step_ = false;
+    bool crush_timeout_returned_this_step_ = false;
     std::uint8_t player_motion_ticks_ = 0;
     std::optional<std::uint64_t> player_motion_started_tick_;
     MoveDirection player_motion_direction_ = MoveDirection::Right;
+    bool player_turning_ = false;
     bool player_frozen_ = false;
     std::uint8_t freeze_inputs_remaining_ = 0;
     std::int8_t freeze_offset_x_ = 0;
@@ -433,9 +575,22 @@ private:
     bool chest_reward_collected_ = false;
     bool chest_displaying_reward_ = false;
     std::optional<std::uint8_t> chest_reward_base_;
+    std::uint16_t chest_reward_amount_ = 0;
+    std::optional<std::uint16_t> treasure_completion_ticks_;
     std::optional<std::uint64_t> last_chest_search_end_ms_;
     std::uint64_t current_time_ms_ = 0;
     std::uint64_t world_ticks_ = 0;
+    std::uint8_t angkor_level5_stage_ = 0;
+    std::uint16_t angkor_level5_fire_line_ = 816;
+    std::uint16_t angkor_level5_flash_ticks_ = 0;
+    std::uint8_t angkor_level5_pillar_animation_ = 0;
+    std::uint16_t angkor_level5_pillar_animation_tick_ = 0;
+    std::uint8_t angkor_level5_fire_animation_ = 2;
+    std::uint16_t angkor_level5_fire_animation_tick_ = 0;
+    std::uint8_t checkpoint_angkor_level5_stage_ = 0;
+    std::uint16_t checkpoint_angkor_level5_fire_line_ = 816;
+    AngkorBossState angkor_boss_;
+    AngkorBossState checkpoint_angkor_boss_;
     std::optional<std::uint64_t> world_settle_tick_;
     std::optional<std::uint64_t> rock_physics_tick_;
     std::uint8_t color_switch_progress_ = 0;

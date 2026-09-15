@@ -32,3 +32,6 @@ CMakeUserPresets.json
 # Local tooling
 .DS_Store
 Thumbs.db
+/.omx/
+/build-review/
+/C?/

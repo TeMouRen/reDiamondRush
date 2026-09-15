@@ -1,5 +1,7 @@
 #include "core/runtime.hpp"
 
+#include "core/player_animation_rules.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -10,6 +12,7 @@
 #include <utility>
 
 #include "core/sprite_decoder.hpp"
+#include "core/shop_rules.hpp"
 #include "core/world_archive.hpp"
 #include "core/world_map.hpp"
 
@@ -21,6 +24,9 @@ constexpr std::string_view kSaveFileName = "diamond_rush.sav";
 constexpr std::string_view kPreferencesFileName = "preferences.bin";
 constexpr std::array<std::uint8_t, 4> kPreferencesMagic{'D', 'R', 'P', 1};
 constexpr double kGameplayStepSeconds = 1.0 / 20.0;
+constexpr std::uint8_t kShopOwnedText = 0;
+constexpr std::uint8_t kShopBuyText = 6;
+constexpr std::uint8_t kShopInsufficientDiamondsText = 41;
 
 std::filesystem::path default_save_root() {
 #if defined(_MSC_VER)
@@ -117,10 +123,10 @@ Runtime::Runtime(
         }
     }
 
-    constexpr std::array<std::string_view, 13> kGameSpritePacks{
+    constexpr std::array<std::string_view, 15> kGameSpritePacks{
         "ui.f", "0.f", "1.f", "2.f", "cm.f",
         "gen0.f", "gen1.f", "gen2.f", "gen3.f", "gen4.f", "o.f",
-        "ms.f", "mmv.f"};
+        "ms.f", "mmv.f", "mm0.f", "b0.f"};
     for (const auto pack_name : kGameSpritePacks) {
         std::string pack_error;
         auto pack = load_sprite_pack(
@@ -204,37 +210,57 @@ void Runtime::tick(double dt_seconds) {
     frame_.menu.visual_tick = static_cast<std::uint64_t>(
         elapsed_seconds_ / kGameplayStepSeconds);
     const auto now_ms = static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0);
-    audio_.tick(now_ms);
-    if (frame_.menu.player_animation >= 4 &&
-        frame_.menu.visual_tick >= player_motion_until_tick_ &&
-        frame_.menu.player_motion_ticks == 0 &&
-        !frame_.menu.player_entering &&
-        !frame_.menu.player_exiting &&
-        !frame_.menu.player_opening_chest &&
-        !frame_.menu.player_actioning &&
-        frame_.menu.player_hurt_ticks == 0 &&
-        frame_.menu.player_crush_ticks == 0) {
-        set_player_animation(static_cast<std::uint8_t>(
-            frame_.menu.player_facing - 1));
+    if (frame_.menu.shop_purchase_notice &&
+        now_ms >= frame_.menu.shop_notice_until_ms) {
+        frame_.menu.shop_purchase_notice = false;
     }
+    audio_.tick(now_ms);
     if (frame_.menu.screen == ScreenState::Game && gameplay_) {
         gameplay_step_accumulator_ += clamped_dt;
         while (gameplay_step_accumulator_ >= kGameplayStepSeconds) {
             gameplay_step_accumulator_ -= kGameplayStepSeconds;
-            process_gameplay_input();
+            const bool player_direction_active =
+                gameplay_->player_motion_ticks() > 0 ||
+                held_move_direction().has_value();
+            // Java UVoid() runs the nearby-world scan before it commits the
+            // direction/action selected by handleKeyPresses(). Keep the
+            // pre-step gate so the tick that consumes the last 6 pixels does
+            // not immediately start a second move or tool action.
+            const auto gated_before_step = gameplay_input_gated();
+            const auto result = gameplay_->step(now_ms);
+            if (result != MoveResult::Completed &&
+                result != MoveResult::Restored &&
+                result != MoveResult::Died) {
+                process_gameplay_input(gated_before_step);
+            }
             if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 break;
             }
-            const auto result = gameplay_->step(now_ms);
+            if (!no_keys_pressed_ && frame_.menu.player_facing != 0) {
+                input_turn_cooldown_ticks_ = 10;
+            }
+            if (input_turn_cooldown_ticks_ > 0) {
+                --input_turn_cooldown_ticks_;
+            }
             sync_gameplay_frame();
+            if (player_direction_active) {
+                // Java updates nBoolean after UVoid() has committed the
+                // current direction, not before the world pass. Refresh
+                // against the post-input player cell.
+                refresh_player_support();
+            }
+            post_update_player_animation();
             play_gameplay_events(now_ms);
             persist_immediate_level_progress();
             if (result == MoveResult::Completed) {
                 complete_active_level();
                 break;
             }
+            if (result == MoveResult::Restored) {
+                finish_checkpoint_restore();
+                break;
+            }
             if (result == MoveResult::Died) {
-                static_cast<void>(audio_.play(SoundId::Death, now_ms));
                 frame_.menu.screen = ScreenState::GameOver;
                 frame_.menu.selected_item = 0;
                 break;
@@ -247,10 +273,75 @@ void Runtime::tick(double dt_seconds) {
 void Runtime::on_key_down(int vk_code) {
     switch (vk_code) {
     case 0x25:
+    case 0x27:
+    case 0x26:
+    case 0x28:
+    case 0x20:
+    case 0x0D:
+    case 0x58:
+    case 0x5A:
+    case 0x08:
+    case 0x1B:
+        no_keys_pressed_ = false;
+        break;
+    default:
+        break;
+    }
+    if (frame_.menu.shop_purchase_notice) {
+        switch (vk_code) {
+        case 0x25:
+            if (!input_.left) {
+                input_.left = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x27:
+            if (!input_.right) {
+                input_.right = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x26:
+            if (!input_.up) {
+                input_.up = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x28:
+            if (!input_.down) {
+                input_.down = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x20:
+        case 0x0D:
+        case 0x58:
+        case 0x5A:
+            if (!input_.action) {
+                input_.action = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x08:
+            if (!input_.suicide) {
+                input_.suicide = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        case 0x1B:
+            if (!input_.back) {
+                input_.back = true;
+                frame_.menu.shop_purchase_notice = false;
+            }
+            return;
+        default:
+            break;
+        }
+    }
+    switch (vk_code) {
+    case 0x25:
         if (!input_.left) {
-            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
-                buffered_move_direction_ = MoveDirection::Left;
-            } else {
+            if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 handle_press(vk_code);
             }
         }
@@ -258,9 +349,7 @@ void Runtime::on_key_down(int vk_code) {
         break;
     case 0x27:
         if (!input_.right) {
-            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
-                buffered_move_direction_ = MoveDirection::Right;
-            } else {
+            if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 handle_press(vk_code);
             }
         }
@@ -268,9 +357,7 @@ void Runtime::on_key_down(int vk_code) {
         break;
     case 0x26:
         if (!input_.up) {
-            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
-                buffered_move_direction_ = MoveDirection::Up;
-            } else {
+            if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 handle_press(vk_code);
             }
         }
@@ -278,9 +365,7 @@ void Runtime::on_key_down(int vk_code) {
         break;
     case 0x28:
         if (!input_.down) {
-            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
-                buffered_move_direction_ = MoveDirection::Down;
-            } else {
+            if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 handle_press(vk_code);
             }
         }
@@ -291,13 +376,21 @@ void Runtime::on_key_down(int vk_code) {
     case 0x58:
     case 0x5A:
         if (!input_.action) {
-            handle_press(vk_code);
+            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
+                gameplay_action_pending_ = true;
+            } else {
+                handle_press(vk_code);
+            }
         }
         input_.action = true;
         break;
     case 0x08:
         if (!input_.suicide) {
-            handle_press(vk_code);
+            if (frame_.menu.screen == ScreenState::Game && gameplay_) {
+                gameplay_suicide_pending_ = true;
+            } else {
+                handle_press(vk_code);
+            }
         }
         input_.suicide = true;
         break;
@@ -313,6 +406,22 @@ void Runtime::on_key_down(int vk_code) {
 }
 
 void Runtime::on_key_up(int vk_code) {
+    switch (vk_code) {
+    case 0x25:
+    case 0x27:
+    case 0x26:
+    case 0x28:
+    case 0x20:
+    case 0x0D:
+    case 0x58:
+    case 0x5A:
+    case 0x08:
+    case 0x1B:
+        no_keys_pressed_ = true;
+        break;
+    default:
+        break;
+    }
     switch (vk_code) {
     case 0x25:
         input_.left = false;
@@ -331,9 +440,11 @@ void Runtime::on_key_up(int vk_code) {
     case 0x58:
     case 0x5A:
         input_.action = false;
+        gameplay_action_pending_ = false;
         break;
     case 0x08:
         input_.suicide = false;
+        gameplay_suicide_pending_ = false;
         break;
     case 0x1B:
         input_.back = false;
@@ -346,30 +457,43 @@ void Runtime::on_key_up(int vk_code) {
 void Runtime::handle_press(int vk_code) {
     if (vk_code == 0x08) {
         if (frame_.menu.screen == ScreenState::Game && gameplay_) {
+            const auto animation = frame_.menu.player_animation;
+            const auto climb_animation = static_cast<std::uint8_t>(
+                35u + frame_.menu.player_facing);
+            const auto animation_allows_suicide =
+                animation <= 3 || animation == 34 || animation == 35 ||
+                animation == climb_animation;
+            const auto checkpoint_restore_active = std::any_of(
+                gameplay_->effects().begin(),
+                gameplay_->effects().end(),
+                [](const GameplayEffectState& effect) {
+                    return effect.kind == GameplayEffectKind::Common &&
+                        effect.animation == 5;
+                });
+            if (!animation_allows_suicide || checkpoint_restore_active ||
+                gameplay_->health() == 0 || gameplay_->hurt_ticks() > 0 ||
+                gameplay_->burn_ticks() > 0 ||
+                gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
+                gameplay_->player_frozen() || gameplay_->entering() ||
+                gameplay_->exiting() || gameplay_->chest_opening() ||
+                gameplay_->actioning() || gameplay_->player_motion_ticks() > 0) {
+                return;
+            }
             const auto now_ms = static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0);
             const auto player_tile = static_cast<std::size_t>(gameplay_->player_x()) +
                 static_cast<std::size_t>(gameplay_->player_y()) * gameplay_->level().width;
             const auto on_checkpoint = player_tile < gameplay_->level().trigger_tiles.size() &&
                 (gameplay_->level().trigger_tiles[player_tile] & 0xff) == 4;
             if (on_checkpoint) {
-                static_cast<void>(audio_.play(SoundId::Checkpoint, now_ms));
                 gameplay_->restore_checkpoint_with_effect();
                 static_cast<void>(gameplay_->take_events());
-                restore_checkpoint_after_suicide();
+                finish_checkpoint_restore();
                 return;
             }
 
-            const auto lives_before = gameplay_->lives();
-            gameplay_->suicide();
-            static_cast<void>(gameplay_->take_events());
-            static_cast<void>(audio_.play(SoundId::Death, now_ms));
-            if (lives_before == 0) {
+            if (gameplay_->suicide()) {
                 sync_gameplay_frame();
-                frame_.menu.screen = ScreenState::GameOver;
-                frame_.menu.selected_item = 0;
-            } else {
-                gameplay_->restore_checkpoint_with_effect();
-                restore_checkpoint_after_suicide();
+                play_gameplay_events(now_ms);
             }
         }
         return;
@@ -393,6 +517,10 @@ void Runtime::handle_press(int vk_code) {
             restore_checkpoint();
         } else if (menu.screen == ScreenState::Options) {
             menu.screen = ScreenState::MainMenu;
+            menu.selected_item = 3;
+        } else if (menu.screen == ScreenState::Shop) {
+            menu.shop_selected_item = menu.selected_item;
+            menu.screen = ScreenState::WorldSelect;
             menu.selected_item = 3;
         } else if (menu.screen == ScreenState::LevelPreview) {
             menu.screen = ScreenState::LevelSelect;
@@ -447,10 +575,30 @@ void Runtime::handle_navigation(int direction) {
         } while (!menu.save_ready && menu.selected_item == 0);
         break;
     }
-    case ScreenState::WorldSelect:
-        direction = direction < 0 ? -1 : 1;
-        menu.selected_item = static_cast<std::size_t>(
-            (static_cast<int>(menu.selected_item) + direction + 3) % 3);
+    case ScreenState::WorldSelect: {
+        constexpr std::array<std::array<int, 4>, 4> seal_move_direction{{
+            {{-1, -1, 0, -1}},
+            {{1, -1, 3, -1}},
+            {{2, 2, -1, -1}},
+            {{-1, 0, -1, 2}},
+        }};
+        const auto direction_index = direction == -2 ? 0u :
+            direction == 1 ? 1u : direction == 2 ? 2u : 3u;
+        const auto selected = std::min<std::size_t>(menu.selected_item, 3);
+        const auto next = seal_move_direction[direction_index][selected];
+        if (next >= 0) {
+            menu.selected_item = static_cast<std::size_t>(next);
+        }
+        break;
+    }
+    case ScreenState::Shop:
+        if (direction == -2 || direction == 2) {
+            const auto step = direction < 0 ? -1 : 1;
+            menu.selected_item = static_cast<std::size_t>(
+                (static_cast<int>(menu.selected_item) + step + 4) % 4);
+            menu.shop_selected_item = menu.selected_item;
+            refresh_shop_state();
+        }
         break;
     case ScreenState::LevelSelect: {
         navigate_world_map(direction);
@@ -562,7 +710,14 @@ void Runtime::handle_action() {
         }
         break;
     case ScreenState::WorldSelect:
-        enter_world(menu.selected_item);
+        if (menu.selected_item == 3) {
+            enter_shop();
+        } else {
+            enter_world(menu.selected_item);
+        }
+        break;
+    case ScreenState::Shop:
+        buy_shop_item();
         break;
     case ScreenState::LevelSelect:
         enter_level(menu.level_index);
@@ -584,8 +739,6 @@ void Runtime::handle_action() {
                 break;
             }
             gameplay_step_accumulator_ = 0.0;
-            buffered_move_direction_.reset();
-            turn_motion_ticks_ = 0;
             sync_gameplay_frame();
             play_gameplay_events(static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0));
         }
@@ -701,6 +854,77 @@ void Runtime::execute_confirmation() {
     }
 }
 
+void Runtime::enter_shop() {
+    if (!save_record_) {
+        return;
+    }
+    auto& menu = frame_.menu;
+    menu.screen = ScreenState::Shop;
+    menu.selected_item = std::min<std::size_t>(menu.shop_selected_item, 3);
+    refresh_shop_state();
+}
+
+void Runtime::refresh_shop_state() {
+    auto& menu = frame_.menu;
+    const auto item = std::min<std::size_t>(menu.selected_item, kShopPrices.size() - 1);
+    menu.shop_selected_item = item;
+    menu.shop_balance = save_record_ ? save_record_->diamonds_collected : 0;
+    menu.shop_preview_max_health = shop_item_max_health(item);
+    if (save_record_ && shop_availability(
+            save_record_->diamonds_collected,
+            save_record_->max_health,
+            item) == ShopAvailability::Owned) {
+        menu.shop_price = -1;
+        menu.shop_message_text = kShopOwnedText;
+        return;
+    }
+    menu.shop_price = kShopPrices[item];
+    menu.shop_message_text = kShopBuyText;
+}
+
+void Runtime::buy_shop_item() {
+    if (!save_record_) {
+        return;
+    }
+    auto& menu = frame_.menu;
+    const auto item = std::min<std::size_t>(menu.selected_item, kShopPrices.size() - 1);
+    const auto target_health = shop_item_max_health(item);
+    const auto availability = shop_availability(
+        save_record_->diamonds_collected,
+        save_record_->max_health,
+        item);
+    if (availability == ShopAvailability::Owned) {
+        menu.shop_price = -1;
+        menu.shop_message_text = kShopOwnedText;
+        return;
+    }
+    const auto price = kShopPrices[item];
+    if (availability == ShopAvailability::InsufficientDiamonds) {
+        menu.shop_price = price;
+        menu.shop_message_text = kShopInsufficientDiamondsText;
+        return;
+    }
+
+    save_record_->diamonds_collected = static_cast<std::uint16_t>(
+        save_record_->diamonds_collected - price);
+    save_record_->max_health = target_health;
+    save_record_->bytes[4] = static_cast<std::uint8_t>(
+        save_record_->diamonds_collected & 0xffu);
+    save_record_->bytes[5] = static_cast<std::uint8_t>(
+        save_record_->diamonds_collected >> 8);
+    save_record_->bytes[8] = save_record_->max_health;
+    menu.total_collected = save_record_->diamonds_collected;
+    menu.player_max_health = save_record_->max_health;
+    store_save_record();
+
+    refresh_shop_state();
+    menu.shop_message_text = kShopOwnedText;
+    menu.shop_purchase_notice = true;
+    menu.shop_notice_until_ms =
+        static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0) +
+        kShopPurchaseNoticeDurationMs;
+}
+
 void Runtime::enter_world(std::size_t world_index) {
     if (world_index >= worlds_.size() || world_index >= maps_.size() ||
         !world_ready_[world_index] || !map_ready_[world_index]) {
@@ -710,15 +934,9 @@ void Runtime::enter_world(std::size_t world_index) {
     if (save_record_) {
         const auto minimum_tool_state = static_cast<std::uint8_t>(
             world_index == 1 ? 1 : world_index == 2 ? 2 : 0);
-        const auto minimum_max_health = static_cast<std::uint8_t>(
-            world_index == 2 ? 8 : 4);
         save_record_->tool_state = std::max(
             save_record_->tool_state,
             minimum_tool_state);
-        save_record_->max_health = std::max(
-            save_record_->max_health,
-            minimum_max_health);
-        save_record_->bytes[8] = save_record_->max_health;
         save_record_->bytes[9] = save_record_->tool_state;
     }
     frame_.menu.world_index = world_index;
@@ -773,77 +991,131 @@ void Runtime::load_active_level() {
         saved_max_health,
         saved_tool_state,
         saved_player_lives);
+    gameplay_->reset_push_hold_counter();
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;
     gameplay_step_accumulator_ = 0.0;
-    buffered_move_direction_.reset();
-    turn_motion_ticks_ = 0;
     frame_.menu.player_facing = 1;
     set_player_animation(0);
-    player_motion_until_tick_ = 0;
     sync_gameplay_frame();
     play_level_theme();
     frame_.menu.screen = ScreenState::Game;
 }
 
-void Runtime::process_gameplay_input() {
+bool Runtime::gameplay_input_gated() const noexcept {
+    if (!gameplay_) {
+        return true;
+    }
+    return gameplay_->player_motion_ticks() > 0 ||
+        gameplay_->hurt_ticks() > 0 || gameplay_->burn_ticks() > 0 ||
+        gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
+        gameplay_->health() == 0 || gameplay_->entering() ||
+        gameplay_->exiting() || gameplay_->combat_gate_cutscene_active() ||
+        gameplay_->chest_opening() || gameplay_->actioning();
+}
+
+void Runtime::process_gameplay_input(bool gated_before_step) {
     if (!gameplay_ || frame_.menu.screen != ScreenState::Game) {
         return;
     }
-    if (turn_motion_ticks_ > 0) {
-        turn_motion_ticks_ = static_cast<std::uint8_t>(
-            turn_motion_ticks_ > 6 ? turn_motion_ticks_ - 6 : 0);
+    const bool action_pressed = gameplay_action_pending_;
+    const bool suicide_pressed = gameplay_suicide_pending_;
+    const auto next_move = held_move_direction();
+    if (gated_before_step) {
+        // handleKeyPresses() consumes KEY_OK as soon as no direction bit is
+        // selected, even when UVoid() still refuses the action. A held
+        // direction remains live and may retry on a later logical frame.
+        if (!next_move && action_pressed) {
+            gameplay_action_pending_ = false;
+        }
         return;
     }
-    if (gameplay_->player_motion_ticks() > 0 ||
-        gameplay_->entering() || gameplay_->exiting() ||
-        gameplay_->chest_opening() || gameplay_->actioning()) {
+    if (next_move) {
+        const auto requested_facing = *next_move == MoveDirection::Up ? 1u :
+            *next_move == MoveDirection::Right ? 2u :
+            *next_move == MoveDirection::Down ? 3u : 4u;
+        const bool turn_requested =
+            frame_.menu.player_facing != requested_facing &&
+            input_turn_cooldown_ticks_ == 0;
+        static_cast<void>(move_player(*next_move, turn_requested));
         return;
     }
 
-    const auto held_move = held_move_direction();
-    const auto next_move = held_move ? held_move : buffered_move_direction_;
-    if (!next_move) {
+    const bool input_gated_after_step = gameplay_input_gated();
+    if (action_pressed) {
+        // Java checks direction bits before KEY_OK. Once no direction bit is
+        // present, the KEY_OK branch clears keysPressed immediately; UVoid()
+        // may still reject the resulting action while movement or another
+        // gate is active, but it is not queued for a later frame.
+        gameplay_action_pending_ = false;
+        if (!input_gated_after_step) {
+            handle_action();
+        }
         return;
     }
-    buffered_move_direction_.reset();
-    static_cast<void>(move_player(*next_move));
+    if (suicide_pressed) {
+        if (input_gated_after_step) {
+            return;
+        }
+        gameplay_suicide_pending_ = false;
+        handle_press(0x08);
+        return;
+    }
+    if (input_gated_after_step) {
+        return;
+    }
+    if (!gameplay_->player_frozen()) {
+        // UVoid() reaches case 0 only when no direction/action branch was
+        // selected; a tool action uses aByte 5/6 and must not reset aXInt.
+        gameplay_->reset_push_hold_counter();
+    }
+    if (frame_.menu.player_animation >= 4 &&
+        frame_.menu.player_crush_ticks == 0) {
+        set_player_animation(static_cast<std::uint8_t>(
+            frame_.menu.player_facing - 1));
+    }
 }
 
-bool Runtime::move_player(MoveDirection direction) {
+bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
     if (!gameplay_) {
         return false;
     }
     if (gameplay_->player_motion_ticks() > 0 ||
+        gameplay_->hurt_ticks() > 0 || gameplay_->burn_ticks() > 0 || gameplay_->death_ticks() > 0 ||
+        gameplay_->suicide_ticks() > 0 ||
+        gameplay_->health() == 0 ||
         gameplay_->entering() || gameplay_->exiting() ||
+        gameplay_->combat_gate_cutscene_active() ||
         gameplay_->chest_opening() || gameplay_->actioning()) {
         return false;
     }
     const auto facing = direction == MoveDirection::Up ? 1u :
         direction == MoveDirection::Right ? 2u :
         direction == MoveDirection::Down ? 3u : 4u;
-    if (frame_.menu.player_facing != facing) {
+    if (turn_requested && frame_.menu.player_facing != facing) {
         frame_.menu.player_facing = static_cast<std::uint8_t>(facing);
         set_player_animation(static_cast<std::uint8_t>(facing - 1u));
-        player_motion_until_tick_ = 0;
-        turn_motion_ticks_ = 18;
+        gameplay_->begin_player_turn(direction);
+        gameplay_->mark_player_input_committed_after_world_step();
         frame_.menu.last_move_blocked = false;
         sync_gameplay_frame();
         return true;
     }
-    turn_motion_ticks_ = 0;
     const auto result = gameplay_->move(direction);
-    frame_.menu.player_facing = static_cast<std::uint8_t>(facing);
+    gameplay_->mark_player_input_committed_after_world_step();
     if (result == MoveResult::Pushed) {
         set_player_animation(direction == MoveDirection::Right ? 8u : 9u);
-        player_motion_until_tick_ = frame_.menu.visual_tick + 5;
     } else if (result == MoveResult::Moved || result == MoveResult::Collected ||
                result == MoveResult::Completed) {
         set_player_animation(static_cast<std::uint8_t>(facing + 3u));
-        player_motion_until_tick_ = frame_.menu.visual_tick + 5;
     } else if (result == MoveResult::Damaged) {
+        if (gameplay_->player_motion_ticks() > 0) {
+            const auto knockback = gameplay_->player_motion_direction();
+            frame_.menu.player_facing = knockback == MoveDirection::Up ? 1u :
+                knockback == MoveDirection::Right ? 2u :
+                knockback == MoveDirection::Down ? 3u : 4u;
+        }
         set_player_animation(10);
-        player_motion_until_tick_ = frame_.menu.visual_tick + 5;
     } else if (result == MoveResult::Blocked) {
         if (gameplay_->push_attempted() &&
             (direction == MoveDirection::Left ||
@@ -852,10 +1124,8 @@ bool Runtime::move_player(MoveDirection direction) {
             // the two-cell destination test fails. The hero stays put while
             // a vertically moving rock continues its own motion.
             set_player_animation(direction == MoveDirection::Right ? 8u : 9u);
-            player_motion_until_tick_ = frame_.menu.visual_tick + 5;
         } else {
             set_player_animation(static_cast<std::uint8_t>(facing - 1u));
-            player_motion_until_tick_ = 0;
         }
     }
     frame_.menu.last_move_blocked = result == MoveResult::Blocked;
@@ -865,9 +1135,6 @@ bool Runtime::move_player(MoveDirection direction) {
     if (result == MoveResult::Completed) {
         complete_active_level();
     } else if (result == MoveResult::Died) {
-        static_cast<void>(audio_.play(
-            SoundId::Death,
-            static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
         frame_.menu.screen = ScreenState::GameOver;
         frame_.menu.selected_item = 0;
     }
@@ -901,6 +1168,9 @@ void Runtime::play_gameplay_events(std::uint64_t now_ms) {
             break;
         case GameplayEvent::HeroHurt:
             sound = SoundId::HeroHurt;
+            break;
+        case GameplayEvent::HeroDeath:
+            sound = SoundId::Death;
             break;
         case GameplayEvent::EnemyHurt:
             sound = SoundId::EnemyHurt;
@@ -998,8 +1268,6 @@ void Runtime::restore_checkpoint() {
     }
     gameplay_->restore_checkpoint();
     gameplay_step_accumulator_ = 0.0;
-    buffered_move_direction_.reset();
-    turn_motion_ticks_ = 0;
     frame_.menu.last_move_blocked = false;
     sync_gameplay_frame();
     play_level_theme();
@@ -1007,13 +1275,12 @@ void Runtime::restore_checkpoint() {
     frame_.menu.selected_item = 0;
 }
 
-void Runtime::restore_checkpoint_after_suicide() {
+void Runtime::finish_checkpoint_restore() {
     gameplay_step_accumulator_ = 0.0;
-    buffered_move_direction_.reset();
-    turn_motion_ticks_ = 0;
-    player_motion_until_tick_ = 0;
     frame_.menu.last_move_blocked = false;
-    frame_.menu.player_facing = 3;
+    // cGame.method_347() displays animation 2 during the restore effect but
+    // writes field_233 direction 2, so the next right input must not turn first.
+    frame_.menu.player_facing = 2;
     sync_gameplay_frame();
     set_player_animation(2);
     frame_.menu.screen = ScreenState::Game;
@@ -1042,6 +1309,16 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.gameplay_tick = gameplay_->world_ticks();
     frame_.menu.color_switch_progress = gameplay_->color_switch_progress();
     frame_.menu.color_switch_direction = gameplay_->color_switch_direction();
+    const auto angkor_level5 = gameplay_->angkor_level5_state();
+    frame_.menu.angkor_level5_active = angkor_level5.active;
+    frame_.menu.angkor_level5_stage = angkor_level5.trigger_stage;
+    frame_.menu.angkor_level5_fire_line = angkor_level5.fire_line;
+    frame_.menu.angkor_level5_pillar_animation = angkor_level5.pillar_animation;
+    frame_.menu.angkor_level5_pillar_animation_tick =
+        angkor_level5.pillar_animation_tick;
+    frame_.menu.angkor_level5_fire_animation = angkor_level5.fire_animation;
+    frame_.menu.angkor_level5_flash_ticks = angkor_level5.flash_ticks;
+    frame_.menu.angkor_boss = gameplay_->angkor_boss_state();
     frame_.menu.player_health = gameplay_->health();
     frame_.menu.player_max_health = gameplay_->max_health();
     frame_.menu.player_lives = gameplay_->lives();
@@ -1050,9 +1327,17 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.silver_keys = gameplay_->silver_keys();
     frame_.menu.player_invulnerability_ticks = gameplay_->invulnerability_ticks();
     frame_.menu.player_hurt_ticks = gameplay_->hurt_ticks();
+    frame_.menu.player_burn_ticks = gameplay_->burn_ticks();
+    frame_.menu.player_death_ticks = gameplay_->death_ticks();
+    frame_.menu.player_suicide_ticks = gameplay_->suicide_ticks();
     frame_.menu.player_crush_ticks = gameplay_->crush_ticks();
-    frame_.menu.player_motion_ticks = gameplay_->player_motion_ticks();
-    frame_.menu.player_turn_ticks = turn_motion_ticks_;
+    const auto player_turning = gameplay_->player_turning();
+    frame_.menu.player_motion_ticks = player_turning
+        ? 0
+        : gameplay_->player_motion_ticks();
+    frame_.menu.player_turn_ticks = player_turning
+        ? gameplay_->player_motion_ticks()
+        : 0;
     frame_.menu.player_motion_direction = gameplay_->player_motion_direction();
     frame_.menu.player_frozen = gameplay_->player_frozen();
     frame_.menu.freeze_inputs_remaining = gameplay_->freeze_inputs_remaining();
@@ -1066,16 +1351,29 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.chest_action_ticks = gameplay_->chest_action_ticks();
     frame_.menu.chest_search_animation = gameplay_->chest_search_animation();
     frame_.menu.chest_reward_base = gameplay_->chest_reward_base();
+    frame_.menu.chest_reward_amount = gameplay_->chest_reward_amount();
     frame_.menu.player_actioning = gameplay_->actioning();
     frame_.menu.player_action_ticks = gameplay_->action_ticks();
     frame_.menu.player_action_direction = gameplay_->action_direction();
+    frame_.menu.combat_gate_cutscene_active =
+        gameplay_->combat_gate_cutscene_active();
+    frame_.menu.combat_camera_focus_x = gameplay_->combat_camera_focus_x();
+    frame_.menu.combat_camera_focus_y = gameplay_->combat_camera_focus_y();
+    frame_.menu.combat_gate_message_text = gameplay_->combat_gate_message_text();
+    frame_.menu.combat_gate_message_ticks = gameplay_->combat_gate_message_ticks();
     frame_.object_motions = gameplay_->object_motions();
     frame_.gameplay_effects = gameplay_->effects();
     frame_.ice_beams = gameplay_->ice_beams();
-    if (frame_.menu.player_frozen) {
+    if (frame_.menu.player_burn_ticks > 0) {
+        set_player_animation(64);
+    } else if (frame_.menu.player_frozen) {
         set_player_animation(0);
     } else if (frame_.menu.player_hurt_ticks > 0) {
         set_player_animation(10);
+    } else if (frame_.menu.player_death_ticks > 0) {
+        set_player_animation(12);
+    } else if (frame_.menu.player_suicide_ticks > 0) {
+        set_player_animation(19);
     } else if (frame_.menu.player_crush_ticks > 0 &&
                frame_.menu.player_motion_ticks == 0) {
         set_player_animation(11);
@@ -1097,8 +1395,16 @@ void Runtime::sync_gameplay_frame() {
             direction == MoveDirection::Down ? 3u : 4u;
         frame_.menu.player_facing = static_cast<std::uint8_t>(facing);
         set_player_animation(gameplay_->action_animation());
-    } else if (frame_.menu.player_animation >= 13 &&
-               frame_.menu.player_animation <= 18) {
+    } else if (frame_.menu.player_animation == 64) {
+        set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
+    } else if ((frame_.menu.player_animation >= 13 &&
+                frame_.menu.player_animation <= 18) ||
+               (frame_.menu.player_animation >= 41 &&
+                frame_.menu.player_animation <= 44)) {
+        set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
+    } else if (frame_.menu.player_animation == 10 ||
+               frame_.menu.player_animation == 12 ||
+               frame_.menu.player_animation == 19) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     }
 
@@ -1142,11 +1448,57 @@ void Runtime::sync_gameplay_frame() {
 }
 
 void Runtime::set_player_animation(std::uint8_t animation) {
+    if (gameplay_) {
+        const auto& level = gameplay_->level();
+        const auto player_x = gameplay_->player_x();
+        const auto player_y = gameplay_->player_y();
+        const bool interior = player_x > 0 && player_y > 0 &&
+            player_x + 1 < level.width && player_y + 1 < level.height;
+        if (interior) {
+            const auto player_tile = static_cast<std::size_t>(player_x) +
+                static_cast<std::size_t>(player_y) * level.width;
+            const auto below_tile = player_tile + level.width;
+            const auto environment_cell =
+                player_tile < level.environment_tiles.size()
+                ? level.environment_tiles[player_tile]
+                : 0;
+            animation = map_player_animation_request(
+                animation,
+                frame_.menu.player_facing,
+                true,
+                environment_cell,
+                level.base_tiles[below_tile]);
+        }
+    }
     if (frame_.menu.player_animation == animation) {
         return;
     }
     frame_.menu.player_animation = animation;
     frame_.menu.player_animation_started_at = frame_.menu.visual_tick;
+}
+
+void Runtime::refresh_player_support() {
+    if (!gameplay_) {
+        return;
+    }
+    const auto& level = gameplay_->level();
+    const auto player_x = gameplay_->player_x();
+    const auto player_y = gameplay_->player_y();
+    if (player_x == 0 || player_y == 0 ||
+        player_x + 1 >= level.width || player_y + 1 >= level.height) {
+        return;
+    }
+    const auto below = static_cast<std::size_t>(player_x) +
+        static_cast<std::size_t>(player_y + 1) * level.width;
+    player_has_support_ = static_cast<std::int8_t>(level.base_tiles[below]) >= 0;
+}
+
+void Runtime::post_update_player_animation() {
+    const auto requested = post_update_player_animation_request(
+        frame_.menu.player_animation,
+        frame_.menu.player_facing,
+        player_has_support_);
+    set_player_animation(requested);
 }
 
 void Runtime::complete_active_level() {
@@ -1355,7 +1707,21 @@ std::wstring Runtime::status_text() const {
             ss << (frame_.menu.selected_item == index ? L"> " : L"  ")
                << world_name(index) << L"\n";
         }
-        ss << L"\nEnter opens the world   Esc returns";
+        ss << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Shop\n"
+           << L"\nEnter opens the selection   Esc returns";
+        break;
+    case ScreenState::Shop:
+        ss << L"\nSHOP\n\n"
+           << L"Item " << frame_.menu.selected_item + 1 << L" / 4\n"
+           << L"Diamonds: " << frame_.menu.shop_balance << L"\n"
+           << L"Max health preview: "
+           << static_cast<int>(frame_.menu.shop_preview_max_health) << L"\n";
+        if (frame_.menu.shop_price >= 0) {
+            ss << L"Price: " << frame_.menu.shop_price << L"\n";
+        } else {
+            ss << L"Already purchased\n";
+        }
+        ss << L"Up/Down selects   Enter buys   Esc returns";
         break;
     case ScreenState::LevelSelect: {
         ss << L"\n" << world_name(frame_.menu.world_index) << L"  |  SELECT LEVEL\n\n";
@@ -1483,6 +1849,7 @@ std::wstring Runtime::screen_label() const {
     case ScreenState::Title: return L"title";
     case ScreenState::MainMenu: return L"menu";
     case ScreenState::WorldSelect: return L"world select";
+    case ScreenState::Shop: return L"shop";
     case ScreenState::LevelSelect: return L"level select";
     case ScreenState::LevelPreview: return L"level preview";
     case ScreenState::Game: return L"game";

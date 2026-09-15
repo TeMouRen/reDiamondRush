@@ -119,6 +119,7 @@ std::optional<WorldArchive> load_world_archive(
 
         WorldLevel level;
         level.world_index = world_index_from_file_name(file_name);
+        level.archive_level_index = static_cast<std::uint16_t>(level_index);
         level.width = read_u16_le(bytes, cursor);
         level.height = read_u16_le(bytes, cursor);
         const auto tile_count = level.tile_count();
@@ -134,6 +135,7 @@ std::optional<WorldArchive> load_world_archive(
             !read_signed_layer(bytes, cursor, tile_count, level.trigger_tiles, file_name, "trigger layer", error)) {
             return std::nullopt;
         }
+        level.environment_tiles.assign(tile_count, 0);
         archive.levels.push_back(std::move(level));
     }
 

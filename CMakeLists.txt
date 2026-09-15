@@ -87,8 +87,11 @@ add_executable(diamond_rush_runtime_probe EXCLUDE_FROM_ALL
 target_include_directories(diamond_rush_runtime_probe PRIVATE src)
 
 add_executable(diamond_rush_gameplay_probe EXCLUDE_FROM_ALL
+  src/core/asset_report.cpp
   src/core/gameplay_session.cpp
   src/core/resource_locator.cpp
+  src/core/sprite_decoder.cpp
+  src/core/text_catalog.cpp
   src/core/world_archive.cpp
   src/tools/gameplay_probe.cpp
 )
@@ -138,6 +141,14 @@ foreach(tool_target IN LISTS diamond_rush_tool_targets)
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools/$<CONFIG>"
     PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools/$<CONFIG>"
   )
+  if(EXISTS "${CMAKE_SOURCE_DIR}/resources")
+    add_custom_command(TARGET ${tool_target} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_SOURCE_DIR}/resources"
+        "$<TARGET_FILE_DIR:${tool_target}>/resources"
+      COMMENT "Copying local game resources beside ${tool_target}"
+    )
+  endif()
 endforeach()
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/resources")
