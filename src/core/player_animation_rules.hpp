@@ -10,6 +10,19 @@ namespace dr {
         (animation >= 24 && animation <= 27);
 }
 
+[[nodiscard]] constexpr bool player_action_animation_is_finite(
+    std::uint8_t animation) noexcept {
+    return (animation >= 13 && animation <= 18) ||
+        (animation >= 20 && animation <= 23) ||
+        (animation >= 28 && animation <= 33) ||
+        (animation >= 41 && animation <= 46);
+}
+
+[[nodiscard]] constexpr bool player_hammer_animation_is_active(
+    std::uint8_t animation) noexcept {
+    return animation >= 13 && animation <= 16;
+}
+
 [[nodiscard]] constexpr std::uint8_t map_player_animation_request(
     std::uint8_t requested,
     std::uint8_t facing,

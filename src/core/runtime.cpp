@@ -1397,10 +1397,8 @@ void Runtime::sync_gameplay_frame() {
         set_player_animation(gameplay_->action_animation());
     } else if (frame_.menu.player_animation == 64) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
-    } else if ((frame_.menu.player_animation >= 13 &&
-                frame_.menu.player_animation <= 18) ||
-               (frame_.menu.player_animation >= 41 &&
-                frame_.menu.player_animation <= 44)) {
+    } else if (player_action_animation_is_finite(
+                   frame_.menu.player_animation)) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     } else if (frame_.menu.player_animation == 10 ||
                frame_.menu.player_animation == 12 ||

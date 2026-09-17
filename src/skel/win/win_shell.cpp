@@ -1912,6 +1912,25 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         tile_x + 3,
                         tile_y + direction * (extension - segment * tile_size));
                 }
+                const int terrain_y = map_y + (direction > 0 ? -1 : 1);
+                if (static_terrain != nullptr && terrain_y >= 0 &&
+                    terrain_y < static_cast<int>(level.height)) {
+                    const auto terrain_tile = static_cast<std::size_t>(map_x) +
+                        static_cast<std::size_t>(terrain_y) * level.width;
+                    const auto terrain_composition =
+                        dr::background_static_terrain_composition(
+                            level.base_tiles[terrain_tile]);
+                    if (terrain_composition >= 0) {
+                        blit_anchored(
+                            surface,
+                            cached_composition(
+                                static_terrain,
+                                static_cast<std::size_t>(terrain_composition),
+                                0),
+                            tile_x,
+                            tile_y + (direction > 0 ? -tile_size : tile_size));
+                    }
+                }
             } else if (base == 21 && wasp != nullptr &&
                        index < level.state_tiles.size() &&
                        index < frame.object_motions.size()) {
@@ -2190,10 +2209,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     const auto frame_index = static_cast<std::size_t>(
                         (frame.menu.gameplay_tick >> 1u) %
                         tibet_ice_trap->animations[animation_index].frames.size());
-                    const auto& mapping =
-                        tibet_ice_trap->animations[animation_index].frames[frame_index];
-                    sprite_anchor_offset_x = mapping.x;
-                    sprite_anchor_offset_y = mapping.y;
                     sprite = cached_animation_frame(
                         tibet_ice_trap, animation_index, frame_index, 0);
                 }

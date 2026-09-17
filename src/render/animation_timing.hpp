@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/player_animation_rules.hpp"
 #include "core/sprite_decoder.hpp"
 
 namespace dr {
@@ -91,11 +92,8 @@ namespace dr {
     if (animation_index == 19) {
         return post_update_animation_frame(animation, elapsed_animation_ticks);
     }
-    if (animation_index >= 13 && animation_index <= 23) {
-        if (animation_index >= 20) {
-            return non_looping_animation_frame(animation, action_ticks);
-        }
-        return timed_animation_frame(animation, action_ticks);
+    if (player_action_animation_is_finite(animation_index)) {
+        return non_looping_animation_frame(animation, action_ticks);
     }
     return post_update_animation_frame(animation, elapsed_animation_ticks);
 }

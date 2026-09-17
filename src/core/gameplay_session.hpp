@@ -443,6 +443,11 @@ private:
         int tile_y,
         int object_x,
         int object_y) const noexcept;
+    [[nodiscard]] bool patroller_overlaps_player(
+        int object_x,
+        int object_y,
+        std::int32_t object_state,
+        std::uint8_t object_progress) const noexcept;
     [[nodiscard]] bool apply_damage(
         std::uint8_t amount,
         std::uint8_t knockback_direction = 0);
@@ -558,6 +563,7 @@ private:
     std::uint8_t crush_timeout_ticks_ = kCrushTimeoutSteps;
     bool crush_pressure_active_ = false;
     bool player_animation_gated_this_step_ = false;
+    bool enemy_attack_locked_this_step_ = false;
     bool crush_timeout_returned_this_step_ = false;
     std::uint8_t player_motion_ticks_ = 0;
     std::optional<std::uint64_t> player_motion_started_tick_;

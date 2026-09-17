@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/chest_rules.hpp"
+#include "core/player_animation_rules.hpp"
 
 namespace dr {
 namespace {
@@ -519,6 +520,8 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
         suicide_ticks_ > 0 || entering_ || exiting_ || player_frozen_ ||
         combat_gate_cutscene_phase_ != 0 || chest_tile_.has_value() ||
         action_active_;
+    enemy_attack_locked_this_step_ = action_active_ &&
+        player_hammer_animation_is_active(action_animation_);
     if (crush_pressure_active_ && crush_timeout_ticks_ > 0) {
         --crush_timeout_ticks_;
     }
@@ -728,6 +731,7 @@ void GameplaySession::restore_checkpoint() {
     crush_timeout_ticks_ = kCrushTimeoutSteps;
     crush_pressure_active_ = false;
     player_animation_gated_this_step_ = false;
+    enemy_attack_locked_this_step_ = false;
     crush_timeout_returned_this_step_ = false;
     player_motion_ticks_ = 0;
     player_motion_started_tick_.reset();
@@ -2813,9 +2817,9 @@ bool GameplaySession::step_patroller_at(
     auto state = level_.state_tiles[source];
     const auto report_source_contact = [&]() {
         const auto contact_direction = static_cast<std::uint8_t>(state & 7);
-        if (static_cast<std::uint16_t>(x) == player_x_ &&
-            static_cast<std::uint16_t>(y) == player_y_ &&
-            enemy_contact_damage_active(base, state)) {
+        if (!enemy_attack_locked_this_step_ &&
+            enemy_contact_damage_active(base, state) &&
+            patroller_overlaps_player(x, y, state, motion.progress)) {
             // method_325 can clear var10 to zero when the patrol direction is
             // blocked, but method_350 still reports the overlap. That frame
             // hurts the hero without a directional knockback.
@@ -2961,7 +2965,7 @@ bool GameplaySession::step_patroller_at(
         0,
         true);
     object_activity_ticks_[destination] = kObjectActivityWakeTicks;
-    if (hits_player) {
+    if (hits_player && !enemy_attack_locked_this_step_) {
         // cGame.method_325() passes the patroller movement direction to
         // method_61(), which starts the opposite-direction knockback.
         static_cast<void>(apply_damage(1, direction));
@@ -4412,6 +4416,48 @@ bool GameplaySession::moving_object_overlaps_tile(
     const auto object_pixel_y = object_y * 24 - move_y * progress;
     return std::abs(tile_pixel_x - object_pixel_x) < 24 &&
         std::abs(tile_pixel_y - object_pixel_y) < 24;
+}
+
+bool GameplaySession::patroller_overlaps_player(
+    int object_x,
+    int object_y,
+    std::int32_t object_state,
+    std::uint8_t object_progress) const noexcept {
+    if (!in_bounds(object_x, object_y) ||
+        std::abs(object_x - static_cast<int>(player_x_)) > 1 ||
+        std::abs(object_y - static_cast<int>(player_y_)) > 1) {
+        return false;
+    }
+
+    constexpr std::array<int, 5> direction_x{0, 0, -1, 0, 1};
+    constexpr std::array<int, 5> direction_y{0, 1, 0, -1, 0};
+    const auto object_direction = static_cast<std::uint8_t>(object_state & 7);
+    const auto player_direction = player_turning_
+        ? 0u
+        : direction_code(player_motion_direction_);
+    const auto player_progress = player_turning_ ? 0 : player_motion_ticks_;
+    const auto object_dx = object_direction < direction_x.size()
+        ? direction_x[object_direction]
+        : 0;
+    const auto object_dy = object_direction < direction_y.size()
+        ? direction_y[object_direction]
+        : 0;
+    const auto player_dx = player_direction < direction_x.size()
+        ? direction_x[player_direction]
+        : 0;
+    const auto player_dy = player_direction < direction_y.size()
+        ? direction_y[player_direction]
+        : 0;
+    const auto object_pixel_x = object_x * kTileSize +
+        object_dx * static_cast<int>(object_progress);
+    const auto object_pixel_y = object_y * kTileSize +
+        object_dy * static_cast<int>(object_progress);
+    const auto player_pixel_x = static_cast<int>(player_x_) * kTileSize +
+        player_dx * static_cast<int>(player_progress);
+    const auto player_pixel_y = static_cast<int>(player_y_) * kTileSize +
+        player_dy * static_cast<int>(player_progress);
+    return std::abs(object_pixel_x - player_pixel_x) < kTileSize &&
+        std::abs(object_pixel_y - player_pixel_y) < kTileSize;
 }
 
 bool GameplaySession::strike_tool_target() {
