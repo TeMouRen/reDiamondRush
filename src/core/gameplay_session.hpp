@@ -370,8 +370,17 @@ private:
     [[nodiscard]] bool step_retractable_spikes();
     [[nodiscard]] bool step_pressure_switches();
     [[nodiscard]] bool step_color_switch();
-    [[nodiscard]] bool step_ice_wasps();
-    [[nodiscard]] bool step_ice_projectiles();
+    [[nodiscard]] bool step_ice_combat_objects(
+        std::uint16_t min_x,
+        std::uint16_t max_x,
+        std::uint16_t min_y,
+        std::uint16_t max_y);
+    [[nodiscard]] bool step_ice_wasp_at(
+        std::uint16_t x,
+        std::uint16_t y);
+    [[nodiscard]] bool step_ice_projectile_at(
+        std::uint16_t x,
+        std::uint16_t y);
     [[nodiscard]] bool step_base14_at(
         std::uint16_t x,
         std::uint16_t y);
@@ -410,6 +419,7 @@ private:
         std::uint16_t target_x,
         std::uint16_t target_y,
         bool reject_blocked_vertical) const noexcept;
+    [[nodiscard]] std::uint8_t player_animation_for_enemy_logic() const noexcept;
     [[nodiscard]] bool retractable_spike_occupies(
         int x,
         int y) const noexcept;

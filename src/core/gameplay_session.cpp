@@ -521,7 +521,7 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
         combat_gate_cutscene_phase_ != 0 || chest_tile_.has_value() ||
         action_active_;
     enemy_attack_locked_this_step_ = action_active_ &&
-        player_hammer_animation_is_active(action_animation_);
+        player_hammer_animation_is_active(player_animation_for_enemy_logic());
     if (crush_pressure_active_ && crush_timeout_ticks_ > 0) {
         --crush_timeout_ticks_;
     }
@@ -2254,8 +2254,7 @@ bool GameplaySession::settle_world() {
     changed = step_pressure_switches() || changed;
     changed = step_color_switch() || changed;
     changed = step_ice_lasers() || changed;
-    changed = step_ice_wasps() || changed;
-    changed = step_ice_projectiles() || changed;
+    changed = step_ice_combat_objects(min_x, max_x, min_y, max_y) || changed;
     if (dead_) {
         return true;
     }
@@ -2806,8 +2805,9 @@ bool GameplaySession::step_patroller_at(
     if (is_hook_target(source)) {
         return true;
     }
-    if ((level_.trigger_tiles[source] & 0xff) != 35 &&
-        enemy_hit_by_dynamic_hazard(x, y)) {
+    const bool scripted_contact =
+        (level_.trigger_tiles[source] & 0xff) == 35;
+    if (!scripted_contact && enemy_hit_by_dynamic_hazard(x, y)) {
         remove_enemy_with_effect(source);
         pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
@@ -2815,20 +2815,34 @@ bool GameplaySession::step_patroller_at(
 
     auto& motion = object_motions_[source];
     auto state = level_.state_tiles[source];
-    const auto report_source_contact = [&]() {
-        const auto contact_direction = static_cast<std::uint8_t>(state & 7);
-        if (!enemy_attack_locked_this_step_ &&
-            enemy_contact_damage_active(base, state) &&
-            patroller_overlaps_player(x, y, state, motion.progress)) {
-            // method_325 can clear var10 to zero when the patrol direction is
-            // blocked, but method_350 still reports the overlap. That frame
-            // hurts the hero without a directional knockback.
-            static_cast<void>(apply_damage(
-                1,
-                contact_direction >= 1 && contact_direction <= 4
-                    ? contact_direction
-                    : 0));
+    const bool base43_chase = base == 43 && (state & 0xf00) != 0;
+    const auto report_contact = [this, base, base43_chase](
+                                    int object_x,
+                                    int object_y,
+                                    std::int32_t object_state,
+                                    std::uint8_t object_progress) {
+        const auto contact_direction = static_cast<std::uint8_t>(object_state & 7);
+        if (enemy_attack_locked_this_step_ ||
+            !enemy_contact_damage_active(base, object_state) ||
+            !patroller_overlaps_player(
+                object_x, object_y, object_state, object_progress)) {
+            return false;
         }
+        // method_325 can clear var10 to zero when the patrol direction is
+        // blocked, but method_350 still reports the overlap. That frame hurts
+        // the hero without a directional knockback.
+        static_cast<void>(apply_damage(
+            1,
+            contact_direction >= 1 && contact_direction <= 4
+                ? contact_direction
+                : 0));
+        if (base43_chase && in_bounds(object_x, object_y)) {
+            const auto contact_tile = index(
+                static_cast<std::uint16_t>(object_x),
+                static_cast<std::uint16_t>(object_y));
+            level_.state_tiles[contact_tile] &= ~0xf00;
+        }
+        return true;
     };
     if (motion.progress > 0) {
         motion.progress = static_cast<std::uint8_t>(
@@ -2838,7 +2852,7 @@ bool GameplaySession::step_patroller_at(
         if (motion.progress == 0) {
             motion.phase = ObjectMotionPhase::Idle;
         }
-        report_source_contact();
+        static_cast<void>(report_contact(x, y, state, motion.progress));
         return true;
     }
 
@@ -2858,20 +2872,18 @@ bool GameplaySession::step_patroller_at(
         // i.e(byte) performs its shared overlap test after decrementing the
         // 0xf8 countdown. The exact frame that reaches zero is already a
         // damaging frame for bases 19, 43 and 49.
-        report_source_contact();
+        static_cast<void>(report_contact(x, y, state, motion.progress));
         return true;
     }
 
-    const bool scripted_contact =
-        (level_.trigger_tiles[source] & 0xff) == 35;
     if (scripted_contact && motion.progress <= 6) {
+        static_cast<void>(report_contact(x, y, state, motion.progress));
         return true;
     }
 
     std::uint8_t direction = static_cast<std::uint8_t>(state & 7);
     std::uint8_t progress = kPatrollerMotionUnits;
     bool blocked_turn = false;
-    const bool base43_chase = base == 43 && (state & 0xf00) != 0;
     if (base43_chase) {
         progress = 18;
         direction = enemy_direction_toward(
@@ -2929,7 +2941,6 @@ bool GameplaySession::step_patroller_at(
     }
 
     level_.state_tiles[source] = state;
-    report_source_contact();
     if (direction == 0 || progress == 0) {
         motion = blocked_turn
             ? ObjectMotionState{
@@ -2939,6 +2950,7 @@ bool GameplaySession::step_patroller_at(
                   0}
             : ObjectMotionState{};
         object_activity_ticks_[source] = kObjectActivityWakeTicks;
+        static_cast<void>(report_contact(x, y, state, motion.progress));
         wake_object_physics_near(x, y);
         return true;
     }
@@ -2951,12 +2963,13 @@ bool GameplaySession::step_patroller_at(
         return true;
     }
 
+    // method_325() tests the patroller's original tile after choosing its
+    // destination. The source still carries its old pixel progress at this
+    // point, which is what detects a hero crossing into the enemy tile.
+    static_cast<void>(report_contact(x, y, state, motion.progress));
     const auto destination = index(
         static_cast<std::uint16_t>(target_x),
         static_cast<std::uint16_t>(target_y));
-    const bool hits_player =
-        static_cast<std::uint16_t>(target_x) == player_x_ &&
-        static_cast<std::uint16_t>(target_y) == player_y_;
     move_object(
         source,
         destination,
@@ -2964,11 +2977,13 @@ bool GameplaySession::step_patroller_at(
         progress,
         0,
         true);
-    object_activity_ticks_[destination] = kObjectActivityWakeTicks;
-    if (hits_player && !enemy_attack_locked_this_step_) {
-        // cGame.method_325() passes the patroller movement direction to
-        // method_61(), which starts the opposite-direction knockback.
-        static_cast<void>(apply_damage(1, direction));
+    if (level_.base_tiles[destination] == base) {
+        object_activity_ticks_[destination] = kObjectActivityWakeTicks;
+        static_cast<void>(report_contact(
+            target_x,
+            target_y,
+            level_.state_tiles[destination],
+            progress));
     }
     return true;
 }
@@ -3323,15 +3338,15 @@ std::uint8_t GameplaySession::enemy_direction_toward(
                 if (direction != 0) {
                     const auto [fallback_x, fallback_y] =
                         ice_direction_delta(direction);
-                    const auto target = index(
-                        static_cast<std::uint16_t>(
-                            static_cast<int>(x) + fallback_x),
-                        static_cast<std::uint16_t>(
-                            static_cast<int>(y) + fallback_y));
-                    if (!in_bounds(
-                            static_cast<int>(x) + fallback_x,
-                            static_cast<int>(y) + fallback_y) ||
-                        level_.base_tiles[target] != kEmpty) {
+                    const auto fallback_target_x =
+                        static_cast<int>(x) + fallback_x;
+                    const auto fallback_target_y =
+                        static_cast<int>(y) + fallback_y;
+                    if (!in_bounds(fallback_target_x, fallback_target_y) ||
+                        level_.base_tiles[index(
+                            static_cast<std::uint16_t>(fallback_target_x),
+                            static_cast<std::uint16_t>(fallback_target_y))] !=
+                            kEmpty) {
                         direction = 0;
                     }
                 }
@@ -3339,6 +3354,27 @@ std::uint8_t GameplaySession::enemy_direction_toward(
         }
     }
     return direction;
+}
+
+std::uint8_t GameplaySession::player_animation_for_enemy_logic() const noexcept {
+    if (!action_active_) {
+        return 0;
+    }
+    const auto facing = direction_code(action_direction_);
+    if (player_x_ == 0 || player_y_ == 0 ||
+        player_x_ + 1 >= level_.width || player_y_ + 1 >= level_.height) {
+        return action_animation_;
+    }
+    const auto player_tile = index(player_x_, player_y_);
+    const auto environment_cell = player_tile < level_.environment_tiles.size()
+        ? level_.environment_tiles[player_tile]
+        : 0;
+    return map_player_animation_request(
+        action_animation_,
+        facing,
+        true,
+        environment_cell,
+        level_.base_tiles[player_tile + level_.width]);
 }
 
 bool GameplaySession::retractable_spike_occupies(int x, int y) const noexcept {
@@ -4905,150 +4941,201 @@ bool GameplaySession::step_color_switch() {
     return true;
 }
 
-bool GameplaySession::step_ice_wasps() {
-    struct WaspPosition final {
-        std::uint16_t x;
-        std::uint16_t y;
-    };
-    std::vector<WaspPosition> wasps;
-    for (std::uint16_t y = 1; y + 1 < level_.height; ++y) {
-        for (std::uint16_t x = 1; x + 1 < level_.width; ++x) {
-            if (level_.base_tiles[index(x, y)] == 46) {
-                wasps.push_back({x, y});
+bool GameplaySession::step_ice_combat_objects(
+    std::uint16_t min_x,
+    std::uint16_t max_x,
+    std::uint16_t min_y,
+    std::uint16_t max_y) {
+    bool changed = false;
+    // cGame.method_304() dispatches the live map in one pass. In particular,
+    // a projectile created at a later x/y coordinate is eligible immediately,
+    // while one created behind the current cursor waits for the next frame.
+    for (std::uint16_t y = static_cast<std::uint16_t>(max_y + 1); y-- > min_y;) {
+        for (std::uint16_t x = min_x; x <= max_x; ++x) {
+            const auto tile = index(x, y);
+            const auto base = level_.base_tiles[tile];
+            if ((base != 46 && base != 21) ||
+                object_activity_ticks_[tile] == 0) {
+                continue;
+            }
+            auto& activity = object_activity_ticks_[tile];
+            activity = activity > kObjectStep
+                ? static_cast<std::uint8_t>(activity - kObjectStep)
+                : 0;
+            if (base == 46) {
+                changed = step_ice_wasp_at(x, y) || changed;
+            } else {
+                changed = step_ice_projectile_at(x, y) || changed;
             }
         }
     }
+    return changed;
+}
 
-    bool changed = false;
-    for (const auto [x, y] : wasps) {
-        const auto tile = index(x, y);
-        if (level_.base_tiles[tile] != 46) {
-            continue;
-        }
-        auto state = level_.state_tiles[tile];
-        auto animation = static_cast<std::uint8_t>(state & 31);
-        auto animation_tick = static_cast<std::uint16_t>((state & 8160) >> 5);
-        auto& motion = object_motions_[tile];
+bool GameplaySession::step_ice_wasp_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    const auto tile = index(x, y);
+    if (level_.base_tiles[tile] != 46) {
+        return false;
+    }
 
-        if ((level_.trigger_tiles[tile] & 0xff) == 35) {
-            animation_tick = static_cast<std::uint16_t>(
-                (animation_tick + 1u) % (ice_wasp_animation_duration(animation) + 1u));
-            level_.state_tiles[tile] = static_cast<std::int32_t>(animation_tick << 5);
-            changed = true;
-            continue;
-        }
+    auto state = level_.state_tiles[tile];
+    auto animation = static_cast<std::uint8_t>(state & 31);
+    auto animation_tick = static_cast<std::uint16_t>((state & 8160) >> 5);
+    auto& motion = object_motions_[tile];
 
-        if (animation == 8 || animation == 9) {
-            if (motion.progress > 0) {
-                motion.progress = static_cast<std::uint8_t>(
-                    motion.progress > 6 ? motion.progress - 6 : 0);
-                if ((player_x_ == x && player_y_ == y) ||
-                    (player_x_ == x && player_y_ == y + 1 && motion.progress <= 6)) {
-                    // method_312() passes the falling animation's low three
-                    // bits to method_61(1,48,...); animation 9 therefore
-                    // starts its knockback search at direction 1.
-                    static_cast<void>(apply_damage(
-                        1, static_cast<std::uint8_t>(animation & 7u)));
-                }
-                changed = true;
-                continue;
+    if ((level_.trigger_tiles[tile] & 0xff) == 35) {
+        animation_tick = static_cast<std::uint16_t>(
+            (animation_tick + 1u) %
+            (ice_wasp_animation_duration(animation) + 1u));
+        level_.state_tiles[tile] = static_cast<std::int32_t>(animation_tick << 5);
+        return true;
+    }
+
+    if (animation == 8 || animation == 9) {
+        if (motion.progress > 0) {
+            motion.progress = static_cast<std::uint8_t>(
+                motion.progress > kObjectStep
+                    ? motion.progress - kObjectStep
+                    : 0);
+            if ((player_x_ == x && player_y_ == y) ||
+                (player_x_ == x && player_y_ == y + 1 &&
+                 motion.progress <= kObjectStep)) {
+                static_cast<void>(apply_damage(
+                    1, static_cast<std::uint8_t>(animation & 7u)));
             }
-            const auto below = index(x, static_cast<std::uint16_t>(y + 1));
+            return true;
+        }
+        const auto below = index(x, static_cast<std::uint16_t>(y + 1));
         if (level_.base_tiles[below] == kEmpty) {
             level_.state_tiles[tile] = animation;
             move_object(tile, below, ObjectMotionPhase::Idle, 18, 0, true);
-            } else {
-                level_.state_tiles[tile] = animation == 8 ? 10 : 11;
-                motion = {};
-            }
-            changed = true;
-            continue;
-        }
-
-        const auto below = index(x, static_cast<std::uint16_t>(y + 1));
-        if (level_.base_tiles[below] == kEmpty) {
-            level_.state_tiles[tile] = (animation & 1u) == 0 ? 8 : 9;
-            move_object(tile, below, ObjectMotionPhase::Idle, 18, 0, true);
-            changed = true;
-            continue;
-        }
-
-        if (animation != 8 && animation != 9 &&
-            enemy_hit_by_dynamic_hazard(x, y)) {
-            remove_enemy_with_effect(tile);
-            pending_events_.push_back(GameplayEvent::EnemyHurt);
-            changed = true;
-            continue;
-        }
-
-        if (std::abs(static_cast<int>(player_x_) - static_cast<int>(x)) +
-                std::abs(static_cast<int>(player_y_) - static_cast<int>(y)) == 1) {
-            if (player_y_ + 1 == y) {
-                animation = 17;
-            } else if (player_x_ + 1 == x) {
-                animation = 16;
-            } else if (player_x_ == x + 1) {
-                animation = 15;
-            }
-            animation_tick = 0;
         } else {
-            ++animation_tick;
-            if (animation_tick == ice_wasp_projectile_tick(animation)) {
-                std::uint8_t projectile_direction = 0;
-                int projectile_x = x;
-                int projectile_y = y;
-                if (animation == 4) {
-                    projectile_direction = 4;
-                    --projectile_x;
-                } else if (animation == 5) {
-                    projectile_direction = 2;
-                    ++projectile_x;
-                } else if (animation == 6 || animation == 7) {
-                    projectile_direction = 1;
-                    --projectile_y;
-                }
-                if (projectile_direction != 0 && in_bounds(projectile_x, projectile_y)) {
-                    const auto projectile = index(
-                        static_cast<std::uint16_t>(projectile_x),
-                        static_cast<std::uint16_t>(projectile_y));
-                    if (level_.base_tiles[projectile] == kEmpty) {
-                        level_.base_tiles[projectile] = 21;
-                        level_.state_tiles[projectile] = projectile_direction;
-                        object_motions_[projectile] = ObjectMotionState{
-                            ObjectMotionPhase::Idle, kIceProjectileSpawnOffset, 0, 0};
-                    }
-                }
-            }
+            level_.state_tiles[tile] = animation == 8 ? 10 : 11;
+            motion = {};
+        }
+        return true;
+    }
 
-            if (animation_tick > ice_wasp_animation_duration(animation)) {
-                animation_tick = 0;
-                const auto target_direction = enemy_direction_toward(
-                    x, y, player_x_, player_y_, false);
-                switch (target_direction) {
-                case 1:
-                    animation = player_x_ == x && animation != 6 && animation != 7
-                        ? (animation == 2 ? 6 : 7)
-                        : (player_x_ < x ? 2 : 3);
-                    break;
-                case 2:
-                    animation = player_y_ == y && animation != 5 ? 5 : 1;
-                    break;
-                case 4:
-                    animation = player_y_ == y && animation != 4 ? 4 : 0;
-                    break;
-                case 3:
-                default:
-                    animation = player_x_ < x ? 0 : 1;
-                    break;
+    const auto below = index(x, static_cast<std::uint16_t>(y + 1));
+    if (level_.base_tiles[below] == kEmpty) {
+        level_.state_tiles[tile] = (animation & 1u) == 0 ? 8 : 9;
+        move_object(tile, below, ObjectMotionPhase::Idle, 18, 0, true);
+        return true;
+    }
+
+    if (enemy_hit_by_dynamic_hazard(x, y)) {
+        remove_enemy_with_effect(tile);
+        pending_events_.push_back(GameplayEvent::EnemyHurt);
+        return true;
+    }
+
+    const auto player_direction = direction_code(player_motion_direction_);
+    const auto player_above = player_x_ == x &&
+        static_cast<int>(player_y_) + 1 == y;
+    const auto player_left = player_y_ == y &&
+        static_cast<int>(player_x_) + 1 == x;
+    const auto player_right = player_y_ == y &&
+        static_cast<int>(player_x_) == x + 1;
+    const bool player_is_adjacent = player_above || player_left || player_right;
+
+    // These are the two explicit jInt==6 shortcuts in method_312(). They
+    // are what make a wasp react while the hero crosses its row, instead of
+    // waiting for the normal 28-tick idle animation to wrap around.
+    const bool vertical_fast_pass =
+        player_motion_ticks_ == 6 && player_y_ == y &&
+        (player_direction == 1 || player_direction == 3) &&
+        animation <= 3 &&
+        ((player_x_ < x && level_.base_tiles[index(
+              static_cast<std::uint16_t>(x - 1), y)] == kEmpty) ||
+         (player_x_ > x && level_.base_tiles[index(
+              static_cast<std::uint16_t>(x + 1), y)] == kEmpty));
+    const bool horizontal_fast_pass =
+        player_motion_ticks_ == 6 && player_x_ == x &&
+        (player_direction == 2 || player_direction == 4) &&
+        player_y_ < y && y > 0 &&
+        level_.base_tiles[index(x, static_cast<std::uint16_t>(y - 1))] ==
+            kEmpty;
+
+    if (player_is_adjacent) {
+        if (player_above) {
+            animation = 17;
+        } else if (player_left) {
+            animation = 16;
+        } else if (player_right) {
+            animation = 15;
+        }
+        animation_tick = 0;
+    } else if (horizontal_fast_pass) {
+        animation = (animation == 0 || animation == 2) ? 6 : 7;
+        animation_tick = 0;
+    } else if (vertical_fast_pass) {
+        animation = player_x_ < x ? 4 : 5;
+        animation_tick = 0;
+    } else {
+        ++animation_tick;
+        if (animation_tick == ice_wasp_projectile_tick(animation)) {
+            std::uint8_t projectile_direction = 0;
+            int projectile_x = x;
+            int projectile_y = y;
+            if (animation == 4) {
+                projectile_direction = 4;
+                --projectile_x;
+            } else if (animation == 5) {
+                projectile_direction = 2;
+                ++projectile_x;
+            } else if (animation == 6 || animation == 7) {
+                projectile_direction = 1;
+                --projectile_y;
+            }
+            if (projectile_direction != 0 &&
+                in_bounds(projectile_x, projectile_y)) {
+                const auto projectile = index(
+                    static_cast<std::uint16_t>(projectile_x),
+                    static_cast<std::uint16_t>(projectile_y));
+                if (level_.base_tiles[projectile] == kEmpty) {
+                    level_.base_tiles[projectile] = 21;
+                    level_.state_tiles[projectile] = projectile_direction;
+                    object_motions_[projectile] = ObjectMotionState{
+                        ObjectMotionPhase::Idle,
+                        kIceProjectileSpawnOffset,
+                        0,
+                        0};
+                    object_activity_ticks_[projectile] =
+                        kObjectActivityTicks;
                 }
             }
         }
 
-        level_.state_tiles[tile] = static_cast<std::int32_t>(
-            animation | (animation_tick << 5));
-        changed = true;
+        if (animation_tick > ice_wasp_animation_duration(animation)) {
+            animation_tick = 0;
+            const auto target_direction = enemy_direction_toward(
+                x, y, player_x_, player_y_, false);
+            switch (target_direction) {
+            case 1:
+                animation = player_x_ == x && animation != 6 && animation != 7
+                    ? (animation == 2 ? 6 : 7)
+                    : (player_x_ < x ? 2 : 3);
+                break;
+            case 2:
+                animation = player_y_ == y && animation != 5 ? 5 : 1;
+                break;
+            case 4:
+                animation = player_y_ == y && animation != 4 ? 4 : 0;
+                break;
+            case 3:
+            default:
+                animation = player_x_ < x ? 0 : 1;
+                break;
+            }
+        }
     }
-    return changed;
+
+    level_.state_tiles[tile] = static_cast<std::int32_t>(
+        animation | (animation_tick << 5));
+    object_activity_ticks_[tile] = kObjectActivityTicks;
+    return true;
 }
 
 bool GameplaySession::step_base14_at(
@@ -5149,130 +5236,138 @@ void GameplaySession::begin_ice_projectile_impact(std::size_t tile) {
     object_motions_[tile] = {};
 }
 
-bool GameplaySession::step_ice_projectiles() {
-    std::vector<std::size_t> projectiles;
-    for (std::size_t tile = 0; tile < level_.tile_count(); ++tile) {
-        if (level_.base_tiles[tile] == 21) {
-            projectiles.push_back(tile);
-        }
+bool GameplaySession::step_ice_projectile_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    const auto tile = index(x, y);
+    if (level_.base_tiles[tile] != 21) {
+        return false;
     }
 
-    bool changed = false;
-    for (const auto tile : projectiles) {
-        if (level_.base_tiles[tile] != 21) {
-            continue;
+    const auto state = level_.state_tiles[tile];
+    const auto direction = static_cast<std::uint8_t>(state & 7);
+    auto& motion = object_motions_[tile];
+    if ((state & 8) != 0) {
+        if ((level_.trigger_tiles[tile] & 0xff) != 35) {
+            ++motion.progress;
         }
-        const auto x = static_cast<std::uint16_t>(tile % level_.width);
-        const auto y = static_cast<std::uint16_t>(tile / level_.width);
-        const auto state = level_.state_tiles[tile];
-        const auto direction = static_cast<std::uint8_t>(state & 7);
-        auto& motion = object_motions_[tile];
-        if ((state & 8) != 0) {
-            if ((level_.trigger_tiles[tile] & 0xff) != 35) {
-                ++motion.progress;
-            }
-            if (motion.progress >= kIceProjectileImpactSteps) {
-                level_.base_tiles[tile] = kEmpty;
-                level_.state_tiles[tile] = -1;
-                motion = {};
-            }
-            changed = true;
-            continue;
-        }
-
-        const auto [dx, dy] = ice_direction_delta(direction);
-        if (dx == 0 && dy == 0) {
-            begin_ice_projectile_impact(tile);
-            changed = true;
-            continue;
-        }
-        const auto target_x = static_cast<int>(x) + dx;
-        const auto target_y = static_cast<int>(y) + dy;
-        if (!in_bounds(target_x, target_y)) {
-            begin_ice_projectile_impact(tile);
-            changed = true;
-            continue;
-        }
-        if ((player_x_ == x && player_y_ == y) ||
-            (player_x_ == target_x && player_y_ == target_y &&
-             motion.progress <= kIceProjectileStep)) {
-            // cGame.method_306(48) uses method_61(2,48,0).
-            static_cast<void>(apply_damage(2));
-        }
-
-        if (motion.progress > 0) {
-            motion.progress = static_cast<std::uint8_t>(
-                motion.progress > kIceProjectileStep
-                    ? motion.progress - kIceProjectileStep
-                    : 0);
-            changed = true;
-            continue;
-        }
-
-        const auto target = index(
-            static_cast<std::uint16_t>(target_x),
-            static_cast<std::uint16_t>(target_y));
-        if (level_.base_tiles[target] == kEmpty) {
-            level_.state_tiles[tile] = state;
-            move_object(
-                tile,
-                target,
-                ObjectMotionPhase::Idle,
-                direction == 4 ? 12 : 24);
-            changed = true;
-            continue;
-        }
-
-        if (level_.base_tiles[target] == 21) {
-            const auto other_direction = static_cast<std::uint8_t>(
-                level_.state_tiles[target] & 7);
-            const auto [other_dx, other_dy] = ice_direction_delta(other_direction);
-            const auto ahead_x = target_x + other_dx;
-            const auto ahead_y = target_y + other_dy;
-            const auto moved_state = level_.state_tiles[tile];
+        if (motion.progress >= kIceProjectileImpactSteps) {
             level_.base_tiles[tile] = kEmpty;
             level_.state_tiles[tile] = -1;
-            object_motions_[tile] = {};
-            if (in_bounds(ahead_x, ahead_y)) {
-                const auto ahead = index(
-                    static_cast<std::uint16_t>(ahead_x),
-                    static_cast<std::uint16_t>(ahead_y));
-                if (level_.base_tiles[ahead] == kEmpty) {
-                    level_.base_tiles[ahead] = 21;
-                    level_.state_tiles[ahead] = level_.state_tiles[target];
-                    object_motions_[ahead] = ObjectMotionState{
-                        ObjectMotionPhase::Idle, kIceProjectileSpawnOffset, 0, 0};
-                }
-            }
-            level_.state_tiles[target] = moved_state;
-            object_motions_[target] = ObjectMotionState{
-                ObjectMotionPhase::Idle, kIceProjectileSpawnOffset, 0, 0};
-            changed = true;
-            continue;
+            motion = {};
+            object_activity_ticks_[tile] = 0;
+        } else {
+            object_activity_ticks_[tile] = kObjectActivityTicks;
         }
-
-        switch (level_.base_tiles[target]) {
-        case 10:
-        case 30:
-            if (level_.state_tiles[target] < 1) {
-                level_.state_tiles[target] = 1;
-                pending_events_.push_back(GameplayEvent::Break);
-            }
-            break;
-        case 19:
-        case 43:
-        case 45:
-        case 46:
-            remove_enemy_with_effect(target);
-            pending_events_.push_back(GameplayEvent::EnemyHurt);
-            break;
-        default:
-            break;
-        }
-        begin_ice_projectile_impact(tile);
-        changed = true;
+        return true;
     }
-    return changed;
+
+    const auto [dx, dy] = ice_direction_delta(direction);
+    if (dx == 0 && dy == 0) {
+        begin_ice_projectile_impact(tile);
+        object_activity_ticks_[tile] = kObjectActivityTicks;
+        return true;
+    }
+    const auto target_x = static_cast<int>(x) + dx;
+    const auto target_y = static_cast<int>(y) + dy;
+    if (!in_bounds(target_x, target_y)) {
+        begin_ice_projectile_impact(tile);
+        object_activity_ticks_[tile] = kObjectActivityTicks;
+        return true;
+    }
+    if ((player_x_ == x && player_y_ == y) ||
+        (player_x_ == target_x && player_y_ == target_y &&
+         motion.progress <= kIceProjectileStep)) {
+        // cGame.method_306(48) uses method_61(2,48,0).
+        static_cast<void>(apply_damage(2));
+    }
+
+    if (motion.progress > 0) {
+        motion.progress = static_cast<std::uint8_t>(
+            motion.progress > kIceProjectileStep
+                ? motion.progress - kIceProjectileStep
+                : 0);
+        object_activity_ticks_[tile] = kObjectActivityTicks;
+        return true;
+    }
+
+    const auto target = index(
+        static_cast<std::uint16_t>(target_x),
+        static_cast<std::uint16_t>(target_y));
+    if (level_.base_tiles[target] == kEmpty) {
+        level_.state_tiles[tile] = state;
+        move_object(
+            tile,
+            target,
+            ObjectMotionPhase::Idle,
+            direction == 4 ? 12 : 24,
+            0,
+            true);
+        object_activity_ticks_[target] = kObjectActivityWakeTicks;
+        return true;
+    }
+
+    if (level_.base_tiles[target] == 21) {
+        const auto other_direction = static_cast<std::uint8_t>(
+            level_.state_tiles[target] & 7);
+        const auto [other_dx, other_dy] = ice_direction_delta(other_direction);
+        const auto ahead_x = target_x + other_dx;
+        const auto ahead_y = target_y + other_dy;
+        const auto moved_state = level_.state_tiles[tile];
+        level_.base_tiles[tile] = kEmpty;
+        level_.state_tiles[tile] = -1;
+        object_motions_[tile] = {};
+        object_activity_ticks_[tile] = 0;
+        // Java method_334() calls kVoid(source) before rebuilding the
+        // crossed spear. That wake is what keeps the spear recreated at the
+        // source tile eligible for the next world scan.
+        wake_object_physics_near(x, y);
+        if (in_bounds(ahead_x, ahead_y)) {
+            const auto ahead = index(
+                static_cast<std::uint16_t>(ahead_x),
+                static_cast<std::uint16_t>(ahead_y));
+            if (level_.base_tiles[ahead] == kEmpty) {
+                level_.base_tiles[ahead] = 21;
+                level_.state_tiles[ahead] = level_.state_tiles[target];
+                object_motions_[ahead] = ObjectMotionState{
+                    ObjectMotionPhase::Idle,
+                    kIceProjectileSpawnOffset,
+                    0,
+                    0};
+            }
+        }
+        level_.state_tiles[target] = moved_state;
+        object_motions_[target] = ObjectMotionState{
+            ObjectMotionPhase::Idle,
+            kIceProjectileSpawnOffset,
+            0,
+            0};
+        object_activity_ticks_[target] = kObjectActivityWakeTicks;
+        return true;
+    }
+
+    switch (level_.base_tiles[target]) {
+    case 10:
+    case 30:
+        if (level_.state_tiles[target] < 1) {
+            level_.state_tiles[target] = 1;
+            pending_events_.push_back(GameplayEvent::Break);
+        }
+        break;
+    case 19:
+    case 43:
+    case 45:
+    case 46:
+        remove_enemy_with_effect(target);
+        pending_events_.push_back(GameplayEvent::EnemyHurt);
+        break;
+    default:
+        break;
+    }
+    begin_ice_projectile_impact(tile);
+    object_activity_ticks_[target] = kObjectActivityWakeTicks;
+    object_activity_ticks_[tile] = kObjectActivityTicks;
+    return true;
 }
 
 void GameplaySession::initialize_ice_lasers() {

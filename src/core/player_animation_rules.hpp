@@ -4,6 +4,23 @@
 
 namespace dr {
 
+inline constexpr std::uint8_t kBasePlayerMaxHealth = 4;
+inline constexpr std::uint8_t kMaxPlayerMaxHealth = 8;
+
+[[nodiscard]] constexpr std::uint8_t player_palette_for_max_health(
+    std::uint8_t max_health) noexcept {
+    // i.loadHeroSprite() uses iByteArr[8] - 4. Clamp malformed saves to the
+    // five palettes present in o.f while preserving the valid 4..8 mapping.
+    if (max_health <= kBasePlayerMaxHealth) {
+        return 0;
+    }
+    const auto palette = static_cast<std::uint8_t>(
+        max_health - kBasePlayerMaxHealth);
+    return palette > kMaxPlayerMaxHealth - kBasePlayerMaxHealth
+        ? static_cast<std::uint8_t>(kMaxPlayerMaxHealth - kBasePlayerMaxHealth)
+        : palette;
+}
+
 [[nodiscard]] constexpr bool player_uses_environment_animation(
     std::uint8_t animation) noexcept {
     return animation <= 9 || animation == 11 ||

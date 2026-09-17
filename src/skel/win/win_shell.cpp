@@ -1,6 +1,7 @@
 #include "skel/win/win_shell.hpp"
 
 #include "core/chest_rules.hpp"
+#include "core/player_animation_rules.hpp"
 #include "render/animation_timing.hpp"
 #include "render/gameplay_layers.hpp"
 #include "skel/win/win_midi_backend.hpp"
@@ -16,6 +17,7 @@
 #include <string>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -1218,6 +1220,16 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     const auto* secret_item_53 = find_sprite_blob(frame, "mmv.f", 3);
     const auto* player_blob = find_sprite_blob(frame, "o.f", 0);
     const auto* burnt_player_blob = find_sprite_blob(frame, "o.f", 1);
+    const auto player_palette_for_blob = [&frame](
+        const dr::SpriteBlob* blob) noexcept {
+        if (blob == nullptr || blob->modules_by_palette.empty()) {
+            return std::size_t{0};
+        }
+        const auto requested = static_cast<std::size_t>(
+            dr::player_palette_for_max_health(frame.menu.player_max_health));
+        return std::min(requested, blob->modules_by_palette.size() - 1);
+    };
+    const auto player_palette = player_palette_for_blob(player_blob);
 
     const dr::DecodedImage* floor = nullptr;
     if (climb_floor_modules != nullptr &&
@@ -2193,7 +2205,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 if (progress_pixels > 0 && player_blob != nullptr &&
                     !player_blob->modules_by_palette.empty()) {
                     const auto module = faces_right ? 0u : 1u;
-                    const auto& modules = player_blob->modules_by_palette.front();
+                    const auto& modules =
+                        player_blob->modules_by_palette[player_palette];
                     if (module < modules.size()) {
                         surface.blit(modules[module], line_end, tile_y + 10);
                     }
@@ -2435,10 +2448,13 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 frame.menu.chest_action_ticks,
                 player_burning);
             const auto& mapping = animation.frames[frame_index];
+            const auto palette = player_burning
+                ? std::size_t{0}
+                : player_palette;
             const auto* player = cached_animation_frame(
-                active_player_blob, animation_index, frame_index, 0);
-        const int player_tile_x = player_world_x - camera_pixel_x;
-        const int player_tile_y = player_world_y - camera_pixel_y;
+                active_player_blob, animation_index, frame_index, palette);
+            const int player_tile_x = player_world_x - camera_pixel_x;
+            const int player_tile_y = player_world_y - camera_pixel_y;
             blit_anchored(
                 surface,
                 player,
