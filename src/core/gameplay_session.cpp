@@ -2634,6 +2634,23 @@ bool GameplaySession::settle_world() {
                 // stricter method_310 rules belong to the separate moving
                 // object class and incorrectly make rocks stop on valid
                 // trigger tiles such as switches.
+                // cGame.method_351() explicitly treats a base-21 spear as a
+                // transferable target. It is not method_344() support: the
+                // falling object overwrites the spear cell and keeps moving.
+                if (level_.base_tiles[below] == 21) {
+                    const auto fall_chain = static_cast<std::uint8_t>(
+                        std::min(31, static_cast<int>(motion.fall_chain) + 1));
+                    move_object(
+                        source,
+                        below,
+                        ObjectMotionPhase::FallDown,
+                        kRockFallMotionUnits,
+                        fall_chain,
+                        false,
+                        true);
+                    changed = true;
+                    continue;
+                }
                 if (can_falling_object_enter(x, static_cast<int>(y) + 1)) {
                     const auto fall_chain = static_cast<std::uint8_t>(
                         std::min(31, static_cast<int>(motion.fall_chain) + 1));
@@ -6211,7 +6228,8 @@ void GameplaySession::move_object(
     ObjectMotionPhase phase,
     std::uint8_t progress,
     std::uint8_t fall_chain,
-    bool allow_player_occupied) {
+    bool allow_player_occupied,
+    bool allow_projectile_occupied) {
     if (source >= level_.tile_count() || destination >= level_.tile_count() ||
         source == destination || level_.base_tiles[source] == kEmpty) {
         return;
@@ -6220,11 +6238,15 @@ void GameplaySession::move_object(
     const auto destination_y = static_cast<std::uint16_t>(destination / level_.width);
     const auto source_x = static_cast<std::uint16_t>(source % level_.width);
     const auto source_y = static_cast<std::uint16_t>(source / level_.width);
+    const auto replaces_projectile = allow_projectile_occupied &&
+        level_.base_tiles[destination] == 21;
     if ((!allow_player_occupied &&
          destination_x == player_x_ && destination_y == player_y_) ||
-        level_.base_tiles[destination] != kEmpty) {
+        (level_.base_tiles[destination] != kEmpty &&
+         !replaces_projectile)) {
         // cGame only commits a move after method_310/method_309 has observed
-        // an empty destination. Never overwrite a late-arriving object.
+        // an empty destination. The one source exception is method_351's
+        // explicit field_334 == 21 transfer branch above.
         return;
     }
     const auto moved_base = level_.base_tiles[source];

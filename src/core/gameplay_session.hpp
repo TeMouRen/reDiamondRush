@@ -491,7 +491,8 @@ private:
         ObjectMotionPhase phase,
         std::uint8_t progress,
         std::uint8_t fall_chain = 0,
-        bool allow_player_occupied = false);
+        bool allow_player_occupied = false,
+        bool allow_projectile_occupied = false);
     void normalize_loaded_level();
     void rebuild_linked_door_states();
     void begin_entrance(std::uint16_t target_x, std::uint16_t target_y);
