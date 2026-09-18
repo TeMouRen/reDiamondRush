@@ -1286,11 +1286,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     checkpoint_marker->compositions.size() >= 8) {
                     const auto checkpoint_order = static_cast<std::uint16_t>(
                         std::max(0, trigger >> 8));
-                    blit_anchored(
-                        surface,
-                        cached_composition(checkpoint_marker, 7, 0),
-                        tile_x,
-                        tile_y);
                     if (checkpoint_order >= frame.menu.next_checkpoint_order) {
                         blit_anchored(
                             surface,
@@ -1612,6 +1607,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 tile_y);
         }
     };
+    const auto draw_checkpoint_base = [&](std::size_t tile, int tile_x, int tile_y) {
+        if (tile >= level.trigger_tiles.size() || checkpoint_marker == nullptr ||
+            checkpoint_marker->compositions.size() < 8 ||
+            !dr::checkpoint_base_drawn_before_objects(level.trigger_tiles[tile])) {
+            return;
+        }
+        blit_anchored(
+            surface,
+            cached_composition(checkpoint_marker, 7, 0),
+            tile_x,
+            tile_y);
+    };
     for (int view_y = 0; view_y <= visible_rows; ++view_y) {
         for (int view_x = 0; view_x <= visible_columns; ++view_x) {
             const int map_x = camera_x + view_x;
@@ -1636,6 +1643,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         0),
                     tile_x,
                     tile_y);
+                draw_checkpoint_base(tile, tile_x, tile_y);
                 draw_water_marker(tile, tile_x, tile_y);
                 continue;
             }
@@ -1644,6 +1652,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             } else {
                 surface.fill(tile_x, tile_y, tile_size, tile_size, 0xFF16212Au);
             }
+            draw_checkpoint_base(tile, tile_x, tile_y);
             draw_water_marker(tile, tile_x, tile_y);
         }
     }
@@ -2551,7 +2560,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     }
 
     const auto draw_water = [&]() {
-        if (water_blob == nullptr || water_blob->compositions.size() < 2 ||
+        if (water_blob == nullptr || water_blob->compositions.size() < 18 ||
             level.environment_tiles.size() != level.tile_count()) {
             return;
         }
@@ -2565,26 +2574,23 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 }
                 const auto tile = static_cast<std::size_t>(map_x) +
                     static_cast<std::size_t>(map_y) * level.width;
-                const auto water_kind = static_cast<std::uint8_t>(
-                    (static_cast<std::uint32_t>(level.environment_tiles[tile]) >> 3u) &
-                    0x0fu);
-                if (water_kind != 7 && water_kind != 8) {
+                const auto composition = dr::water_segment_composition(
+                    level.environment_tiles[tile], frame.menu.visual_tick);
+                if (composition < 0 || static_cast<std::size_t>(composition) >=
+                        water_blob->compositions.size()) {
                     continue;
                 }
-                const auto wave = static_cast<std::size_t>(
-                    ((frame.menu.visual_tick >> 2u) +
-                     static_cast<std::uint64_t>(map_x + map_y)) & 1u);
                 const int tile_x = view_x * tile_size + camera_shift_x;
                 const int tile_y = view_y * tile_size + camera_shift_y;
                 for (std::size_t segment = 0; segment < 3; ++segment) {
-                    // method_163() clips one 8px field_500 segment at a time;
-                    // the two animated water compositions are reused for the
-                    // three vertical slices rather than drawing splash-only
-                    // compositions into the body.
-                    const auto composition = wave;
+                    // The port still stores one simplified visual state per
+                    // tile, so apply that reference state to each 8px slice.
                     blit_anchored(
                         surface,
-                        cached_composition(water_blob, composition, 0),
+                        cached_composition(
+                            water_blob,
+                            static_cast<std::size_t>(composition),
+                            0),
                         tile_x,
                         tile_y + static_cast<int>(segment) * 8);
                 }

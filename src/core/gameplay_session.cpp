@@ -5065,10 +5065,12 @@ bool GameplaySession::step_color_switch() {
             for (std::uint16_t x = 1; x + 1 < level_.width; ++x) {
                 const auto tile = index(x, y);
                 const auto trigger = level_.trigger_tiles[tile] & 0xff;
+                bool transformed = false;
                 if (trigger == 15 || trigger == 16) {
                     clear_color_switch_target(tile);
                     level_.base_tiles[tile] = trigger == 15 ? 34 : 35;
                     level_.state_tiles[tile] = 0;
+                    transformed = true;
                 } else if (level_.base_tiles[tile] == 34 ||
                            level_.base_tiles[tile] == 35) {
                     level_.trigger_tiles[tile] =
@@ -5076,6 +5078,14 @@ bool GameplaySession::step_color_switch() {
                     level_.base_tiles[tile] = kEmpty;
                     level_.state_tiles[tile] = -1;
                     object_motions_[tile] = {};
+                    transformed = true;
+                }
+                if (transformed) {
+                    // i.q_void_int_int()/cGame.method_345() wakes the full
+                    // 3x3 neighborhood for every barrier cell converted at
+                    // switch progress 5. This lets a supported sleeping rock
+                    // begin falling in the same dispatcher frame.
+                    wake_object_physics_near(x, y);
                 }
             }
         }

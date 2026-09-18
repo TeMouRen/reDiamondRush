@@ -150,6 +150,31 @@ enum class GameplayObjectLayer : std::uint8_t {
     }
 }
 
+// i.a_void_int_int_int_int_boolean()/cGame.method_150() cache the checkpoint
+// base (composition 7) before ordinary map objects are painted. The animated
+// 0..6 overlay remains in the later trigger pass.
+[[nodiscard]] constexpr bool checkpoint_base_drawn_before_objects(
+    std::int32_t trigger) noexcept {
+    return trigger != -1 && (trigger & 0xff) == 4;
+}
+
+// i.d_void_int_int()/cGame.method_163() obtains the base composition from
+// method_396() as visual_state << 1. State 7 alone uses the slow
+// (frameCounter >> 3) parity; state 8 uses the ordinary frame parity.
+[[nodiscard]] constexpr int water_segment_composition(
+    std::int32_t environment_cell,
+    std::uint64_t visual_tick) noexcept {
+    const auto visual_state = static_cast<std::uint8_t>(
+        (static_cast<std::uint32_t>(environment_cell) >> 3u) & 0x0fu);
+    if (visual_state != 7 && visual_state != 8) {
+        return -1;
+    }
+    const auto parity = visual_state == 7
+        ? static_cast<int>((visual_tick >> 3u) & 1u)
+        : static_cast<int>(visual_tick & 1u);
+    return static_cast<int>(visual_state) * 2 + parity;
+}
+
 [[nodiscard]] constexpr bool chest_reward_visible(
     bool player_searching_chest,
     bool player_displaying_chest_reward,
