@@ -104,10 +104,44 @@ struct IceBeamState final {
 struct WaterFlowState final {
     bool active = false;
     std::uint8_t mode = 0;
+    std::uint8_t volume_capacity = 0;
+    std::uint8_t volume_filled = 0;
+    std::uint16_t pool_right_x = 0;
+    std::uint16_t pool_y = 0;
+    std::uint8_t fill_segment = 0;
     std::uint16_t x = 0;
     std::uint16_t y = 0;
     std::uint8_t segment = 0;
     std::int8_t direction = 0;
+    std::uint8_t fill_phase = 0;
+    std::uint8_t run_width = 0;
+    std::uint8_t source_slot = 0;
+    bool overflow = false;
+};
+
+struct WaterSourceState final {
+    std::uint8_t mode = 0;
+    std::uint8_t direction = 0;
+    std::uint8_t remaining = 0;
+    std::uint8_t initial = 0;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+};
+
+struct WaterControllerState final {
+    std::uint8_t dispatcher_mode = 3;
+    bool activate_sources = true;
+    std::int32_t pool_tick = -1;
+    std::uint16_t filled_rows = 0;
+    std::uint8_t partial_segment = 0;
+    std::int16_t touch_x = 0;
+    std::int16_t touch_y = 0;
+    std::int8_t touch_direction = 0;
+    std::uint8_t active_pool_flow = 0;
+    std::int16_t pool_target_y = 0;
+    std::int32_t fill_tick = -1;
+    std::uint8_t source_cursor = 0;
+    std::uint8_t source_count = 0;
 };
 
 struct AngkorFlameState final {
@@ -543,6 +577,8 @@ private:
     std::vector<GameplayEffectState> effects_;
     std::vector<IceBeamState> ice_beams_;
     std::array<WaterFlowState, 16> water_flows_{};
+    std::array<WaterSourceState, 15> water_sources_{};
+    WaterControllerState water_controller_{};
     std::array<std::int8_t, 16> water_flow_directions_{};
     std::vector<GameplayEvent> pending_events_;
     std::optional<std::size_t> diamond_gate_tile_;
@@ -562,6 +598,8 @@ private:
     std::vector<std::uint8_t> checkpoint_object_activity_ticks_;
     std::vector<IceBeamState> checkpoint_ice_beams_;
     std::array<WaterFlowState, 16> checkpoint_water_flows_{};
+    std::array<WaterSourceState, 15> checkpoint_water_sources_{};
+    WaterControllerState checkpoint_water_controller_{};
     std::array<std::int8_t, 16> checkpoint_water_flow_directions_{};
     std::optional<std::size_t> checkpoint_diamond_gate_tile_;
     std::size_t checkpoint_diamond_gate_remaining_ = 0;

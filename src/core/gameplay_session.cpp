@@ -689,6 +689,8 @@ void GameplaySession::restore_checkpoint() {
     }
     ice_beams_ = checkpoint_ice_beams_;
     water_flows_ = checkpoint_water_flows_;
+    water_sources_ = checkpoint_water_sources_;
+    water_controller_ = checkpoint_water_controller_;
     water_flow_directions_ = checkpoint_water_flow_directions_;
     diamond_gate_tile_ = checkpoint_diamond_gate_tile_;
     diamond_gate_remaining_ = checkpoint_diamond_gate_remaining_;
@@ -1277,10 +1279,37 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
         mix(static_cast<std::uint8_t>(flow.y >> 8));
         mix(flow.segment);
         mix(static_cast<std::uint8_t>(flow.direction));
+        mix(flow.volume_capacity);
+        mix(flow.volume_filled);
+        mix(static_cast<std::uint8_t>(flow.pool_right_x));
+        mix(static_cast<std::uint8_t>(flow.pool_right_x >> 8));
+        mix(static_cast<std::uint8_t>(flow.pool_y));
+        mix(static_cast<std::uint8_t>(flow.pool_y >> 8));
+        mix(flow.fill_segment);
+        mix(flow.fill_phase);
+        mix(flow.run_width);
+        mix(flow.source_slot);
+        mix(static_cast<std::uint8_t>(flow.overflow));
     }
     for (const auto direction : water_flow_directions_) {
         mix(static_cast<std::uint8_t>(direction));
     }
+    for (const auto& source : water_sources_) {
+        mix(source.mode);
+        mix(source.direction);
+        mix(source.remaining);
+        mix(source.initial);
+        mix(static_cast<std::uint8_t>(source.x));
+        mix(static_cast<std::uint8_t>(source.x >> 8));
+        mix(static_cast<std::uint8_t>(source.y));
+        mix(static_cast<std::uint8_t>(source.y >> 8));
+    }
+    mix(water_controller_.dispatcher_mode);
+    mix(static_cast<std::uint8_t>(water_controller_.activate_sources));
+    mix(static_cast<std::uint8_t>(water_controller_.pool_tick));
+    mix(static_cast<std::uint8_t>(water_controller_.pool_tick >> 8));
+    mix(water_controller_.partial_segment);
+    mix(static_cast<std::uint8_t>(water_controller_.active_pool_flow));
     return hash;
 }
 
@@ -5937,13 +5966,9 @@ bool GameplaySession::step_water() {
     }
 
     const auto can_flow_into = [this](std::size_t tile) noexcept {
-        // method_390() tests the signed archive byte, then excludes only the
-        // four terrain types that are hard water barriers. Dynamic objects,
-        // diamonds and the source marker remain valid cells in field_500.
-        const auto base = level_.base_tiles[tile];
-        const auto signed_base = static_cast<std::int8_t>(base);
-        return signed_base < 80 && base != 10 && base != 37 &&
-            base != 34 && base != 35;
+        // method_390()/h_void_byte() use (byte)(base - 80), not a signed cast
+        // of base itself. This preserves the Java wraparound at 128..207.
+        return water_base_is_flowable(level_.base_tiles[tile]);
     };
     const auto segment_empty = [&](std::size_t tile, std::uint8_t segment) {
         return water_segment_state(level_.environment_tiles[tile], segment).flow_id == 0;
@@ -5967,10 +5992,134 @@ bool GameplaySession::step_water() {
         return 0;
     };
 
+    const auto flow_source = [this](const WaterFlowState& flow) -> WaterSourceState* {
+        if (flow.source_slot >= water_sources_.size()) {
+            return nullptr;
+        }
+        return &water_sources_[flow.source_slot];
+    };
+
+    const auto set_pool_segment = [&](std::size_t tile,
+                                      std::uint8_t segment,
+                                      std::uint8_t flow_id,
+                                      std::uint8_t visual_state) {
+        set_segment(tile, segment, WaterSegmentState{flow_id, visual_state, 0});
+    };
+
+    const auto begin_pool_fill = [&](std::uint8_t flow_id,
+                                     WaterFlowState& flow) {
+        auto* source = flow_source(flow);
+        const auto start_x = flow.x;
+        const auto start_y = flow.y;
+        flow.mode = 2;
+        flow.volume_filled = 0;
+        flow.pool_y = flow.y;
+        flow.pool_right_x = flow.x;
+        flow.fill_segment = 2;
+        flow.fill_phase = 0;
+        flow.run_width = 0;
+        if (source != nullptr) {
+            flow.volume_capacity = source->remaining;
+            source->mode = 2;
+        }
+        auto left = static_cast<int>(flow.x);
+        auto right = static_cast<int>(flow.x);
+        while (left > 0 && can_flow_into(index(
+                   static_cast<std::uint16_t>(left - 1), flow.pool_y))) {
+            --left;
+        }
+        while (right + 1 < static_cast<int>(level_.width) && can_flow_into(index(
+                   static_cast<std::uint16_t>(right + 1), flow.pool_y))) {
+            ++right;
+        }
+        flow.x = static_cast<std::uint16_t>(left);
+        flow.pool_right_x = static_cast<std::uint16_t>(right);
+        flow.run_width = static_cast<std::uint8_t>(
+            std::min(255, right - left + 1));
+        // A blocked flow's current segment is the first visible pool cell.
+        // Keep its phase, but use the slow surface state from method_385().
+        set_segment(index(start_x, start_y), flow.segment,
+                    WaterSegmentState{flow_id, 7, 0});
+        water_controller_.active_pool_flow = flow_id;
+    };
+
+    const auto step_pool_fill = [&](std::uint8_t id,
+                                    WaterFlowState& flow) -> bool {
+        auto* source = flow_source(flow);
+        if (source == nullptr || source->remaining == 0 || flow.run_width == 0) {
+            flow.active = false;
+            flow.mode = 3;
+            return false;
+        }
+
+        // method_385() consumes one 8px segment at a time. Three segments
+        // complete a tile, then the cursor moves one row upward. This is the
+        // missing source-volume step that turns a perpetual stream into a
+        // finite pool.
+        const auto left = static_cast<int>(flow.x);
+        const auto width = static_cast<int>(flow.run_width);
+        const auto segment = flow.fill_segment;
+        const auto offset = static_cast<int>(flow.fill_phase %
+                                             static_cast<std::uint8_t>(width));
+        const auto x = left + offset;
+        if (flow.pool_y >= level_.height || !in_bounds(x, flow.pool_y)) {
+            source->mode = 3;
+            source->remaining = 0;
+            flow.active = false;
+            flow.mode = 3;
+            return true;
+        }
+        const auto tile = index(static_cast<std::uint16_t>(x), flow.pool_y);
+        if (!can_flow_into(tile)) {
+            source->mode = 3;
+            source->remaining = 0;
+            flow.active = false;
+            flow.mode = 3;
+            return true;
+        }
+        const auto old = water_segment_state(level_.environment_tiles[tile], segment);
+        if (old.flow_id == 0 || old.flow_id == id) {
+            set_pool_segment(tile, segment,
+                             old.flow_id == 0 ? id : old.flow_id,
+                             flow.pool_y == flow.y ? 7 : 8);
+        }
+        if (source->remaining > 0) {
+            --source->remaining;
+        }
+        ++flow.volume_filled;
+        ++flow.fill_phase;
+        if (flow.fill_phase % static_cast<std::uint8_t>(width) == 0) {
+            flow.fill_phase = 0;
+            if (flow.fill_segment == 0) {
+                if (flow.pool_y == 0) {
+                    source->remaining = 0;
+                } else {
+                    --flow.pool_y;
+                    flow.fill_segment = 2;
+                }
+            } else {
+                --flow.fill_segment;
+            }
+        }
+        if (source->remaining == 0) {
+            source->mode = 3;
+            flow.active = false;
+            flow.mode = 3;
+        }
+        return true;
+    };
+
     bool changed = false;
     for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
         auto& flow = water_flows_[id];
         if (!flow.active || flow.x >= level_.width || flow.y >= level_.height) {
+            continue;
+        }
+        if (flow.mode == 2) {
+            changed = step_pool_fill(id, flow) || changed;
+            continue;
+        }
+        if (flow.mode != 1 && flow.mode != 6 && flow.mode != 7) {
             continue;
         }
         const auto tile = index(flow.x, flow.y);
@@ -6017,6 +6166,10 @@ bool GameplaySession::step_water() {
             if (can_flow_into(below) && segment_empty(below, 0)) {
                 advance_head(below, 0, 0);
                 moved = true;
+            } else if (water_segment_state(level_.environment_tiles[below], 0).visual_state == 7) {
+                begin_pool_fill(id, flow);
+                changed = true;
+                continue;
             }
         }
         if (moved) {
@@ -6025,17 +6178,19 @@ bool GameplaySession::step_water() {
 
         // A blocked bottom segment fans left/right. The first branch keeps
         // the current flow id; the second obtains a new Java flow slot.
+        const auto origin_x = flow.x;
+        const auto origin_y = flow.y;
         const std::array<int, 2> directions = flow.direction < 0
             ? std::array<int, 2>{-1, 1}
             : std::array<int, 2>{1, -1};
         bool branched = false;
         for (const auto dx : directions) {
-            const auto target_x = static_cast<int>(flow.x) + dx;
-            if (!in_bounds(target_x, flow.y)) {
+            const auto target_x = static_cast<int>(origin_x) + dx;
+            if (!in_bounds(target_x, origin_y)) {
                 continue;
             }
             const auto target = index(
-                static_cast<std::uint16_t>(target_x), flow.y);
+                static_cast<std::uint16_t>(target_x), origin_y);
             if (!can_flow_into(target) || !segment_empty(target, 2)) {
                 continue;
             }
@@ -6046,9 +6201,11 @@ bool GameplaySession::step_water() {
             if (branched) {
                 auto& branch = water_flows_[branch_id];
                 branch.x = static_cast<std::uint16_t>(target_x);
-                branch.y = flow.y;
+                branch.y = origin_y;
                 branch.segment = 2;
                 branch.direction = static_cast<std::int8_t>(dx);
+                branch.source_slot = flow.source_slot;
+                branch.volume_capacity = flow.volume_capacity;
                 set_segment(target, 2, WaterSegmentState{
                     branch_id,
                     static_cast<std::uint8_t>(dx < 0 ? 4 : 5),
@@ -6073,12 +6230,7 @@ bool GameplaySession::step_water() {
             }
         }
         if (!branched) {
-            auto stopped = state;
-            stopped.visual_state = 7;
-            stopped.phase = 0;
-            set_segment(tile, flow.segment, stopped);
-            flow.mode = 7;
-            flow.active = false;
+            begin_pool_fill(id, flow);
             changed = true;
         }
     }
@@ -7114,13 +7266,20 @@ void GameplaySession::initialize_water() {
         level_.environment_tiles.assign(level_.tile_count(), 0);
     }
     water_flows_.fill(WaterFlowState{});
+    water_sources_.fill(WaterSourceState{});
+    water_controller_ = WaterControllerState{};
     water_flow_directions_.fill(0);
 
     const auto can_flow_into = [this](std::size_t tile) noexcept {
-        const auto base = level_.base_tiles[tile];
-        const auto signed_base = static_cast<std::int8_t>(base);
-        return signed_base < 80 && base != 10 && base != 37 &&
-            base != 34 && base != 35;
+        return water_base_is_flowable(level_.base_tiles[tile]);
+    };
+    const auto allocate_source = [&]() -> std::uint8_t {
+        for (std::uint8_t slot = 0; slot < water_sources_.size(); ++slot) {
+            if (water_sources_[slot].mode == 0) {
+                return slot;
+            }
+        }
+        return static_cast<std::uint8_t>(water_sources_.size());
     };
     const auto allocate_flow = [&]() -> std::uint8_t {
         for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
@@ -7146,17 +7305,30 @@ void GameplaySession::initialize_water() {
             level_.trigger_tiles[tile] = 27;
             level_.base_tiles[tile] = kEmpty;
             level_.environment_tiles[tile] = 0;
+            const auto source_slot = allocate_source();
+            if (source_slot >= water_sources_.size()) {
+                continue;
+            }
+            const auto raw_amount = level_.state_tiles[tile];
+            const auto amount = static_cast<std::uint8_t>(std::clamp(
+                raw_amount, 0, 127));
+            water_sources_[source_slot] = WaterSourceState{
+                1, 0, amount, amount, x, y};
             const auto id = allocate_flow();
             if (id == 0 || y + 1 >= level_.height) {
                 if (id != 0) {
                     water_flows_[id].active = false;
+                    water_flows_[id].mode = 3;
                 }
+                water_sources_[source_slot].mode = 3;
                 continue;
             }
             const auto below = index(x, static_cast<std::uint16_t>(y + 1));
             if (!can_flow_into(below) ||
                 water_segment_state(level_.environment_tiles[below], 0).flow_id != 0) {
                 water_flows_[id].active = false;
+                water_flows_[id].mode = 3;
+                water_sources_[source_slot].mode = 3;
                 continue;
             }
             level_.environment_tiles[below] = water_pack_segment(
@@ -7167,7 +7339,10 @@ void GameplaySession::initialize_water() {
             water_flows_[id].y = static_cast<std::uint16_t>(y + 1);
             water_flows_[id].segment = 0;
             water_flows_[id].direction = 0;
+            water_flows_[id].source_slot = source_slot;
+            water_flows_[id].volume_capacity = amount;
             water_flow_directions_[id] = 0;
+            ++water_controller_.source_count;
         }
     }
 
@@ -7195,6 +7370,8 @@ void GameplaySession::initialize_water() {
             water_flows_[id].y = y;
             water_flows_[id].segment = 0;
             water_flows_[id].direction = 0;
+            water_flows_[id].source_slot = 0xff;
+            water_flows_[id].volume_capacity = 0;
             water_flow_directions_[id] = 0;
             if (legacy == 7) {
                 water_flows_[id].active = false;
@@ -7226,6 +7403,7 @@ void GameplaySession::initialize_water() {
                 flow.y = y;
                 flow.segment = segment;
                 flow.direction = 0;
+                flow.source_slot = 0xff;
                 water_flow_directions_[state.flow_id] = 0;
             }
         }
@@ -7412,6 +7590,8 @@ void GameplaySession::capture_checkpoint(bool emit_event) {
     checkpoint_object_activity_ticks_ = object_activity_ticks_;
     checkpoint_ice_beams_ = ice_beams_;
     checkpoint_water_flows_ = water_flows_;
+    checkpoint_water_sources_ = water_sources_;
+    checkpoint_water_controller_ = water_controller_;
     checkpoint_water_flow_directions_ = water_flow_directions_;
     checkpoint_diamond_gate_tile_ = diamond_gate_tile_;
     checkpoint_diamond_gate_remaining_ = diamond_gate_remaining_;
