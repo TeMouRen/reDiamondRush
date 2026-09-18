@@ -2062,8 +2062,21 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     const auto frame_index = source_timed_animation_frame(
                         animation, animation_tick);
                     const auto& mapping = animation.frames[frame_index];
-                    sprite_anchor_offset_x = mapping.x;
-                    sprite_anchor_offset_y = mapping.y;
+                    const auto motion_progress = index < frame.object_motions.size()
+                        ? static_cast<std::uint8_t>(frame.object_motions[index].progress)
+                        : static_cast<std::uint8_t>(0);
+                    const auto offset = dr::monkey_sprite_offset(
+                        state,
+                        trigger,
+                        motion_progress,
+                        mapping.x,
+                        mapping.y);
+                    // method_203() owns the complete base-45 offset. Do not
+                    // retain the generic WindUp offset calculated above.
+                    object_offset_x = 0;
+                    object_offset_y = 0;
+                    sprite_anchor_offset_x = offset.x;
+                    sprite_anchor_offset_y = offset.y;
                     sprite = cached_animation_frame(
                         monkey, animation_index, frame_index, 0);
                 }

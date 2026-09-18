@@ -112,7 +112,7 @@ constexpr MoveDirection move_direction(std::uint8_t direction) noexcept {
 
 constexpr std::uint8_t monkey_animation_duration(std::uint8_t animation) noexcept {
     constexpr std::array<std::uint8_t, 11> kDurations{
-        32, 32, 12, 12, 24, 24, 24, 24, 24, 24, 100};
+        16, 16, 6, 6, 12, 12, 12, 12, 12, 12, 100};
     return animation < kDurations.size() ? kDurations[animation] : 1;
 }
 
@@ -3590,7 +3590,8 @@ bool GameplaySession::apply_damage(
     std::uint8_t amount,
     std::uint8_t knockback_direction) {
     if (amount == 0 || dead_ || death_ticks_ > 0 || health_ == 0 ||
-        invulnerability_ticks_ > 0 || burn_ticks_ > 0) {
+        invulnerability_ticks_ > 0 || burn_ticks_ > 0 ||
+        chest_search_started_) {
         return dead_;
     }
     health_ = amount >= health_ ? 0 : static_cast<std::uint8_t>(health_ - amount);
@@ -3635,7 +3636,8 @@ bool GameplaySession::apply_burn_damage(std::uint8_t amount) {
     // returns before the generic directional knockback branch. The direction
     // argument present at several call sites is therefore not applied here.
     if (amount == 0 || dead_ || death_ticks_ > 0 || health_ == 0 ||
-        invulnerability_ticks_ > 0 || burn_ticks_ > 0) {
+        invulnerability_ticks_ > 0 || burn_ticks_ > 0 ||
+        chest_search_started_) {
         return dead_;
     }
     health_ = amount >= health_ ? 0 : static_cast<std::uint8_t>(health_ - amount);
@@ -6839,11 +6841,9 @@ void GameplaySession::normalize_loaded_level() {
             base = kEmpty;
             break;
         case 14:
-            // cGame keeps the archive direction in the low three bits.  A
-            // missing state byte is the only case that needs initialization;
-            // folding valid 2/4 directions to zero breaks method_336() and
-            // the matching ah()/method_201() animation.
-            state = state < 0 ? 0 : state;
+            // cGame.method_296() converts the archive-facing marker into the
+            // runtime orientation bit used by method_336()/method_201().
+            state = state == 4 ? 8 : 0;
             break;
         case 28:
             if (state > 10) {

@@ -9,7 +9,23 @@ namespace dr {
 struct ObjectMotionOffset final {
     int x = 0;
     int y = 0;
+
+    constexpr bool operator==(const ObjectMotionOffset&) const = default;
 };
+
+// cGame.method_156(): a creature carried by trigger 35 does not add its
+// AFrame anchor to the wind displacement. field_335 replaces both offsets.
+[[nodiscard]] constexpr ObjectMotionOffset monkey_sprite_offset(
+    std::int32_t state,
+    std::int32_t trigger,
+    std::uint8_t motion_progress,
+    int frame_x,
+    int frame_y) noexcept {
+    if ((state & 7) == 1 && (trigger & 0xff) == 35) {
+        return {0, static_cast<int>(motion_progress)};
+    }
+    return {frame_x, frame_y};
+}
 
 // cGame.method_192(): field_335 is a remaining pixel offset. Side-roll
 // preparation is drawn as a shallow parabola in the source tile; after the
