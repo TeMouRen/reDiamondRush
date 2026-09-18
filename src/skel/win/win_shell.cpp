@@ -1188,6 +1188,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     // cGame.loadGenSprite(5) stores gen0.f entry 5 in field_320[58].
     // method_192() selects its two static compositions for base 8.
     const auto* static_bomb = find_sprite_blob(frame, "gen0.f", 5);
+    const auto* water_marker = find_sprite_blob(frame, "gen0.f", 6);
+    const auto* water_blob = find_sprite_blob(frame, "gen2.f", 6);
     // base 37 is a composite: gen2.f entry 5 is the state overlay loaded as
     // field_318[17] by loadGenSprite(25).
     const auto* base37_overlay = find_sprite_blob(frame, "gen2.f", 5);
@@ -1598,6 +1600,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             }
         }
     };
+    const auto draw_water_marker = [&](std::size_t tile, int tile_x, int tile_y) {
+        if (tile >= level.trigger_tiles.size() || water_marker == nullptr) {
+            return;
+        }
+        if ((level.trigger_tiles[tile] & 0xff) == 27) {
+            blit_anchored(
+                surface,
+                cached_composition(water_marker, 0, 0),
+                tile_x,
+                tile_y);
+        }
+    };
     for (int view_y = 0; view_y <= visible_rows; ++view_y) {
         for (int view_x = 0; view_x <= visible_columns; ++view_x) {
             const int map_x = camera_x + view_x;
@@ -1622,6 +1636,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         0),
                     tile_x,
                     tile_y);
+                draw_water_marker(tile, tile_x, tile_y);
                 continue;
             }
             if (floor != nullptr) {
@@ -1629,6 +1644,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             } else {
                 surface.fill(tile_x, tile_y, tile_size, tile_size, 0xFF16212Au);
             }
+            draw_water_marker(tile, tile_x, tile_y);
         }
     }
 
@@ -2534,8 +2550,51 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
+    const auto draw_water = [&]() {
+        if (water_blob == nullptr || water_blob->compositions.size() < 2 ||
+            level.environment_tiles.size() != level.tile_count()) {
+            return;
+        }
+        for (int view_y = 0; view_y <= visible_rows; ++view_y) {
+            for (int view_x = 0; view_x <= visible_columns; ++view_x) {
+                const int map_x = camera_x + view_x;
+                const int map_y = camera_y + view_y;
+                if (map_x >= static_cast<int>(level.width) ||
+                    map_y >= static_cast<int>(level.height)) {
+                    continue;
+                }
+                const auto tile = static_cast<std::size_t>(map_x) +
+                    static_cast<std::size_t>(map_y) * level.width;
+                const auto water_kind = static_cast<std::uint8_t>(
+                    (static_cast<std::uint32_t>(level.environment_tiles[tile]) >> 3u) &
+                    0x0fu);
+                if (water_kind != 7 && water_kind != 8) {
+                    continue;
+                }
+                const auto wave = static_cast<std::size_t>(
+                    ((frame.menu.visual_tick >> 2u) +
+                     static_cast<std::uint64_t>(map_x + map_y)) & 1u);
+                const int tile_x = view_x * tile_size + camera_shift_x;
+                const int tile_y = view_y * tile_size + camera_shift_y;
+                for (std::size_t segment = 0; segment < 3; ++segment) {
+                    // method_163() clips one 8px field_500 segment at a time;
+                    // the two animated water compositions are reused for the
+                    // three vertical slices rather than drawing splash-only
+                    // compositions into the body.
+                    const auto composition = wave;
+                    blit_anchored(
+                        surface,
+                        cached_composition(water_blob, composition, 0),
+                        tile_x,
+                        tile_y + static_cast<int>(segment) * 8);
+                }
+            }
+        }
+    };
+
     // cGame.method_153(): water/ice beams are painted after method_191()
     // (the player) and before the second foreground pass.
+    draw_water();
     draw_ice_beams();
     draw_trigger_layer(dr::GameplayTriggerLayer::AbovePlayer);
 

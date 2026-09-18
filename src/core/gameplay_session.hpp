@@ -392,6 +392,7 @@ private:
         std::uint16_t y);
     [[nodiscard]] bool step_ice_lasers();
     [[nodiscard]] bool step_ice_beams();
+    [[nodiscard]] bool step_water();
     void begin_ice_projectile_impact(std::size_t tile);
     void initialize_ice_lasers();
     void reset_ice_beam_from_emitter(std::uint16_t x, std::uint16_t y);
@@ -500,6 +501,7 @@ private:
         bool allow_player_occupied = false,
         bool allow_projectile_occupied = false);
     void normalize_loaded_level();
+    void initialize_water();
     void rebuild_linked_door_states();
     void begin_entrance(std::uint16_t target_x, std::uint16_t target_y);
     void begin_exit(std::size_t tile);

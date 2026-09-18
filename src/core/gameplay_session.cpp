@@ -14,6 +14,8 @@ namespace dr {
 namespace {
 
 constexpr std::uint8_t kEmpty = 0xff;
+constexpr std::int32_t kWaterSurfaceEnvironment = 7 << 3;
+constexpr std::int32_t kWaterBodyEnvironment = 8 << 3;
 constexpr std::int32_t kTileSize = 24;
 constexpr std::uint8_t kEntrance = 79;
 constexpr std::uint8_t kDiamond = 1;
@@ -205,6 +207,7 @@ GameplaySession::GameplaySession(
     }
     health_ = max_health_;
     normalize_loaded_level();
+    initialize_water();
     initialize_combat_gates();
     initialize_ice_lasers();
     rebuild_linked_door_states();
@@ -1232,6 +1235,13 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
         mix(static_cast<std::uint8_t>(bits >> 24));
     }
     for (const auto value : level_.trigger_tiles) {
+        const auto bits = static_cast<std::uint32_t>(value);
+        mix(static_cast<std::uint8_t>(bits));
+        mix(static_cast<std::uint8_t>(bits >> 8));
+        mix(static_cast<std::uint8_t>(bits >> 16));
+        mix(static_cast<std::uint8_t>(bits >> 24));
+    }
+    for (const auto value : level_.environment_tiles) {
         const auto bits = static_cast<std::uint32_t>(value);
         mix(static_cast<std::uint8_t>(bits));
         mix(static_cast<std::uint8_t>(bits >> 8));
@@ -2881,6 +2891,7 @@ bool GameplaySession::settle_world() {
         return true;
     }
     changed = step_ice_beams() || changed;
+    changed = step_water() || changed;
     changed = apply_flame_damage() || changed;
     return changed;
 }
@@ -5868,6 +5879,86 @@ bool GameplaySession::step_ice_beams() {
     return changed;
 }
 
+bool GameplaySession::step_water() {
+    if (level_.environment_tiles.size() != level_.tile_count()) {
+        return false;
+    }
+
+    const auto is_water = [](std::int32_t cell) noexcept {
+        const auto kind = static_cast<std::uint8_t>(
+            (static_cast<std::uint32_t>(cell) >> 3u) & 0x0fu);
+        return kind == 7 || kind == 8;
+    };
+    const auto can_flow_into = [this](std::size_t tile) noexcept {
+        const auto base = level_.base_tiles[tile];
+        if (base == kEmpty) {
+            return true;
+        }
+        // Water may occupy the transient source/marker cell while the
+        // reference consumes field_334[38] into field_500.
+        return base == 38 || base == 39;
+    };
+
+    bool active = false;
+    for (const auto cell : level_.environment_tiles) {
+        if (is_water(cell)) {
+            active = true;
+            break;
+        }
+    }
+    if (!active) {
+        return false;
+    }
+
+    auto next = level_.environment_tiles;
+    std::size_t spread_budget = 15;
+    for (std::uint16_t y = level_.height; y-- > 0 && spread_budget > 0;) {
+        for (std::uint16_t x = 0; x < level_.width && spread_budget > 0; ++x) {
+            const auto source = index(x, y);
+            if (!is_water(level_.environment_tiles[source])) {
+                continue;
+            }
+            const auto try_fill = [&](int target_x, int target_y,
+                                      std::int32_t environment) {
+                if (spread_budget == 0 || !in_bounds(target_x, target_y)) {
+                    return false;
+                }
+                const auto target = index(
+                    static_cast<std::uint16_t>(target_x),
+                    static_cast<std::uint16_t>(target_y));
+                if (!can_flow_into(target) || is_water(next[target])) {
+                    return false;
+                }
+                next[target] = environment;
+                --spread_budget;
+                return true;
+            };
+
+            // cGame.method_381()/method_390() prefer the next lower water
+            // segment and only fan out horizontally when that path is closed.
+            if (try_fill(x, static_cast<int>(y) + 1, kWaterBodyEnvironment)) {
+                continue;
+            }
+            const auto left_first = ((world_ticks_ + source) & 1u) == 0;
+            const auto first_dx = left_first ? -1 : 1;
+            const auto second_dx = -first_dx;
+            static_cast<void>(try_fill(
+                static_cast<int>(x) + first_dx,
+                y,
+                kWaterSurfaceEnvironment));
+            static_cast<void>(try_fill(
+                static_cast<int>(x) + second_dx,
+                y,
+                kWaterSurfaceEnvironment));
+        }
+    }
+    if (next == level_.environment_tiles) {
+        return false;
+    }
+    level_.environment_tiles = std::move(next);
+    return true;
+}
+
 bool GameplaySession::step_tibet_ice_traps() {
     bool changed = false;
     for (std::uint16_t y = 1; y < level_.height; ++y) {
@@ -6863,6 +6954,12 @@ void GameplaySession::normalize_loaded_level() {
         case 48:
         case 49:
             break;
+        case 38:
+            // cGame.method_296(): water sources keep base 38 for the
+            // initialization pass but always expose cached foreground code
+            // 27 (gen0.f[6]) before method_370() starts field_500.
+            trigger = 27;
+            break;
         case 43:
             // cGame.method_296(): preserve the encoded direction/target
             // byte, clear the two transient target flags and mark the
@@ -6882,6 +6979,28 @@ void GameplaySession::normalize_loaded_level() {
                 base = kEmpty;
             }
             break;
+        }
+    }
+}
+
+void GameplaySession::initialize_water() {
+    if (level_.environment_tiles.size() != level_.tile_count()) {
+        level_.environment_tiles.assign(level_.tile_count(), 0);
+    }
+
+    // Java creates one field_500 flow slot for every base-38 source. The
+    // first method_381()/method_400() pass advances that slot; leave the
+    // downstream cell empty here so the first gameplay step has observable
+    // reference-equivalent timing.
+    for (std::uint16_t y = 0; y < level_.height; ++y) {
+        for (std::uint16_t x = 0; x < level_.width; ++x) {
+            const auto tile = index(x, y);
+            if (level_.base_tiles[tile] != 38) {
+                continue;
+            }
+            level_.trigger_tiles[tile] = 27;
+            level_.base_tiles[tile] = kEmpty;
+            level_.environment_tiles[tile] = kWaterSurfaceEnvironment;
         }
     }
 }
