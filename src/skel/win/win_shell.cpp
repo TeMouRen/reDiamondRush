@@ -1185,6 +1185,12 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     const auto* color_switch = find_sprite_blob(frame, "gen3.f", 9);
     const auto* breakable_object = find_sprite_blob(frame, "gen0.f", 7);
     const auto* mine = find_sprite_blob(frame, "gen0.f", 3);
+    // cGame.loadGenSprite(5) stores gen0.f entry 5 in field_320[58].
+    // method_192() selects its two static compositions for base 8.
+    const auto* static_bomb = find_sprite_blob(frame, "gen0.f", 5);
+    // base 37 is a composite: gen2.f entry 5 is the state overlay loaded as
+    // field_318[17] by loadGenSprite(25).
+    const auto* base37_overlay = find_sprite_blob(frame, "gen2.f", 5);
     const auto* monkey = find_sprite_blob(frame, "gen3.f", 5);
     const auto* wasp = find_sprite_blob(frame, "gen3.f", 7);
     const auto* turtle = find_sprite_blob(frame, "gen4.f", 1);
@@ -1752,6 +1758,15 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 const auto frame_index = static_cast<std::size_t>((frame.menu.visual_tick & 63u) >> 1);
                 const auto composition = frame_index < 4 ? frame_index : 0;
                 sprite = cached_composition(common_diamonds, composition, base == 1 ? 0 : 1);
+            } else if (base == 8 && static_bomb != nullptr &&
+                       static_bomb->compositions.size() >= 2) {
+                // cGame.method_192(): field_217=(frameCounter >> 1) & 1;
+                // gen0.f[5] has no AFrame table, only the two PaintFrame
+                // compositions selected by that counter.
+                sprite = cached_composition(
+                    static_bomb,
+                    static_cast<std::size_t>((frame.menu.visual_tick >> 1u) & 1u),
+                    0);
             } else if (base == 14 && base14_object != nullptr &&
                        !base14_object->modules_by_palette.empty()) {
                 const auto& modules = base14_object->modules_by_palette.front();
@@ -1873,6 +1888,46 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     frame.menu.color_switch_progress == 9 ? 2u :
                     frame.menu.color_switch_direction < 0 ? 1u : 3u;
                 sprite = cached_animation_frame(color_switch, 0, switch_frame, 0);
+            } else if (base == 37) {
+                // cGame.method_151(): base 37 paints field_320[27] animation
+                // 2 frame 0, then method_157() paints field_320[30]
+                // animation 1, and finally the state-dependent field_318[17]
+                // module. Keep each layer explicit because one tile owns all
+                // three images.
+                if (ice_spikes != nullptr && ice_spikes->animations.size() > 2 &&
+                    !ice_spikes->animations[2].frames.empty()) {
+                    blit_anchored(
+                        surface,
+                        cached_animation_frame(ice_spikes, 2, 0, 0),
+                        tile_x,
+                        tile_y);
+                }
+                if (ice_web != nullptr && ice_web->animations.size() > 1 &&
+                    !ice_web->animations[1].frames.empty()) {
+                    const auto& animation = ice_web->animations[1];
+                    const auto frame_index = source_timed_animation_frame(
+                        animation,
+                        frame.menu.visual_tick);
+                    blit_anchored(
+                        surface,
+                        cached_animation_frame(ice_web, 1, frame_index, 0),
+                        tile_x,
+                        tile_y);
+                }
+                if (base37_overlay != nullptr &&
+                    !base37_overlay->modules_by_palette.empty()) {
+                    const auto& modules = base37_overlay->modules_by_palette.front();
+                    if (!modules.empty()) {
+                        const auto state = index < level.state_tiles.size()
+                            ? level.state_tiles[index]
+                            : 0;
+                        const auto encoded_frame = std::max(0, state - 1) * 3 / 8;
+                        const auto module_index = std::min<std::size_t>(
+                            static_cast<std::size_t>(encoded_frame),
+                            modules.size() - 1);
+                        surface.blit(modules[module_index], tile_x, tile_y);
+                    }
+                }
             } else if (base == 54 && mine != nullptr &&
                        !mine->animations.empty() &&
                        !mine->animations.front().frames.empty() &&
