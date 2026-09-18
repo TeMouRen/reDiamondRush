@@ -1396,6 +1396,112 @@ bool GameplaySession::step_base47_followup_at(
     return true;
 }
 
+bool GameplaySession::step_wind_foregrounds(
+    std::uint16_t min_x,
+    std::uint16_t max_x,
+    std::uint16_t min_y,
+    std::uint16_t max_y) {
+    bool changed = false;
+    if (min_x > max_x || min_y > max_y) {
+        return false;
+    }
+
+    // cGame.ahVoid() scans the foreground layer from bottom to top. Its
+    // trigger-35/37 handler is method_307(): the 18-pixel counter first
+    // advances the wind column, then transfers an object into the cell above
+    // when that cell already contains the wind foreground.
+    for (std::uint16_t y = max_y;; --y) {
+        for (std::uint16_t x = min_x; x <= max_x; ++x) {
+            const auto tile = index(x, y);
+            const auto foreground = static_cast<std::uint8_t>(
+                level_.trigger_tiles[tile] & 0xff);
+            if (foreground != 35 && foreground != 37) {
+                continue;
+            }
+            if (object_activity_ticks_[tile] == 0 || is_hook_target(tile)) {
+                continue;
+            }
+
+            auto& activity = object_activity_ticks_[tile];
+            activity = activity > kObjectStep
+                ? static_cast<std::uint8_t>(activity - kObjectStep)
+                : 0;
+            // method_307() refreshes the current foreground cell after the
+            // dispatch, keeping an active wind column alive for its next
+            // six-pixel step.
+            activity = kObjectActivityTicks;
+            auto& motion = object_motions_[tile];
+            if (motion.progress > 0) {
+                motion.progress = motion.progress > kObjectStep
+                    ? static_cast<std::uint8_t>(motion.progress - kObjectStep)
+                    : 0;
+                changed = true;
+                continue;
+            }
+
+            if (y == 0 || y + 1 >= level_.height) {
+                continue;
+            }
+            const auto above = index(x, static_cast<std::uint16_t>(y - 1));
+            const auto below = index(x, static_cast<std::uint16_t>(y + 1));
+            const auto above_foreground = static_cast<std::uint8_t>(
+                level_.trigger_tiles[above] & 0xff);
+            if (above_foreground != 34 && above_foreground != 37) {
+                if (above_foreground != 35 &&
+                    can_special_object_enter(x, static_cast<int>(y) - 1)) {
+                    level_.trigger_tiles[above] = 35;
+                    object_motions_[above].progress = kRockFallMotionUnits;
+                    changed = true;
+                }
+            } else {
+                level_.trigger_tiles[above] = 37;
+                changed = true;
+            }
+
+            const auto current_base = level_.base_tiles[tile];
+            const bool can_lift_object =
+                level_.base_tiles[above] == kEmpty &&
+                !(player_x_ == x && player_y_ == y - 1) &&
+                above_foreground == 35 && current_base != 32 &&
+                current_base != 21 && current_base != kEmpty;
+            if (can_lift_object) {
+                level_.base_tiles[above] = current_base;
+                level_.state_tiles[above] =
+                    (level_.state_tiles[tile] & ~7) | 1;
+                object_motions_[above] = ObjectMotionState{
+                    ObjectMotionPhase::WindUp,
+                    kRockFallMotionUnits,
+                    0,
+                    0};
+                object_activity_ticks_[above] = kObjectActivityTicks;
+                level_.base_tiles[tile] = kEmpty;
+                level_.state_tiles[tile] = -1;
+                object_motions_[tile] = {};
+                changed = true;
+            }
+
+            const auto below_foreground = static_cast<std::uint8_t>(
+                level_.trigger_tiles[below] & 0xff);
+            if (below_foreground != 35 &&
+                level_.base_tiles[below] != 47) {
+                level_.trigger_tiles[tile] = foreground == 37 ? 34 : -1;
+                changed = true;
+            }
+            object_activity_ticks_[above] = kObjectActivityTicks;
+            if (level_.base_tiles[tile] == kEmpty) {
+                // This is field_335[x][y] after method_307() has moved the
+                // object or left an empty wind segment behind it.
+                object_motions_[tile].progress = kRockFallMotionUnits;
+            }
+            changed = true;
+        }
+        if (y == min_y) {
+            break;
+        }
+    }
+    return changed;
+}
+
 bool GameplaySession::is_closed_door(int x, int y) const noexcept {
     if (!in_bounds(x, y)) {
         return false;
@@ -2371,6 +2477,14 @@ bool GameplaySession::settle_world() {
                 if (motion.fall_chain < encoded_fall_chain) {
                     motion.fall_chain = encoded_fall_chain;
                 }
+                // method_304() dispatches trigger-35 foregrounds before the
+                // falling-object handler. Leave that object to the wind pass;
+                // otherwise the port can move it downward and upward in the
+                // same logical frame.
+                if ((level_.trigger_tiles[source] & 0xff) == 35) {
+                    run_base47_followup();
+                    continue;
+                }
                 // cGame.method_351() can collect a diamond that is moving
                 // through the hero's current cell. It must not collect an
                 // adjacent diamond merely because the two 24-pixel sprites
@@ -2757,6 +2871,7 @@ bool GameplaySession::settle_world() {
         }
     }
     }
+    changed = step_wind_foregrounds(min_x, max_x, min_y, max_y) || changed;
     if (!player_under_pressure && crush_ticks_ != 0) {
         crush_ticks_ = 0;
         changed = true;
@@ -4822,7 +4937,8 @@ bool GameplaySession::step_retractable_spikes() {
                         static_cast<std::uint16_t>(tip_y),
                         0,
                         kTerrainEffectSteps);
-                    pending_events_.push_back(GameplayEvent::Break);
+                    // cGame's retractable-spike case only clears the target
+                    // and starts its visual effect; it does not play snd[11].
                 }
             }
             changed = true;
@@ -5368,7 +5484,8 @@ bool GameplaySession::step_ice_projectile_at(
     case 30:
         if (level_.state_tiles[target] < 1) {
             level_.state_tiles[target] = 1;
-            pending_events_.push_back(GameplayEvent::Break);
+            // cGame.method_334() advances the terrain destruction state here
+            // without emitting the ordinary terrain-break sound.
         }
         break;
     case 19:

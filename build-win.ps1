@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$buildDir = Join-Path $root "build\win64-vs"
+$buildDir = Join-Path $root "build\debug-msvc"
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (!(Test-Path $vswhere)) {

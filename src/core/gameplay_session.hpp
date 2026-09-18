@@ -64,6 +64,7 @@ enum class ObjectMotionPhase : std::uint8_t {
     PulledLeft,
     PulledRight,
     IceFall,
+    WindUp,
 };
 
 struct ObjectMotionState final {
@@ -332,6 +333,11 @@ private:
     [[nodiscard]] bool step_base47_followup_at(
         std::uint16_t x,
         std::uint16_t y);
+    [[nodiscard]] bool step_wind_foregrounds(
+        std::uint16_t min_x,
+        std::uint16_t max_x,
+        std::uint16_t min_y,
+        std::uint16_t max_y);
     [[nodiscard]] bool is_closed_door(int x, int y) const noexcept;
     [[nodiscard]] bool try_unlock_adjacent_lock();
     [[nodiscard]] bool commit_unlock_action();

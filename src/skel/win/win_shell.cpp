@@ -1984,6 +1984,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     static_cast<std::size_t>(std::max(0, break_state - 1) * 7 / 16),
                     animation.frames.size() - 1);
                 sprite = cached_animation_frame(breakable_object, 0, frame_index, 0);
+            } else if (base == 47 && ice_web != nullptr &&
+                       !ice_web->animations.empty() &&
+                       !ice_web->animations.front().frames.empty()) {
+                // cGame draws field_320[30] animation 0 for the dynamic
+                // base-47 object; animation 1 belongs to trigger 35.
+                const auto& animation = ice_web->animations.front();
+                const auto frame_index = source_timed_animation_frame(
+                    animation, frame.menu.visual_tick);
+                const auto& mapping = animation.frames[frame_index];
+                sprite_anchor_offset_x = mapping.x;
+                sprite_anchor_offset_y = mapping.y;
+                sprite = cached_animation_frame(ice_web, 0, frame_index, 0);
             } else if (base == 46 && wasp != nullptr &&
                        index < level.state_tiles.size()) {
                 const auto state = level.state_tiles[index];

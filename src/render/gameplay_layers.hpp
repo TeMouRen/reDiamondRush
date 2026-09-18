@@ -50,6 +50,11 @@ struct ObjectMotionOffset final {
         return {-pixels, 0};
     case ObjectMotionPhase::IceFall:
         return {0, -pixels};
+    case ObjectMotionPhase::WindUp:
+        // method_307() moves the object into the cell above and records
+        // direction 1. field_335 is therefore a positive offset back toward
+        // the source cell until the upward transfer reaches zero.
+        return {0, pixels};
     case ObjectMotionPhase::Idle:
     case ObjectMotionPhase::HookExtendLeft:
     case ObjectMotionPhase::HookExtendRight:
