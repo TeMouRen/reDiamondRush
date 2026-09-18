@@ -1639,15 +1639,16 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     draw_angkor_boss();
     draw_angkor_boss_openings();
 
-    const auto beam_endpoint_frame = [&]() -> std::size_t {
+    const auto draw_ice_beams = [&]() {
+        const auto beam_endpoint_frame = [&]() -> std::size_t {
         if (ice_beam_effect == nullptr || ice_beam_effect->animations.size() <= 1 ||
             ice_beam_effect->animations[1].frames.empty()) {
             return 0;
         }
         return static_cast<std::size_t>((frame.menu.visual_tick >> 1u) %
             ice_beam_effect->animations[1].frames.size());
-    }();
-    for (const auto& beam : frame.ice_beams) {
+        }();
+        for (const auto& beam : frame.ice_beams) {
         if (!beam.active() || beam.row_y >= static_cast<std::int16_t>(level.height)) {
             continue;
         }
@@ -1705,7 +1706,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 end_x,
                 beam_y + 1);
         }
-    }
+        }
+    };
 
     for (int view_y = 0; view_y <= visible_rows; ++view_y) {
         for (int view_x = 0; view_x <= visible_columns; ++view_x) {
@@ -1928,19 +1930,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         surface.blit(modules[module_index], tile_x, tile_y);
                     }
                 }
-            } else if (base == 54 && mine != nullptr &&
-                       !mine->animations.empty() &&
-                       !mine->animations.front().frames.empty() &&
-                       index < level.state_tiles.size()) {
-                const auto& animation = mine->animations.front();
-                const auto elapsed = static_cast<std::uint64_t>(
-                    std::max(0, level.state_tiles[index]));
-                const auto frame_index = source_timed_animation_frame(
-                    animation, elapsed);
-                const auto& mapping = animation.frames[frame_index];
-                sprite_anchor_offset_x = mapping.x;
-                sprite_anchor_offset_y = mapping.y;
-                sprite = cached_animation_frame(mine, 0, frame_index, 0);
             } else if ((base == 34 || base == 35) && color_barrier != nullptr &&
                        color_barrier->compositions.size() >= 5) {
                 const auto progress = frame.menu.color_switch_progress;
@@ -2464,7 +2453,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
-    for (const auto& effect : frame.gameplay_effects) {
+    const auto draw_gameplay_effects = [&]() {
+        for (const auto& effect : frame.gameplay_effects) {
         const auto effect_x = static_cast<int>(effect.x) * tile_size - camera_pixel_x;
         const auto effect_y = static_cast<int>(effect.y) * tile_size - camera_pixel_y;
         const dr::SpriteBlob* blob = nullptr;
@@ -2501,7 +2491,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             cached_animation_frame(blob, animation_index, effect_frame, 0),
             effect_x + mapping.x,
             effect_y + mapping.y);
-    }
+        }
+    };
 
     const bool player_visible = frame.menu.player_invulnerability_ticks == 0 ||
         ((frame.menu.visual_tick >> 1u) & 1u) == 0;
@@ -2543,7 +2534,46 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
+    // cGame.method_153(): water/ice beams are painted after method_191()
+    // (the player) and before the second foreground pass.
+    draw_ice_beams();
     draw_trigger_layer(dr::GameplayTriggerLayer::AbovePlayer);
+
+    // cGame.method_153() paints base-54 mine explosions in the second object
+    // pass, after foreground objects. Keep them out of the ordinary object
+    // pass above so they cannot be hidden by the player.
+    if (mine != nullptr && !mine->animations.empty() &&
+        !mine->animations.front().frames.empty()) {
+        for (int view_y = 0; view_y <= visible_rows; ++view_y) {
+            for (int view_x = 0; view_x <= visible_columns; ++view_x) {
+                const int map_x = camera_x + view_x;
+                const int map_y = camera_y + view_y;
+                if (map_x >= static_cast<int>(level.width) ||
+                    map_y >= static_cast<int>(level.height)) {
+                    continue;
+                }
+                const auto index = static_cast<std::size_t>(map_x) +
+                    static_cast<std::size_t>(map_y) * level.width;
+                const auto base = level.base_tiles[index];
+                if (dr::gameplay_object_layer(base) !=
+                        dr::GameplayObjectLayer::AbovePlayer ||
+                    index >= level.state_tiles.size()) {
+                    continue;
+                }
+                const auto& animation = mine->animations.front();
+                const auto elapsed = static_cast<std::uint64_t>(
+                    std::max(0, level.state_tiles[index]));
+                const auto frame_index = source_timed_animation_frame(
+                    animation, elapsed);
+                const auto& mapping = animation.frames[frame_index];
+                blit_anchored(
+                    surface,
+                    cached_animation_frame(mine, 0, frame_index, 0),
+                    view_x * tile_size + camera_shift_x + mapping.x,
+                    view_y * tile_size + camera_shift_y + mapping.y);
+            }
+        }
+    }
 
     // cGame.method_184(): the Angkor Boss death uses gen0.f entry 3,
     // animation 1. It advances by AFrame index (not frame duration) and
@@ -2571,6 +2601,10 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             static_cast<int>(frame.menu.angkor_boss.anchor_y) -
                 camera_pixel_y - strike_offset + mapping.y);
     }
+
+    // cGame.method_153() emits transient gameplay effects after the second
+    // foreground/object pass, so they must also stay above the player.
+    draw_gameplay_effects();
 
     if (dr::chest_reward_visible(
             frame.menu.player_searching_chest,

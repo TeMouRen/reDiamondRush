@@ -85,6 +85,21 @@ enum class GameplayTriggerLayer : std::uint8_t {
     AbovePlayer,
 };
 
+enum class GameplayObjectLayer : std::uint8_t {
+    BelowPlayer,
+    AbovePlayer,
+};
+
+// cGame.method_153() paints base-54 mine explosions in the second object
+// pass, after method_191() has painted the player. All other ordinary object
+// sprites belong to the first pass.
+[[nodiscard]] constexpr GameplayObjectLayer gameplay_object_layer(
+    std::uint8_t base) noexcept {
+    return base == 54
+        ? GameplayObjectLayer::AbovePlayer
+        : GameplayObjectLayer::BelowPlayer;
+}
+
 // cGame's cached background pass draws f120a values 80..254 through
 // f104a[42]. Values below 80 use the floor/object passes; 255 is empty.
 [[nodiscard]] constexpr int background_static_terrain_composition(
