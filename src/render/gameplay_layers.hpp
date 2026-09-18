@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 #include "core/gameplay_session.hpp"
@@ -81,7 +82,7 @@ struct ObjectMotionOffset final {
 
 enum class GameplayTriggerLayer : std::uint8_t {
     Hidden,
-    BelowPlayer,
+    BeforeObjects,
     AbovePlayer,
 };
 
@@ -132,7 +133,7 @@ enum class GameplayObjectLayer : std::uint8_t {
     case 34:
     case 35:
     case 37:
-        return GameplayTriggerLayer::BelowPlayer;
+        return GameplayTriggerLayer::BeforeObjects;
     case 20:
     case 21:
     case 22:
@@ -156,6 +157,57 @@ enum class GameplayObjectLayer : std::uint8_t {
 [[nodiscard]] constexpr bool checkpoint_base_drawn_before_objects(
     std::int32_t trigger) noexcept {
     return trigger != -1 && (trigger & 0xff) == 4;
+}
+
+struct ColorBarrierFrame final {
+    int composition = -1;
+    std::uint8_t palette = 0;
+
+    constexpr bool operator==(const ColorBarrierFrame&) const = default;
+};
+
+// i.a_void_int_int_int_int_boolean()/cGame.method_150() cache the stable
+// red/blue barrier composition before method_151() visits dynamic objects.
+[[nodiscard]] constexpr ColorBarrierFrame color_barrier_cached_frame(
+    std::uint8_t base,
+    std::int32_t trigger,
+    std::uint8_t progress) noexcept {
+    const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
+    if (trigger_code == 15 && progress == 0) {
+        return {0, 1};
+    }
+    if (trigger_code == 16 && progress == 9) {
+        return {0, 0};
+    }
+    if (base == 34 && progress == 9) {
+        return {4, 1};
+    }
+    if (base == 35 && progress == 0) {
+        return {4, 0};
+    }
+    return {};
+}
+
+// method_150() leaves the transition frames to method_151(). The strict
+// inequalities below prevent a stable frame from being painted twice.
+[[nodiscard]] constexpr ColorBarrierFrame color_barrier_dynamic_frame(
+    std::uint8_t base,
+    std::int32_t trigger,
+    std::uint8_t progress) noexcept {
+    const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
+    if (trigger_code == 15 && progress >= 1 && progress <= 5) {
+        return {static_cast<int>(progress * 5u / 10u), 1};
+    }
+    if (trigger_code == 16 && progress >= 5 && progress <= 8) {
+        return {std::max(0, 4 - static_cast<int>(progress * 5u / 10u)), 0};
+    }
+    if (base == 34 && progress >= 5 && progress <= 8) {
+        return {static_cast<int>(progress * 5u / 10u), 1};
+    }
+    if (base == 35 && progress >= 1 && progress <= 5) {
+        return {std::max(0, 4 - static_cast<int>(progress * 5u / 10u)), 0};
+    }
+    return {};
 }
 
 // i.d_void_int_int()/cGame.method_163() obtains the base composition from

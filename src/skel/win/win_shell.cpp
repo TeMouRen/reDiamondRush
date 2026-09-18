@@ -1259,29 +1259,20 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         return cached_animation_frame(blob, animation, frame_index, palette);
     };
 
-    const auto draw_trigger_layer = [&](dr::GameplayTriggerLayer wanted_layer,
-                                        bool pressure_switch_only = false) {
-        for (int view_y = 0; view_y <= visible_rows; ++view_y) {
-            for (int view_x = 0; view_x <= visible_columns; ++view_x) {
-                const int map_x = camera_x + view_x;
-                const int map_y = camera_y + view_y;
-                if (map_x >= static_cast<int>(level.width) ||
-                    map_y >= static_cast<int>(level.height)) {
-                    continue;
-                }
-                const auto index = static_cast<std::size_t>(map_x) +
-                    static_cast<std::size_t>(map_y) * level.width;
-                const auto trigger = index < level.trigger_tiles.size()
-                    ? level.trigger_tiles[index]
-                    : -1;
-                const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
-                if (dr::gameplay_trigger_layer(trigger) != wanted_layer ||
-                    (trigger_code == 6) != pressure_switch_only) {
-                    continue;
-                }
-
-                const int tile_x = view_x * tile_size + camera_shift_x;
-                const int tile_y = view_y * tile_size + camera_shift_y;
+    const auto draw_trigger_at = [&](dr::GameplayTriggerLayer wanted_layer,
+                                     std::size_t index,
+                                     int map_x,
+                                     int map_y,
+                                     int tile_x,
+                                     int tile_y) {
+        if (index >= level.trigger_tiles.size()) {
+            return;
+        }
+        const auto trigger = level.trigger_tiles[index];
+        const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
+        if (dr::gameplay_trigger_layer(trigger) != wanted_layer) {
+            return;
+        }
                 if (trigger_code == 4 && checkpoint_marker != nullptr &&
                     checkpoint_marker->compositions.size() >= 8) {
                     const auto checkpoint_order = static_cast<std::uint16_t>(
@@ -1380,21 +1371,17 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 } else if ((trigger_code == 15 || trigger_code == 16) &&
                            color_barrier != nullptr &&
                            color_barrier->compositions.size() >= 5) {
-                    const auto progress = frame.menu.color_switch_progress;
-                    const bool visible = trigger_code == 15
-                        ? progress <= 5
-                        : progress >= 5;
-                    if (visible) {
-                        const auto composition = trigger_code == 15
-                            ? static_cast<std::size_t>(progress * 5u / 10u)
-                            : static_cast<std::size_t>(std::max(
-                                  0, 4 - static_cast<int>(progress * 5u / 10u)));
+                    const auto barrier = dr::color_barrier_dynamic_frame(
+                        0xffu,
+                        trigger,
+                        frame.menu.color_switch_progress);
+                    if (barrier.composition >= 0) {
                         blit_anchored(
                             surface,
                             cached_composition(
                                 color_barrier,
-                                composition,
-                                trigger_code == 15 ? 1u : 0u),
+                                static_cast<std::size_t>(barrier.composition),
+                                barrier.palette),
                             tile_x,
                             tile_y);
                     }
@@ -1402,7 +1389,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     const auto* chest = trigger_code == 14 ? red_chest : blue_chest;
                     if (chest == nullptr || chest->animations.empty() ||
                         chest->animations.front().frames.empty()) {
-                        continue;
+                        return;
                     }
                     const auto& animation = chest->animations.front();
                     const auto encoded_frame = static_cast<std::size_t>(
@@ -1453,7 +1440,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     if (trigger_animations == nullptr ||
                         animation_index >= trigger_animations->animations.size() ||
                         trigger_animations->animations[animation_index].frames.empty()) {
-                        continue;
+                        return;
                     }
                     const auto& animation = trigger_animations->animations[animation_index];
                     const auto frame_index = static_cast<std::size_t>(
@@ -1504,6 +1491,26 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         tile_x,
                         tile_y);
                 }
+    };
+
+    const auto draw_trigger_layer = [&](dr::GameplayTriggerLayer wanted_layer) {
+        for (int view_y = 0; view_y <= visible_rows; ++view_y) {
+            for (int view_x = 0; view_x <= visible_columns; ++view_x) {
+                const int map_x = camera_x + view_x;
+                const int map_y = camera_y + view_y;
+                if (map_x >= static_cast<int>(level.width) ||
+                    map_y >= static_cast<int>(level.height)) {
+                    continue;
+                }
+                const auto index = static_cast<std::size_t>(map_x) +
+                    static_cast<std::size_t>(map_y) * level.width;
+                draw_trigger_at(
+                    wanted_layer,
+                    index,
+                    map_x,
+                    map_y,
+                    view_x * tile_size + camera_shift_x,
+                    view_y * tile_size + camera_shift_y);
             }
         }
     };
@@ -1607,6 +1614,26 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 tile_y);
         }
     };
+    const auto draw_color_barrier_base = [&](std::size_t tile, int tile_x, int tile_y) {
+        if (tile >= level.base_tiles.size() || tile >= level.trigger_tiles.size() ||
+            color_barrier == nullptr || color_barrier->compositions.size() < 5) {
+            return;
+        }
+        const auto barrier = dr::color_barrier_cached_frame(
+            level.base_tiles[tile],
+            level.trigger_tiles[tile],
+            frame.menu.color_switch_progress);
+        if (barrier.composition >= 0) {
+            blit_anchored(
+                surface,
+                cached_composition(
+                    color_barrier,
+                    static_cast<std::size_t>(barrier.composition),
+                    barrier.palette),
+                tile_x,
+                tile_y);
+        }
+    };
     const auto draw_checkpoint_base = [&](std::size_t tile, int tile_x, int tile_y) {
         if (tile >= level.trigger_tiles.size() || checkpoint_marker == nullptr ||
             checkpoint_marker->compositions.size() < 8 ||
@@ -1644,6 +1671,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     tile_x,
                     tile_y);
                 draw_checkpoint_base(tile, tile_x, tile_y);
+                draw_color_barrier_base(tile, tile_x, tile_y);
                 draw_water_marker(tile, tile_x, tile_y);
                 continue;
             }
@@ -1653,6 +1681,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 surface.fill(tile_x, tile_y, tile_size, tile_size, 0xFF16212Au);
             }
             draw_checkpoint_base(tile, tile_x, tile_y);
+            draw_color_barrier_base(tile, tile_x, tile_y);
             draw_water_marker(tile, tile_x, tile_y);
         }
     }
@@ -1747,6 +1776,13 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             const auto base = level.base_tiles[index];
             const int tile_x = view_x * tile_size + camera_shift_x;
             const int tile_y = view_y * tile_size + camera_shift_y;
+            draw_trigger_at(
+                dr::GameplayTriggerLayer::BeforeObjects,
+                index,
+                map_x,
+                map_y,
+                tile_x,
+                tile_y);
             int object_offset_x = 0;
             int object_offset_y = 0;
             int sprite_anchor_offset_x = 0;
@@ -1957,17 +1993,15 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 }
             } else if ((base == 34 || base == 35) && color_barrier != nullptr &&
                        color_barrier->compositions.size() >= 5) {
-                const auto progress = frame.menu.color_switch_progress;
-                const bool visible = base == 34 ? progress >= 5 : progress <= 5;
-                if (visible) {
-                    const auto composition = base == 34
-                        ? static_cast<std::size_t>(progress * 5u / 10u)
-                        : static_cast<std::size_t>(std::max(
-                              0, 4 - static_cast<int>(progress * 5u / 10u)));
+                const auto barrier = dr::color_barrier_dynamic_frame(
+                    base,
+                    -1,
+                    frame.menu.color_switch_progress);
+                if (barrier.composition >= 0) {
                     sprite = cached_composition(
                         color_barrier,
-                        composition,
-                        base == 34 ? 1u : 0u);
+                        static_cast<std::size_t>(barrier.composition),
+                        barrier.palette);
                 }
             } else if (base == 28 && retractable_spikes != nullptr &&
                        retractable_spikes->compositions.size() >= 4) {
@@ -2348,12 +2382,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
         }
     }
-
-    // The original renderer's second tile pass handles trigger 6 after the
-    // base object pass. Keep that order so the switch can apply its movement
-    // mask instead of disappearing under static terrain.
-    draw_trigger_layer(dr::GameplayTriggerLayer::BelowPlayer, true);
-    draw_trigger_layer(dr::GameplayTriggerLayer::BelowPlayer);
 
     if (frame.menu.angkor_level5_active && angkor_level5_flame != nullptr &&
         angkor_level5_pillar != nullptr) {
