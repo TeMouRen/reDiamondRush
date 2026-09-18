@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "core/gameplay_session.hpp"
+#include "core/water_state.hpp"
 
 namespace dr {
 
@@ -208,23 +209,6 @@ struct ColorBarrierFrame final {
         return {std::max(0, 4 - static_cast<int>(progress * 5u / 10u)), 0};
     }
     return {};
-}
-
-// i.d_void_int_int()/cGame.method_163() obtains the base composition from
-// method_396() as visual_state << 1. State 7 alone uses the slow
-// (frameCounter >> 3) parity; state 8 uses the ordinary frame parity.
-[[nodiscard]] constexpr int water_segment_composition(
-    std::int32_t environment_cell,
-    std::uint64_t visual_tick) noexcept {
-    const auto visual_state = static_cast<std::uint8_t>(
-        (static_cast<std::uint32_t>(environment_cell) >> 3u) & 0x0fu);
-    if (visual_state != 7 && visual_state != 8) {
-        return -1;
-    }
-    const auto parity = visual_state == 7
-        ? static_cast<int>((visual_tick >> 3u) & 1u)
-        : static_cast<int>(visual_tick & 1u);
-    return static_cast<int>(visual_state) * 2 + parity;
 }
 
 [[nodiscard]] constexpr bool chest_reward_visible(

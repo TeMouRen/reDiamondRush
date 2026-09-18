@@ -14,8 +14,6 @@ namespace dr {
 namespace {
 
 constexpr std::uint8_t kEmpty = 0xff;
-constexpr std::int32_t kWaterSurfaceEnvironment = 7 << 3;
-constexpr std::int32_t kWaterBodyEnvironment = 8 << 3;
 constexpr std::int32_t kTileSize = 24;
 constexpr std::uint8_t kEntrance = 79;
 constexpr std::uint8_t kDiamond = 1;
@@ -690,6 +688,8 @@ void GameplaySession::restore_checkpoint() {
         object_activity_ticks_.assign(level_.tile_count(), 0);
     }
     ice_beams_ = checkpoint_ice_beams_;
+    water_flows_ = checkpoint_water_flows_;
+    water_flow_directions_ = checkpoint_water_flow_directions_;
     diamond_gate_tile_ = checkpoint_diamond_gate_tile_;
     diamond_gate_remaining_ = checkpoint_diamond_gate_remaining_;
     color_switch_progress_ = checkpoint_color_switch_progress_;
@@ -949,6 +949,11 @@ const std::vector<GameplayEffectState>& GameplaySession::effects() const noexcep
 
 const std::vector<IceBeamState>& GameplaySession::ice_beams() const noexcept {
     return ice_beams_;
+}
+
+const std::array<std::int8_t, 16>&
+GameplaySession::water_flow_directions() const noexcept {
+    return water_flow_directions_;
 }
 
 bool GameplaySession::player_frozen() const noexcept {
@@ -1262,6 +1267,19 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
             mix(static_cast<std::uint8_t>(value));
             mix(static_cast<std::uint8_t>(value >> 8));
         }
+    }
+    for (const auto& flow : water_flows_) {
+        mix(static_cast<std::uint8_t>(flow.active));
+        mix(flow.mode);
+        mix(static_cast<std::uint8_t>(flow.x));
+        mix(static_cast<std::uint8_t>(flow.x >> 8));
+        mix(static_cast<std::uint8_t>(flow.y));
+        mix(static_cast<std::uint8_t>(flow.y >> 8));
+        mix(flow.segment);
+        mix(static_cast<std::uint8_t>(flow.direction));
+    }
+    for (const auto direction : water_flow_directions_) {
+        mix(static_cast<std::uint8_t>(direction));
     }
     return hash;
 }
@@ -2663,6 +2681,30 @@ bool GameplaySession::settle_world() {
                     activity_ticks = downward_landing
                         ? kRockLandingActivityTicks
                         : kObjectActivityTicks;
+                    changed = true;
+                    run_base47_followup();
+                    continue;
+                }
+
+                const auto water_cell = level_.environment_tiles[source];
+                // cGame.method_351() treats a rock occupying a live water
+                // cell as buoyant: its candidate direction becomes upward
+                // (var6=-1/var7=1) instead of the ordinary falling target.
+                // The exact packed value 3 is the reference exception used
+                // for a just-created segment, so leave that head to settle.
+                if (water_cell != 0 && water_cell != 3 && y > 0 &&
+                    can_falling_object_enter(x, static_cast<int>(y) - 1)) {
+                    const auto above = index(
+                        x,
+                        static_cast<std::uint16_t>(y - 1));
+                    move_object(
+                        source,
+                        above,
+                        ObjectMotionPhase::WindUp,
+                        kRockFallMotionUnits,
+                        motion.fall_chain);
+                    level_.state_tiles[above] =
+                        (level_.state_tiles[above] & ~7) | 1;
                     changed = true;
                     run_base47_followup();
                     continue;
@@ -5894,79 +5936,153 @@ bool GameplaySession::step_water() {
         return false;
     }
 
-    const auto is_water = [](std::int32_t cell) noexcept {
-        const auto kind = static_cast<std::uint8_t>(
-            (static_cast<std::uint32_t>(cell) >> 3u) & 0x0fu);
-        return kind == 7 || kind == 8;
-    };
     const auto can_flow_into = [this](std::size_t tile) noexcept {
+        // method_390() tests the signed archive byte, then excludes only the
+        // four terrain types that are hard water barriers. Dynamic objects,
+        // diamonds and the source marker remain valid cells in field_500.
         const auto base = level_.base_tiles[tile];
-        if (base == kEmpty) {
-            return true;
+        const auto signed_base = static_cast<std::int8_t>(base);
+        return signed_base < 80 && base != 10 && base != 37 &&
+            base != 34 && base != 35;
+    };
+    const auto segment_empty = [&](std::size_t tile, std::uint8_t segment) {
+        return water_segment_state(level_.environment_tiles[tile], segment).flow_id == 0;
+    };
+    const auto set_segment = [&](std::size_t tile,
+                                 std::uint8_t segment,
+                                 WaterSegmentState state) {
+        level_.environment_tiles[tile] = water_pack_segment(
+            level_.environment_tiles[tile], segment, state);
+    };
+    const auto allocate_flow = [&]() -> std::uint8_t {
+        for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
+            if (!water_flows_[id].active) {
+                water_flows_[id] = WaterFlowState{};
+                water_flows_[id].active = true;
+                water_flows_[id].mode = 1;
+                water_flow_directions_[id] = 0;
+                return id;
+            }
         }
-        // Water may occupy the transient source/marker cell while the
-        // reference consumes field_334[38] into field_500.
-        return base == 38 || base == 39;
+        return 0;
     };
 
-    bool active = false;
-    for (const auto cell : level_.environment_tiles) {
-        if (is_water(cell)) {
-            active = true;
-            break;
+    bool changed = false;
+    for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
+        auto& flow = water_flows_[id];
+        if (!flow.active || flow.x >= level_.width || flow.y >= level_.height) {
+            continue;
         }
-    }
-    if (!active) {
-        return false;
-    }
+        const auto tile = index(flow.x, flow.y);
+        auto state = water_segment_state(level_.environment_tiles[tile], flow.segment);
+        if (state.flow_id == 0) {
+            state = WaterSegmentState{id, 0, 0};
+            set_segment(tile, flow.segment, state);
+            changed = true;
+        }
 
-    auto next = level_.environment_tiles;
-    std::size_t spread_budget = 15;
-    for (std::uint16_t y = level_.height; y-- > 0 && spread_budget > 0;) {
-        for (std::uint16_t x = 0; x < level_.width && spread_budget > 0; ++x) {
-            const auto source = index(x, y);
-            if (!is_water(level_.environment_tiles[source])) {
+        // The two-bit phase is the 8-pixel horizontal travel used by
+        // method_163(). Keep it moving while a lateral head is active.
+        if (flow.direction != 0) {
+            state.phase = static_cast<std::uint8_t>((state.phase + 1u) & 3u);
+            set_segment(tile, flow.segment, state);
+            changed = true;
+        }
+
+        const auto advance_head = [&](std::size_t target,
+                                      std::uint8_t target_segment,
+                                      std::int8_t direction) {
+            auto trail = state;
+            trail.visual_state = 3;
+            trail.phase = 0;
+            set_segment(tile, flow.segment, trail);
+            set_segment(
+                target,
+                target_segment,
+                WaterSegmentState{id, 0, 0});
+            flow.x = static_cast<std::uint16_t>(target % level_.width);
+            flow.y = static_cast<std::uint16_t>(target / level_.width);
+            flow.segment = target_segment;
+            flow.direction = direction;
+            water_flow_directions_[id] = direction;
+            changed = true;
+        };
+
+        bool moved = false;
+        if (flow.segment < 2 && segment_empty(tile, flow.segment + 1)) {
+            advance_head(tile, static_cast<std::uint8_t>(flow.segment + 1), 0);
+            moved = true;
+        } else if (flow.segment == 2 && flow.y + 1 < level_.height) {
+            const auto below = index(flow.x, static_cast<std::uint16_t>(flow.y + 1));
+            if (can_flow_into(below) && segment_empty(below, 0)) {
+                advance_head(below, 0, 0);
+                moved = true;
+            }
+        }
+        if (moved) {
+            continue;
+        }
+
+        // A blocked bottom segment fans left/right. The first branch keeps
+        // the current flow id; the second obtains a new Java flow slot.
+        const std::array<int, 2> directions = flow.direction < 0
+            ? std::array<int, 2>{-1, 1}
+            : std::array<int, 2>{1, -1};
+        bool branched = false;
+        for (const auto dx : directions) {
+            const auto target_x = static_cast<int>(flow.x) + dx;
+            if (!in_bounds(target_x, flow.y)) {
                 continue;
             }
-            const auto try_fill = [&](int target_x, int target_y,
-                                      std::int32_t environment) {
-                if (spread_budget == 0 || !in_bounds(target_x, target_y)) {
-                    return false;
-                }
-                const auto target = index(
-                    static_cast<std::uint16_t>(target_x),
-                    static_cast<std::uint16_t>(target_y));
-                if (!can_flow_into(target) || is_water(next[target])) {
-                    return false;
-                }
-                next[target] = environment;
-                --spread_budget;
-                return true;
-            };
-
-            // cGame.method_381()/method_390() prefer the next lower water
-            // segment and only fan out horizontally when that path is closed.
-            if (try_fill(x, static_cast<int>(y) + 1, kWaterBodyEnvironment)) {
+            const auto target = index(
+                static_cast<std::uint16_t>(target_x), flow.y);
+            if (!can_flow_into(target) || !segment_empty(target, 2)) {
                 continue;
             }
-            const auto left_first = ((world_ticks_ + source) & 1u) == 0;
-            const auto first_dx = left_first ? -1 : 1;
-            const auto second_dx = -first_dx;
-            static_cast<void>(try_fill(
-                static_cast<int>(x) + first_dx,
-                y,
-                kWaterSurfaceEnvironment));
-            static_cast<void>(try_fill(
-                static_cast<int>(x) + second_dx,
-                y,
-                kWaterSurfaceEnvironment));
+            const auto branch_id = branched ? allocate_flow() : id;
+            if (branch_id == 0) {
+                continue;
+            }
+            if (branched) {
+                auto& branch = water_flows_[branch_id];
+                branch.x = static_cast<std::uint16_t>(target_x);
+                branch.y = flow.y;
+                branch.segment = 2;
+                branch.direction = static_cast<std::int8_t>(dx);
+                set_segment(target, 2, WaterSegmentState{
+                    branch_id,
+                    static_cast<std::uint8_t>(dx < 0 ? 4 : 5),
+                    0});
+                water_flow_directions_[branch_id] = branch.direction;
+                changed = true;
+            } else {
+                auto trail = state;
+                trail.visual_state = 7;
+                trail.phase = 0;
+                set_segment(tile, flow.segment, trail);
+                set_segment(target, 2, WaterSegmentState{
+                    id,
+                    static_cast<std::uint8_t>(dx < 0 ? 4 : 5),
+                    0});
+                flow.x = static_cast<std::uint16_t>(target_x);
+                flow.segment = 2;
+                flow.direction = static_cast<std::int8_t>(dx);
+                water_flow_directions_[id] = flow.direction;
+                branched = true;
+                changed = true;
+            }
+        }
+        if (!branched) {
+            auto stopped = state;
+            stopped.visual_state = 7;
+            stopped.phase = 0;
+            set_segment(tile, flow.segment, stopped);
+            flow.mode = 7;
+            flow.active = false;
+            changed = true;
         }
     }
-    if (next == level_.environment_tiles) {
-        return false;
-    }
-    level_.environment_tiles = std::move(next);
-    return true;
+    return changed;
 }
 
 bool GameplaySession::step_tibet_ice_traps() {
@@ -6997,11 +7113,30 @@ void GameplaySession::initialize_water() {
     if (level_.environment_tiles.size() != level_.tile_count()) {
         level_.environment_tiles.assign(level_.tile_count(), 0);
     }
+    water_flows_.fill(WaterFlowState{});
+    water_flow_directions_.fill(0);
 
-    // Java creates one field_500 flow slot for every base-38 source. The
-    // first method_381()/method_400() pass advances that slot; leave the
-    // downstream cell empty here so the first gameplay step has observable
-    // reference-equivalent timing.
+    const auto can_flow_into = [this](std::size_t tile) noexcept {
+        const auto base = level_.base_tiles[tile];
+        const auto signed_base = static_cast<std::int8_t>(base);
+        return signed_base < 80 && base != 10 && base != 37 &&
+            base != 34 && base != 35;
+    };
+    const auto allocate_flow = [&]() -> std::uint8_t {
+        for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
+            if (!water_flows_[id].active) {
+                water_flows_[id] = WaterFlowState{};
+                water_flows_[id].active = true;
+                water_flows_[id].mode = 1;
+                return id;
+            }
+        }
+        return 0;
+    };
+
+    // Java's method_370()/bC_void() allocates flow slots, while method_393()
+    // writes the first visual segment one tile below the source. The source
+    // cell itself is only trigger 27 and never a full-tile water texture.
     for (std::uint16_t y = 0; y < level_.height; ++y) {
         for (std::uint16_t x = 0; x < level_.width; ++x) {
             const auto tile = index(x, y);
@@ -7010,7 +7145,89 @@ void GameplaySession::initialize_water() {
             }
             level_.trigger_tiles[tile] = 27;
             level_.base_tiles[tile] = kEmpty;
-            level_.environment_tiles[tile] = kWaterSurfaceEnvironment;
+            level_.environment_tiles[tile] = 0;
+            const auto id = allocate_flow();
+            if (id == 0 || y + 1 >= level_.height) {
+                if (id != 0) {
+                    water_flows_[id].active = false;
+                }
+                continue;
+            }
+            const auto below = index(x, static_cast<std::uint16_t>(y + 1));
+            if (!can_flow_into(below) ||
+                water_segment_state(level_.environment_tiles[below], 0).flow_id != 0) {
+                water_flows_[id].active = false;
+                continue;
+            }
+            level_.environment_tiles[below] = water_pack_segment(
+                level_.environment_tiles[below],
+                0,
+                WaterSegmentState{id, 0, 0});
+            water_flows_[id].x = x;
+            water_flows_[id].y = static_cast<std::uint16_t>(y + 1);
+            water_flows_[id].segment = 0;
+            water_flows_[id].direction = 0;
+            water_flow_directions_[id] = 0;
+        }
+    }
+
+    // Preserve synthetic/progressed water supplied by a save or a probe. The
+    // old port encoded it as kind 7/8 in bits 3..6; normalize that one-cell
+    // form into a real segment so renderer and physics use the same storage.
+    for (std::uint16_t y = 0; y < level_.height; ++y) {
+        for (std::uint16_t x = 0; x < level_.width; ++x) {
+            const auto tile = index(x, y);
+            const auto legacy = static_cast<std::uint8_t>(
+                (static_cast<std::uint32_t>(level_.environment_tiles[tile]) >> 3u) & 0x0fu);
+            if (legacy != 7 && legacy != 8 ||
+                water_segment_state(level_.environment_tiles[tile], 0).flow_id != 0) {
+                continue;
+            }
+            const auto id = allocate_flow();
+            if (id == 0) {
+                break;
+            }
+            level_.environment_tiles[tile] = water_pack_segment(
+                0,
+                0,
+                WaterSegmentState{id, legacy, 0});
+            water_flows_[id].x = x;
+            water_flows_[id].y = y;
+            water_flows_[id].segment = 0;
+            water_flows_[id].direction = 0;
+            water_flow_directions_[id] = 0;
+            if (legacy == 7) {
+                water_flows_[id].active = false;
+                water_flows_[id].mode = 7;
+            }
+        }
+    }
+
+    // Rebuild slot coordinates when a checkpoint/save already contains
+    // field_500 segments. Source-created slots above already have a live
+    // coordinate and are left untouched.
+    for (std::uint16_t y = 0; y < level_.height; ++y) {
+        for (std::uint16_t x = 0; x < level_.width; ++x) {
+            const auto tile = index(x, y);
+            for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                const auto state = water_segment_state(
+                    level_.environment_tiles[tile], segment);
+                if (state.flow_id == 0 || state.flow_id >= water_flows_.size() ||
+                    water_flows_[state.flow_id].x != 0 ||
+                    water_flows_[state.flow_id].y != 0 ||
+                    water_flows_[state.flow_id].segment != 0 ||
+                    water_flows_[state.flow_id].active) {
+                    continue;
+                }
+                auto& flow = water_flows_[state.flow_id];
+                flow.active = state.visual_state != 7;
+                flow.mode = state.visual_state == 7 ? 7 : 1;
+                flow.x = x;
+                flow.y = y;
+                flow.segment = segment;
+                flow.direction = 0;
+                water_flow_directions_[state.flow_id] = 0;
+            }
         }
     }
 }
@@ -7194,6 +7411,8 @@ void GameplaySession::capture_checkpoint(bool emit_event) {
     checkpoint_object_motions_ = object_motions_;
     checkpoint_object_activity_ticks_ = object_activity_ticks_;
     checkpoint_ice_beams_ = ice_beams_;
+    checkpoint_water_flows_ = water_flows_;
+    checkpoint_water_flow_directions_ = water_flow_directions_;
     checkpoint_diamond_gate_tile_ = diamond_gate_tile_;
     checkpoint_diamond_gate_remaining_ = diamond_gate_remaining_;
     checkpoint_color_switch_progress_ = color_switch_progress_;

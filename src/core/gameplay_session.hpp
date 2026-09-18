@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/world_archive.hpp"
+#include "core/water_state.hpp"
 
 namespace dr {
 
@@ -98,6 +99,15 @@ struct IceBeamState final {
     [[nodiscard]] constexpr bool active() const noexcept {
         return row_y >= 0 && left_x >= 0 && right_x >= left_x;
     }
+};
+
+struct WaterFlowState final {
+    bool active = false;
+    std::uint8_t mode = 0;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint8_t segment = 0;
+    std::int8_t direction = 0;
 };
 
 struct AngkorFlameState final {
@@ -291,6 +301,8 @@ public:
         std::uint16_t y) const noexcept;
     [[nodiscard]] const std::vector<GameplayEffectState>& effects() const noexcept;
     [[nodiscard]] const std::vector<IceBeamState>& ice_beams() const noexcept;
+    [[nodiscard]] const std::array<std::int8_t, 16>&
+        water_flow_directions() const noexcept;
     [[nodiscard]] bool player_frozen() const noexcept;
     [[nodiscard]] std::uint8_t freeze_inputs_remaining() const noexcept;
     [[nodiscard]] std::int8_t freeze_offset_x() const noexcept;
@@ -530,6 +542,8 @@ private:
     std::vector<std::uint8_t> object_activity_ticks_;
     std::vector<GameplayEffectState> effects_;
     std::vector<IceBeamState> ice_beams_;
+    std::array<WaterFlowState, 16> water_flows_{};
+    std::array<std::int8_t, 16> water_flow_directions_{};
     std::vector<GameplayEvent> pending_events_;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
@@ -547,6 +561,8 @@ private:
     std::vector<ObjectMotionState> checkpoint_object_motions_;
     std::vector<std::uint8_t> checkpoint_object_activity_ticks_;
     std::vector<IceBeamState> checkpoint_ice_beams_;
+    std::array<WaterFlowState, 16> checkpoint_water_flows_{};
+    std::array<std::int8_t, 16> checkpoint_water_flow_directions_{};
     std::optional<std::size_t> checkpoint_diamond_gate_tile_;
     std::size_t checkpoint_diamond_gate_remaining_ = 0;
     std::uint8_t checkpoint_color_switch_progress_ = 0;

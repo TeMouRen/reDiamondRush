@@ -2602,25 +2602,55 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 }
                 const auto tile = static_cast<std::size_t>(map_x) +
                     static_cast<std::size_t>(map_y) * level.width;
-                const auto composition = dr::water_segment_composition(
-                    level.environment_tiles[tile], frame.menu.visual_tick);
-                if (composition < 0 || static_cast<std::size_t>(composition) >=
-                        water_blob->compositions.size()) {
-                    continue;
-                }
                 const int tile_x = view_x * tile_size + camera_shift_x;
                 const int tile_y = view_y * tile_size + camera_shift_y;
                 for (std::size_t segment = 0; segment < 3; ++segment) {
-                    // The port still stores one simplified visual state per
-                    // tile, so apply that reference state to each 8px slice.
-                    blit_anchored(
-                        surface,
-                        cached_composition(
-                            water_blob,
-                            static_cast<std::size_t>(composition),
-                            0),
+                    const auto state = dr::water_segment_state(
+                        level.environment_tiles[tile],
+                        static_cast<std::uint8_t>(segment));
+                    if (state.flow_id == 0) {
+                        continue;
+                    }
+                    auto composition = dr::water_segment_composition(
+                        level.environment_tiles[tile],
+                        static_cast<std::uint8_t>(segment),
+                        frame.menu.visual_tick);
+                    // method_163() uses the crest composition when a state-8
+                    // segment is immediately below another water tile.
+                    if (state.visual_state == 8 && segment == 0 && map_y > 0) {
+                        const auto above = static_cast<std::size_t>(map_x) +
+                            static_cast<std::size_t>(map_y - 1) * level.width;
+                        if (above < level.environment_tiles.size() &&
+                            level.environment_tiles[above] != 0) {
+                            composition = 33;
+                        }
+                    }
+                    if (composition < 0 || static_cast<std::size_t>(composition) >=
+                            water_blob->compositions.size()) {
+                        continue;
+                    }
+                    const auto direction = state.flow_id < frame.water_flow_directions.size()
+                        ? frame.water_flow_directions[state.flow_id]
+                        : 0;
+                    const auto phase_pixels = static_cast<int>(state.phase) * 8;
+                    const auto phase_offset = state.phase == 0
+                        ? 0
+                        : direction <= 1 ? phase_pixels - 24 : 24 - phase_pixels;
+                    const auto* water_sprite = cached_composition(
+                        water_blob,
+                        static_cast<std::size_t>(composition),
+                        0);
+                    if (water_sprite == nullptr) {
+                        continue;
+                    }
+                    surface.blit_clipped(
+                        water_sprite->image,
+                        tile_x + phase_offset - water_sprite->origin_x,
+                        tile_y + static_cast<int>(segment) * 8 - water_sprite->origin_y,
                         tile_x,
-                        tile_y + static_cast<int>(segment) * 8);
+                        tile_y + static_cast<int>(segment) * 8,
+                        tile_size,
+                        8);
                 }
             }
         }

@@ -1364,6 +1364,7 @@ void Runtime::sync_gameplay_frame() {
     frame_.object_motions = gameplay_->object_motions();
     frame_.gameplay_effects = gameplay_->effects();
     frame_.ice_beams = gameplay_->ice_beams();
+    frame_.water_flow_directions = gameplay_->water_flow_directions();
     if (frame_.menu.player_burn_ticks > 0) {
         set_player_animation(64);
     } else if (frame_.menu.player_frozen) {
