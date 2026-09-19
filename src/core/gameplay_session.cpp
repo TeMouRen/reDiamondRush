@@ -3244,9 +3244,16 @@ bool GameplaySession::step_wall_crawler_at(
             level_.base_tiles[source] = kEmpty;
             level_.state_tiles[source] = -1;
             motion = {};
-        } else if (((world_ticks_ >> 1u) & 1u) == 0) {
+        } else if ((((world_ticks_ - 1u) >> 1u) & 1u) == 0) {
             level_.state_tiles[source] = state + 0x100;
         }
+        return finish_source_frame();
+    }
+
+    if (level_.environment_tiles[source] != 0) {
+        // bV_void()/method_331() starts the four-stage dissolve sequence as
+        // soon as any packed water segment occupies the crawler's cell.
+        level_.state_tiles[source] = (state & ~0xf00) | 0x100;
         return finish_source_frame();
     }
 
@@ -6023,6 +6030,21 @@ bool GameplaySession::step_water() {
                                  WaterSegmentState state) {
         level_.environment_tiles[tile] = water_pack_segment(
             level_.environment_tiles[tile], segment, state);
+        // method_374() marks both the written cell and the cell below active.
+        // Objects are dispatched before water, so they observe this wake on
+        // the following gameplay tick just as in the Java main loop.
+        object_activity_ticks_[tile] = kObjectActivityTicks;
+        if (tile / level_.width + 1u < level_.height) {
+            object_activity_ticks_[tile + level_.width] = kObjectActivityTicks;
+        }
+    };
+    const auto clear_segment = [&](std::size_t tile,
+                                   std::uint8_t segment) {
+        level_.environment_tiles[tile] = water_clear_segment(
+            level_.environment_tiles[tile], segment);
+        // method_394() only wakes the cell whose complete 9-bit segment was
+        // cleared; unlike method_374(), it does not wake the row below.
+        object_activity_ticks_[tile] = kObjectActivityTicks;
     };
     const auto allocate_flow = [&]() -> std::uint8_t {
         for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
@@ -6583,8 +6605,7 @@ bool GameplaySession::step_water() {
             }
             const auto tile = index(
                 static_cast<std::uint16_t>(x), flow.pool_y);
-            level_.environment_tiles[tile] = water_clear_segment(
-                level_.environment_tiles[tile], segment);
+            clear_segment(tile, segment);
 
             auto next_segment = static_cast<std::uint8_t>(segment + 1u);
             auto next_y = static_cast<int>(flow.pool_y);
@@ -6721,10 +6742,7 @@ bool GameplaySession::step_water() {
             water_flow_directions_[flow_id] = direction;
             // method_395(..., visual=7) clears the initial segment while
             // assigning the cleanup flow slot.
-            set_segment(
-                index(cleanup.x, cleanup.y),
-                cleanup.segment,
-                WaterSegmentState{});
+            clear_segment(index(cleanup.x, cleanup.y), cleanup.segment);
         }
         water_controller_.dispatcher_mode = 2;
     };
