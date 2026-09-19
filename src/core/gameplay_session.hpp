@@ -139,6 +139,7 @@ struct WaterControllerState final {
     std::int16_t touch_y = 0;
     std::int8_t touch_direction = 0;
     std::uint8_t active_pool_flow = 0;
+    std::uint8_t reflow_flow = 0;
     std::int16_t pool_target_y = 0;
     std::int32_t fill_tick = -1;
     std::uint8_t source_cursor = 0;
@@ -441,6 +442,7 @@ private:
     [[nodiscard]] bool step_ice_lasers();
     [[nodiscard]] bool step_ice_beams();
     [[nodiscard]] bool step_water();
+    void begin_water_reflow_at(std::uint16_t x, std::uint16_t y);
     void begin_ice_projectile_impact(std::size_t tile);
     void initialize_ice_lasers();
     void reset_ice_beam_from_emitter(std::uint16_t x, std::uint16_t y);

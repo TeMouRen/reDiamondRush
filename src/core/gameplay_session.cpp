@@ -1316,6 +1316,7 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(static_cast<std::uint8_t>(water_controller_.pool_tick >> 8));
     mix(water_controller_.partial_segment);
     mix(static_cast<std::uint8_t>(water_controller_.active_pool_flow));
+    mix(static_cast<std::uint8_t>(water_controller_.reflow_flow));
     return hash;
 }
 
@@ -5155,6 +5156,10 @@ bool GameplaySession::step_color_switch() {
                     level_.base_tiles[tile] = kEmpty;
                     level_.state_tiles[tile] = -1;
                     object_motions_[tile] = {};
+                    // cGame.method_397() runs after the barrier base becomes
+                    // empty, so neighboring settled water can enter this
+                    // newly opened cell in the same dispatcher frame.
+                    begin_water_reflow_at(x, y);
                     transformed = true;
                 }
                 if (transformed) {
@@ -5966,6 +5971,37 @@ bool GameplaySession::step_ice_beams() {
     return changed;
 }
 
+void GameplaySession::begin_water_reflow_at(
+    std::uint16_t x,
+    std::uint16_t y) {
+    if (level_.environment_tiles.size() != level_.tile_count() ||
+        x == 0 || y == 0 || x + 1 >= level_.width) {
+        return;
+    }
+
+    // i.t_void_int_int()/cGame.method_397() has a strict priority: water on
+    // the left, then the right, then directly above the newly emptied cell.
+    std::int8_t direction = 0;
+    if (level_.environment_tiles[index(
+            static_cast<std::uint16_t>(x - 1), y)] != 0) {
+        direction = -1;
+    } else if (level_.environment_tiles[index(
+                   static_cast<std::uint16_t>(x + 1), y)] != 0) {
+        direction = 1;
+    } else if (level_.environment_tiles[index(
+                   x, static_cast<std::uint16_t>(y - 1))] != 0) {
+        direction = 2;
+    }
+    if (direction == 0) {
+        return;
+    }
+
+    water_controller_.touch_x = static_cast<std::int16_t>(x);
+    water_controller_.touch_y = static_cast<std::int16_t>(y);
+    water_controller_.touch_direction = direction;
+    water_controller_.dispatcher_mode = 5;
+}
+
 bool GameplaySession::step_water() {
     if (level_.environment_tiles.size() != level_.tile_count()) {
         return false;
@@ -5993,6 +6029,14 @@ bool GameplaySession::step_water() {
             }
         }
         return 0;
+    };
+    const auto allocate_source = [&]() -> std::uint8_t {
+        for (std::uint8_t slot = 0; slot < water_sources_.size(); ++slot) {
+            if (water_sources_[slot].mode == 0) {
+                return slot;
+            }
+        }
+        return static_cast<std::uint8_t>(water_sources_.size());
     };
 
     const auto flow_source = [this](const WaterFlowState& flow) -> WaterSourceState* {
@@ -6206,6 +6250,370 @@ bool GameplaySession::step_water() {
         return true;
     };
 
+    // i.f_int_int_int()/cGame.method_398() detaches water already below a
+    // side opening into a stable pool before the remaining volume becomes a
+    // temporary source. This prevents the same water from being counted
+    // twice while the upper pool drains through the removed obstacle.
+    const auto transfer_lower_reflow_water = [&](int start_x,
+                                                  int start_y,
+                                                  int direction) -> int {
+        if (direction == 0) {
+            return 0;
+        }
+        int x = start_x;
+        int y = start_y;
+        int total = 0;
+        std::uint8_t pool_id = 0;
+
+        const auto finish = [&](int volume) {
+            if (pool_id != 0 && pool_id < water_flows_.size()) {
+                water_flows_[pool_id].volume_filled = static_cast<std::uint8_t>(
+                    std::clamp(volume, 0, 127));
+            }
+            return volume;
+        };
+
+        for (std::size_t guard = 0; guard < level_.tile_count(); ++guard) {
+            int crossed = 0;
+            const auto crosses_supported_barrier = [&]() {
+                if (!in_bounds(x + direction, y - 1) || !in_bounds(x, y)) {
+                    return false;
+                }
+                const auto tile = index(
+                    static_cast<std::uint16_t>(x),
+                    static_cast<std::uint16_t>(y));
+                const auto base = level_.base_tiles[tile];
+                const auto special_barrier =
+                    base == 10 || base == 37 || base == 34 || base == 35;
+                const auto water_above_next =
+                    level_.environment_tiles[index(
+                        static_cast<std::uint16_t>(x + direction),
+                        static_cast<std::uint16_t>(y - 1))] != 0;
+                return special_barrier ||
+                    (water_above_next && !water_base_precedes_barrier(base));
+            };
+            while (crosses_supported_barrier()) {
+                x += direction;
+            }
+            if (!in_bounds(x, y)) {
+                return finish(total);
+            }
+
+            int offset = 0;
+            while (in_bounds(x + offset, y) &&
+                   can_flow_into(index(
+                       static_cast<std::uint16_t>(x + offset),
+                       static_cast<std::uint16_t>(y)))) {
+                if (pool_id == 0) {
+                    pool_id = allocate_flow();
+                    if (pool_id == 0) {
+                        return finish(total);
+                    }
+                    auto& pool = water_flows_[pool_id];
+                    pool.mode = 5;
+                    pool.x = static_cast<std::uint16_t>(x);
+                    pool.y = static_cast<std::uint16_t>(y);
+                    pool.segment = 2;
+                    pool.direction = -1;
+                    pool.pool_right_x = static_cast<std::uint16_t>(x);
+                    pool.pool_y = static_cast<std::uint16_t>(y);
+                    pool.fill_segment = 2;
+                    pool.source_slot = 0xff;
+                    water_flow_directions_[pool_id] = -1;
+                    set_segment(
+                        index(pool.x, pool.y),
+                        2,
+                        WaterSegmentState{pool_id, 8, 0});
+                }
+                const auto tile = index(
+                    static_cast<std::uint16_t>(x + offset),
+                    static_cast<std::uint16_t>(y));
+                auto state = water_segment_state(
+                    level_.environment_tiles[tile], 2);
+                state.flow_id = pool_id;
+                set_segment(tile, 2, state);
+                offset += direction;
+            }
+
+            const auto width = std::abs(offset);
+            if (width == 0) {
+                return finish(total);
+            }
+            total += width;
+            ++y;
+            while (in_bounds(x, y) &&
+                   level_.environment_tiles[index(
+                       static_cast<std::uint16_t>(x),
+                       static_cast<std::uint16_t>(y))] == 0) {
+                x += direction;
+                if (crossed >= width || !in_bounds(x, y)) {
+                    return finish(total);
+                }
+                ++crossed;
+            }
+            if (!in_bounds(x, y)) {
+                return finish(total);
+            }
+        }
+        return finish(total);
+    };
+
+    // Dispatcher mode 5 is i.u_void_int_int()/cGame.method_399(). It turns
+    // the settled pool volume next to a newly empty tile into a temporary
+    // source and emits the mode-6 head that enters that opening.
+    const auto start_water_reflow = [&]() -> bool {
+        const auto touch_x = static_cast<int>(water_controller_.touch_x);
+        const auto touch_y = static_cast<int>(water_controller_.touch_y);
+        const auto detected_direction = water_controller_.touch_direction;
+        const auto neighbor_x = detected_direction == 2
+            ? touch_x
+            : touch_x + detected_direction;
+        const auto neighbor_y = detected_direction == 2
+            ? touch_y - 1
+            : touch_y;
+        if (!in_bounds(neighbor_x, neighbor_y)) {
+            water_controller_.dispatcher_mode = 3;
+            water_controller_.touch_direction = 0;
+            return false;
+        }
+
+        const auto neighbor = index(
+            static_cast<std::uint16_t>(neighbor_x),
+            static_cast<std::uint16_t>(neighbor_y));
+        const auto settled = water_segment_state(
+            level_.environment_tiles[neighbor], 2);
+        const auto old_flow_id = settled.flow_id;
+        if (old_flow_id == 0 || old_flow_id >= water_flows_.size()) {
+            water_controller_.dispatcher_mode = 3;
+            water_controller_.touch_direction = 0;
+            return false;
+        }
+
+        auto& old_flow = water_flows_[old_flow_id];
+        old_flow.active = true;
+        old_flow.fill_phase = 0;
+        const auto existing_volume = static_cast<int>(old_flow.volume_filled);
+
+        int source_x = touch_x;
+        int source_y = touch_y - 1;
+        int target_y = touch_y;
+        int moved_volume = 0;
+        std::uint8_t source_direction = 0;
+        std::int8_t old_direction = 0;
+        if (detected_direction != 2) {
+            // method_399() stores 1 when the old water is on the left and 2
+            // when it is on the right. In the C++ signed encoding that means
+            // the pool drains toward the opening, opposite the detected side.
+            old_direction = static_cast<std::int8_t>(-detected_direction);
+            source_x = touch_x + detected_direction;
+            source_y = touch_y;
+            target_y = touch_y + 1;
+            moved_volume = transfer_lower_reflow_water(
+                source_x, target_y, detected_direction);
+            source_direction = detected_direction < 0 ? 1u : 2u;
+        }
+        old_flow.direction = old_direction;
+        water_flow_directions_[old_flow_id] = old_direction;
+
+        const auto source_slot = allocate_source();
+        if (source_slot >= water_sources_.size()) {
+            water_controller_.dispatcher_mode = 3;
+            water_controller_.touch_direction = 0;
+            return false;
+        }
+        const auto amount = static_cast<std::uint8_t>(std::clamp(
+            existing_volume - moved_volume, 0, 127));
+        water_sources_[source_slot] = WaterSourceState{
+            2,
+            source_direction,
+            amount,
+            amount,
+            static_cast<std::uint16_t>(source_x),
+            static_cast<std::uint16_t>(source_y)};
+
+        const auto flow_id = allocate_flow();
+        if (flow_id == 0 || !in_bounds(touch_x, touch_y)) {
+            water_sources_[source_slot] = WaterSourceState{};
+            water_controller_.dispatcher_mode = 3;
+            water_controller_.touch_direction = 0;
+            return false;
+        }
+
+        std::uint8_t segment = 0;
+        std::uint8_t visual_state = 3;
+        std::int8_t flow_direction = 0;
+        if (detected_direction < 0) {
+            segment = 2;
+            visual_state = 11;
+            flow_direction = 1;
+        } else if (detected_direction == 1) {
+            segment = 2;
+            visual_state = 14;
+            flow_direction = -1;
+        }
+        auto& flow = water_flows_[flow_id];
+        flow.active = true;
+        flow.mode = 6;
+        flow.x = static_cast<std::uint16_t>(touch_x);
+        flow.y = static_cast<std::uint16_t>(touch_y);
+        flow.segment = segment;
+        flow.direction = flow_direction;
+        flow.source_slot = source_slot;
+        flow.volume_capacity = amount;
+        water_flow_directions_[flow_id] = flow_direction;
+        set_segment(
+            index(flow.x, flow.y),
+            segment,
+            WaterSegmentState{flow_id, visual_state, 0});
+
+        water_controller_.pool_tick = 0;
+        water_controller_.reflow_flow = old_flow_id;
+        water_controller_.pool_target_y = static_cast<std::int16_t>(target_y);
+        water_controller_.fill_tick = -1;
+        water_controller_.dispatcher_mode = 1;
+        water_controller_.touch_direction = 0;
+        if (detected_direction == 2) {
+            // method_399() clears field_481/field_482 for a vertical opening;
+            // method_384() must not reuse that cell as a lateral span bound.
+            water_controller_.touch_x = -1;
+            water_controller_.touch_y = -1;
+        }
+        return true;
+    };
+
+    // Once the mode-6 stream begins filling below, method_384() drains the
+    // old pool at the same width cadence. Every cleared surface segment is
+    // moved one segment downward until the vacated obstacle row is reached.
+    const auto step_water_reflow = [&]() -> bool {
+        const auto flow_id = water_controller_.reflow_flow;
+        if (flow_id == 0 || flow_id >= water_flows_.size()) {
+            water_controller_.pool_tick = -1;
+            return false;
+        }
+        auto& flow = water_flows_[flow_id];
+        if (!flow.active || flow.pool_y >= level_.height) {
+            water_controller_.pool_tick = -1;
+            return false;
+        }
+
+        if (flow.fill_phase == 0) {
+            flow.fill_phase = 1;
+            auto right = static_cast<int>(flow.pool_right_x);
+            const auto row = static_cast<int>(flow.pool_y);
+            const auto old_width = static_cast<int>(flow.run_width);
+            const auto flowable_at = [&](int x) {
+                return in_bounds(x, row) && can_flow_into(index(
+                    static_cast<std::uint16_t>(x),
+                    static_cast<std::uint16_t>(row)));
+            };
+
+            if (flow.direction != 0) {
+                if (flow.direction < 0) {
+                    while (right >= water_controller_.touch_x &&
+                           flowable_at(right + 1)) {
+                        ++right;
+                    }
+                } else {
+                    while (right <= water_controller_.touch_x &&
+                           flowable_at(right + 1)) {
+                        ++right;
+                    }
+                }
+            } else if (flowable_at(right + 1)) {
+                while (flowable_at(right + 1)) {
+                    ++right;
+                }
+            } else {
+                auto scanned = 0;
+                while (scanned < old_width) {
+                    ++scanned;
+                    if (flowable_at(right)) {
+                        scanned = old_width;
+                    } else {
+                        --right;
+                    }
+                }
+            }
+
+            if (water_controller_.touch_direction != 2 &&
+                right <= water_controller_.touch_x) {
+                while (flowable_at(right + 1)) {
+                    ++right;
+                }
+            }
+            flow.pool_right_x = static_cast<std::uint16_t>(
+                std::clamp(right, 0, static_cast<int>(level_.width) - 1));
+            std::uint8_t width = 1;
+            while (width < 31 && flowable_at(right - width)) {
+                ++width;
+            }
+            flow.run_width = width;
+            // method_384() case 0 only records the recomputed right edge and
+            // width. Segment draining starts when case 1 runs on the next tick.
+            return true;
+        }
+
+        if (flow.pool_y == water_controller_.pool_target_y) {
+            water_controller_.pool_tick = -1;
+            water_controller_.fill_tick = -1;
+            flow = WaterFlowState{};
+            water_flow_directions_[flow_id] = 0;
+            water_controller_.reflow_flow = 0;
+            water_controller_.dispatcher_mode = 4;
+            return true;
+        }
+
+        const auto width = static_cast<int>(flow.run_width);
+        if (width <= 0 || water_controller_.pool_tick == 0 ||
+            water_controller_.pool_tick % width != 0) {
+            return false;
+        }
+        water_controller_.pool_tick = 0;
+        const auto segment = flow.fill_segment;
+        for (auto offset = 0; offset < width; ++offset) {
+            const auto x = static_cast<int>(flow.pool_right_x) - offset;
+            if (!in_bounds(x, flow.pool_y)) {
+                continue;
+            }
+            const auto tile = index(
+                static_cast<std::uint16_t>(x), flow.pool_y);
+            level_.environment_tiles[tile] = water_clear_segment(
+                level_.environment_tiles[tile], segment);
+
+            auto next_segment = static_cast<std::uint8_t>(segment + 1u);
+            auto next_y = static_cast<int>(flow.pool_y);
+            if (next_segment > 2) {
+                next_segment = 0;
+                ++next_y;
+            }
+            if (!in_bounds(x, next_y)) {
+                continue;
+            }
+            const auto next_tile = index(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(next_y));
+            auto next = water_segment_state(
+                level_.environment_tiles[next_tile], next_segment);
+            const auto keep_existing =
+                (next_y == water_controller_.pool_target_y && segment == 2)
+                    ? next.visual_state == 0 || next.visual_state == 3
+                    : next.visual_state == 9 || next.visual_state == 12;
+            if (!keep_existing) {
+                next.visual_state = 7;
+                set_segment(next_tile, next_segment, next);
+            }
+        }
+
+        if (segment == 2) {
+            flow.fill_phase = 0;
+            flow.fill_segment = 0;
+            ++flow.pool_y;
+        } else {
+            ++flow.fill_segment;
+        }
+        return true;
+    };
+
     bool changed = false;
 
     // cGame.method_236() consumes field_474 before method_381() scans flow
@@ -6316,6 +6724,15 @@ bool GameplaySession::step_water() {
     };
 
     activate_next_source();
+    if (water_controller_.pool_tick >= 0 &&
+        water_controller_.fill_tick >= 0) {
+        ++water_controller_.pool_tick;
+        changed = step_water_reflow() || changed;
+    }
+    if (water_controller_.dispatcher_mode == 5) {
+        changed = start_water_reflow() || changed;
+        return changed;
+    }
     if (water_controller_.dispatcher_mode == 1) {
         // method_381() case 1 is an intentional one-frame gate. The source
         // head written above remains segment 0 until the next tick.
