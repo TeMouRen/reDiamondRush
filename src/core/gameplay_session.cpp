@@ -5965,10 +5965,6 @@ bool GameplaySession::step_water() {
     if (level_.environment_tiles.size() != level_.tile_count()) {
         return false;
     }
-    if (water_controller_.dispatcher_mode == 1) {
-        water_controller_.dispatcher_mode = 2;
-        return false;
-    }
 
     const auto can_flow_into = [this](std::size_t tile) noexcept {
         // method_390()/h_void_byte() use (byte)(base - 80), not a signed cast
@@ -6187,6 +6183,11 @@ bool GameplaySession::step_water() {
             if (source->remaining == 0) {
                 source->mode = 3;
                 water_controller_.fill_tick = -1;
+                // method_385() switches field_487 to dispatcher mode 4 when
+                // the exhausted pool has no further fill work. The next
+                // dispatcher tick runs method_383() to create the mode-7
+                // cleanup flow before another source may activate.
+                water_controller_.dispatcher_mode = 4;
             }
             return true;
         }
@@ -6201,6 +6202,126 @@ bool GameplaySession::step_water() {
     };
 
     bool changed = false;
+
+    // cGame.method_236() consumes field_474 before method_381() scans flow
+    // slots. Only one registered source is converted from base 38 to a live
+    // flow per activation pulse; method_393() then arms the dispatcher gate.
+    const auto activate_next_source = [&]() {
+        if (!water_controller_.activate_sources) {
+            return;
+        }
+        water_controller_.activate_sources = false;
+        if (water_controller_.source_cursor >= water_controller_.source_count) {
+            water_controller_.source_cursor = 0;
+            water_controller_.source_count = 0;
+            return;
+        }
+
+        const auto source_slot = water_controller_.source_cursor++;
+        if (source_slot >= water_sources_.size()) {
+            return;
+        }
+        auto& source = water_sources_[source_slot];
+        if (source.mode != 1 || source.x >= level_.width ||
+            source.y >= level_.height) {
+            return;
+        }
+        source.mode = 2;
+        const auto source_tile = index(source.x, source.y);
+        level_.base_tiles[source_tile] = kEmpty;
+        if (source.y + 1 >= level_.height) {
+            source.mode = 3;
+            return;
+        }
+        const auto flow_id = allocate_flow();
+        if (flow_id == 0) {
+            source.mode = 3;
+            return;
+        }
+        const auto below = index(
+            source.x,
+            static_cast<std::uint16_t>(source.y + 1));
+        set_segment(below, 0, WaterSegmentState{flow_id, 0, 0});
+        auto& flow = water_flows_[flow_id];
+        flow.x = source.x;
+        flow.y = static_cast<std::uint16_t>(source.y + 1);
+        flow.segment = 0;
+        flow.direction = 0;
+        flow.source_slot = source_slot;
+        flow.volume_capacity = source.remaining;
+        water_flow_directions_[flow_id] = 0;
+        water_controller_.dispatcher_mode = 1;
+        changed = true;
+    };
+
+    // method_383() is entered through dispatcher mode 4 after a source is
+    // exhausted. It clears the source record and emits a mode-7 flow that
+    // walks the old trail back toward the last water surface. The next source
+    // is not released until that cleanup flow reaches visual state 7.
+    const auto start_source_cleanup = [&]() {
+        for (std::uint8_t source_slot = 0;
+             source_slot < water_sources_.size();
+             ++source_slot) {
+            auto& source = water_sources_[source_slot];
+            if (source.mode != 3) {
+                continue;
+            }
+            const auto source_x = source.x;
+            const auto source_y = source.y;
+            const auto source_direction = source.direction;
+            source = WaterSourceState{};
+
+            int start_x = static_cast<int>(source_x);
+            int start_y = static_cast<int>(source_y) + 1;
+            std::uint8_t start_segment = 0;
+            std::int8_t direction = 0;
+            if (source_direction == 1) {
+                ++start_x;
+                start_segment = 2;
+                direction = 1;
+            } else if (source_direction == 2) {
+                --start_x;
+                start_segment = 2;
+                direction = -1;
+            }
+            if (!in_bounds(start_x, start_y)) {
+                continue;
+            }
+            const auto flow_id = allocate_flow();
+            if (flow_id == 0) {
+                continue;
+            }
+            auto& cleanup = water_flows_[flow_id];
+            cleanup.active = true;
+            cleanup.mode = 7;
+            cleanup.x = static_cast<std::uint16_t>(start_x);
+            cleanup.y = static_cast<std::uint16_t>(start_y);
+            cleanup.segment = start_segment;
+            cleanup.direction = direction;
+            cleanup.source_slot = 0xff;
+            water_flow_directions_[flow_id] = direction;
+            // method_395(..., visual=7) clears the initial segment while
+            // assigning the cleanup flow slot.
+            set_segment(
+                index(cleanup.x, cleanup.y),
+                cleanup.segment,
+                WaterSegmentState{});
+        }
+        water_controller_.dispatcher_mode = 2;
+    };
+
+    activate_next_source();
+    if (water_controller_.dispatcher_mode == 1) {
+        // method_381() case 1 is an intentional one-frame gate. The source
+        // head written above remains segment 0 until the next tick.
+        water_controller_.dispatcher_mode = 2;
+        return changed;
+    }
+    if (water_controller_.dispatcher_mode == 4) {
+        start_source_cleanup();
+        return true;
+    }
+
     for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
         auto& flow = water_flows_[id];
         if (flow.active && flow.mode == 3) {
@@ -6224,7 +6345,7 @@ bool GameplaySession::step_water() {
         }
         const auto tile = index(flow.x, flow.y);
         auto state = water_segment_state(level_.environment_tiles[tile], flow.segment);
-        if (state.flow_id == 0) {
+        if (state.flow_id == 0 && flow.mode != 7) {
             state = WaterSegmentState{id, 0, 0};
             set_segment(tile, flow.segment, state);
             changed = true;
@@ -6244,6 +6365,17 @@ bool GameplaySession::step_water() {
                 next_state.flow_id > 0 &&
                 next_state.flow_id < water_flows_.size() &&
                 next_state.flow_id != id) {
+                if (flow.mode == 7) {
+                    // method_390() sees the next water surface while walking
+                    // a mode-7 cleanup trail: remove this cleanup slot and
+                    // arm the source dispatcher for the following frame.
+                    flow = WaterFlowState{};
+                    water_flow_directions_[id] = 0;
+                    water_controller_.dispatcher_mode = 3;
+                    water_controller_.activate_sources = true;
+                    changed = true;
+                    continue;
+                }
                 auto& pool = water_flows_[next_state.flow_id];
                 const auto source_slot = flow.source_slot;
                 pool.active = true;
@@ -6275,14 +6407,22 @@ bool GameplaySession::step_water() {
         const auto advance_head = [&](std::size_t target,
                                       std::uint8_t target_segment,
                                       std::int8_t direction) {
-            auto trail = state;
-            trail.visual_state = 3;
-            trail.phase = 0;
-            set_segment(tile, flow.segment, trail);
-            set_segment(
-                target,
-                target_segment,
-                WaterSegmentState{id, 0, 0});
+            if (flow.mode == 7) {
+                // Cleanup is destructive: method_392(..., var5=true) clears
+                // both the segment just visited and the next segment instead
+                // of leaving a visual-3 trail or installing a new flow id.
+                set_segment(tile, flow.segment, WaterSegmentState{});
+                set_segment(target, target_segment, WaterSegmentState{});
+            } else {
+                auto trail = state;
+                trail.visual_state = 3;
+                trail.phase = 0;
+                set_segment(tile, flow.segment, trail);
+                set_segment(
+                    target,
+                    target_segment,
+                    WaterSegmentState{id, 0, 0});
+            }
             flow.x = static_cast<std::uint16_t>(target % level_.width);
             flow.y = static_cast<std::uint16_t>(target / level_.width);
             flow.segment = target_segment;
@@ -6304,7 +6444,7 @@ bool GameplaySession::step_water() {
             changed = true;
         };
 
-        if (flow.direction != 0 &&
+        if (flow.mode != 7 && flow.direction != 0 &&
             (flow.segment != 2 || state.phase != 0)) {
             advance_horizontal_phase(tile, flow.segment, state.phase);
             continue;
@@ -7477,9 +7617,6 @@ void GameplaySession::initialize_water() {
     water_controller_ = WaterControllerState{};
     water_flow_directions_.fill(0);
 
-    const auto can_flow_into = [this](std::size_t tile) noexcept {
-        return water_base_is_flowable(level_.base_tiles[tile]);
-    };
     const auto allocate_source = [&]() -> std::uint8_t {
         for (std::uint8_t slot = 0; slot < water_sources_.size(); ++slot) {
             if (water_sources_[slot].mode == 0) {
@@ -7500,17 +7637,18 @@ void GameplaySession::initialize_water() {
         return 0;
     };
 
-    // Java's method_370()/bC_void() allocates flow slots, while method_393()
-    // writes the first visual segment one tile below the source. The source
-    // cell itself is only trigger 27 and never a full-tile water texture.
-    for (std::uint16_t y = 0; y < level_.height; ++y) {
-        for (std::uint16_t x = 0; x < level_.width; ++x) {
+    // Java's method_370()/bC_void() only registers sources. It scans x first
+    // and y second, preserving the source cursor order used by method_236().
+    // method_400()/method_393() are deliberately deferred until the first
+    // gameplay dispatcher tick; a base-38 cell remains visible in the loaded
+    // level until that source is actually activated.
+    for (std::uint16_t x = 0; x < level_.width; ++x) {
+        for (std::uint16_t y = 0; y < level_.height; ++y) {
             const auto tile = index(x, y);
             if (level_.base_tiles[tile] != 38) {
                 continue;
             }
             level_.trigger_tiles[tile] = 27;
-            level_.base_tiles[tile] = kEmpty;
             level_.environment_tiles[tile] = 0;
             const auto source_slot = allocate_source();
             if (source_slot >= water_sources_.size()) {
@@ -7521,42 +7659,14 @@ void GameplaySession::initialize_water() {
                 raw_amount, 0, 127));
             water_sources_[source_slot] = WaterSourceState{
                 1, 0, amount, amount, x, y};
-            const auto id = allocate_flow();
-            if (id == 0 || y + 1 >= level_.height) {
-                if (id != 0) {
-                    water_flows_[id].active = false;
-                    water_flows_[id].mode = 3;
-                }
-                water_sources_[source_slot].mode = 3;
-                continue;
-            }
-            const auto below = index(x, static_cast<std::uint16_t>(y + 1));
-            if (!can_flow_into(below) ||
-                water_segment_state(level_.environment_tiles[below], 0).flow_id != 0) {
-                water_flows_[id].active = false;
-                water_flows_[id].mode = 3;
-                water_sources_[source_slot].mode = 3;
-                continue;
-            }
-            level_.environment_tiles[below] = water_pack_segment(
-                level_.environment_tiles[below],
-                0,
-                WaterSegmentState{id, 0, 0});
-            water_flows_[id].x = x;
-            water_flows_[id].y = static_cast<std::uint16_t>(y + 1);
-            water_flows_[id].segment = 0;
-            water_flows_[id].direction = 0;
-            water_flows_[id].source_slot = source_slot;
-            water_flows_[id].volume_capacity = amount;
-            water_flow_directions_[id] = 0;
             ++water_controller_.source_count;
         }
     }
-    if (water_controller_.source_count > 0) {
-        // method_393() arms dispatcher mode 1. method_381() consumes one
-        // update changing it to mode 2 before any flow slot can advance.
-        water_controller_.dispatcher_mode = 1;
-    }
+    // method_371() initializes field_474=true while the dispatcher itself is
+    // idle (mode 3). The first call to step_water() consumes that flag, starts
+    // only source_cursor, and then performs the mode-1 -> mode-2 gate.
+    water_controller_.dispatcher_mode = 3;
+    water_controller_.activate_sources = water_controller_.source_count > 0;
 
     // Preserve synthetic/progressed water supplied by a save or a probe. The
     // old port encoded it as kind 7/8 in bits 3..6; normalize that one-cell
