@@ -29,6 +29,17 @@ struct WaterSegmentState final {
     constexpr bool operator==(const WaterSegmentState&) const = default;
 };
 
+struct WaterSegmentDrawPlan final {
+    int composition = -1;
+    int x_offset = 0;
+    int y_offset = 0;
+    bool clip_to_segment = false;
+    bool skip_remaining_segments = false;
+    bool advance_splash_phase = false;
+
+    constexpr bool operator==(const WaterSegmentDrawPlan&) const = default;
+};
+
 [[nodiscard]] constexpr WaterSegmentState water_segment_state(
     std::int32_t cell,
     std::uint8_t segment) noexcept {
@@ -106,6 +117,56 @@ struct WaterSegmentState final {
         ? static_cast<unsigned>((visual_tick >> 3u) & 1u)
         : static_cast<unsigned>(visual_tick & 1u);
     return static_cast<int>(base_state * 2u + parity);
+}
+
+// cGame.method_163() has several placement rules that cannot be represented
+// by a composition index alone. direction uses the C++ runtime encoding
+// (-1 left, 0 down, 1 right), rather than Java field_501 bits 45..46.
+[[nodiscard]] constexpr WaterSegmentDrawPlan water_segment_draw_plan(
+    std::int32_t cell,
+    std::uint8_t segment,
+    std::int8_t direction,
+    std::uint64_t visual_tick,
+    bool water_above,
+    std::uint8_t splash_phase) noexcept {
+    const auto state = water_segment_state(cell, segment);
+    if (state.flow_id == 0) {
+        return {};
+    }
+
+    WaterSegmentDrawPlan plan;
+    const auto phase_pixels = static_cast<int>(state.phase) * 8;
+    if (phase_pixels > 0) {
+        plan.clip_to_segment = true;
+        plan.x_offset = direction < 0
+            ? 24 - phase_pixels
+            : phase_pixels - 24;
+    }
+
+    const auto visual_state = state.visual_state == 4 ? std::uint8_t{1} :
+        state.visual_state == 5 ? std::uint8_t{2} : state.visual_state;
+    const auto base_composition = static_cast<int>(visual_state) * 2;
+    if (visual_state == 15) {
+        plan.composition = base_composition + splash_phase % 3u;
+        plan.x_offset -= 8;
+        plan.y_offset = static_cast<int>(segment) * 8 + 8;
+        plan.advance_splash_phase = true;
+        return plan;
+    }
+    if (visual_state == 8 && segment == 0 && water_above) {
+        plan.composition = 33;
+        plan.skip_remaining_segments = true;
+        return plan;
+    }
+
+    const auto parity = visual_state == 7
+        ? static_cast<int>((visual_tick >> 3u) & 1u)
+        : static_cast<int>(visual_tick & 1u);
+    plan.composition = base_composition + parity;
+    plan.y_offset = visual_state == 11 || visual_state == 14
+        ? 0
+        : static_cast<int>(segment) * 8;
+    return plan;
 }
 
 // Compatibility helper for callers that still pass the old one-state probe
