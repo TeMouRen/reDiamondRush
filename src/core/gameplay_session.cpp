@@ -6873,7 +6873,13 @@ bool GameplaySession::step_water() {
                 set_segment(target, target_segment, cleanup_head);
             } else {
                 auto trail = state;
-                trail.visual_state = 3;
+                // method_392() writes visual 3 only for a plain state-0
+                // falling head. A lateral state 4/5 that turns downward is
+                // retained so it becomes the 8/10 transition composition
+                // once this flow is no longer current at the old segment.
+                if (trail.visual_state == 0) {
+                    trail.visual_state = 3;
+                }
                 trail.phase = 0;
                 set_segment(tile, flow.segment, trail);
                 set_segment(
