@@ -4941,6 +4941,7 @@ bool GameplaySession::step_breakable_objects(
                 level_.trigger_tiles[tile] = 32;
                 object_motions_[tile] = {};
                 wake_object_physics_near(x, y);
+                begin_water_reflow_at(x, y);
                 object_activity_ticks_[tile] = kObjectActivityTicks;
                 changed = true;
                 continue;
@@ -4970,6 +4971,11 @@ bool GameplaySession::step_breakable_objects(
             }
             const auto removal_frame = base == 37 ? 8 : 16;
             if (state >= removal_frame) {
+                if (base == 37) {
+                    // bU_void()/method_330() probes adjacent water on the
+                    // exact frame this water-blocking obstacle disappears.
+                    begin_water_reflow_at(x, y);
+                }
                 level_.base_tiles[tile] = kEmpty;
                 level_.state_tiles[tile] = state + 1;
                 object_motions_[tile] = {};
