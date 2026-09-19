@@ -6230,6 +6230,48 @@ bool GameplaySession::step_water() {
             changed = true;
         }
 
+        auto next_segment = static_cast<std::uint8_t>(flow.segment + 1u);
+        auto next_y = flow.y;
+        if (next_segment > 2) {
+            next_segment = 0;
+            ++next_y;
+        }
+        if (state.phase == 0 && next_y < level_.height) {
+            const auto next_tile = index(flow.x, next_y);
+            const auto next_state = water_segment_state(
+                level_.environment_tiles[next_tile], next_segment);
+            if (next_state.visual_state == 7 &&
+                next_state.flow_id > 0 &&
+                next_state.flow_id < water_flows_.size() &&
+                next_state.flow_id != id) {
+                auto& pool = water_flows_[next_state.flow_id];
+                const auto source_slot = flow.source_slot;
+                pool.active = true;
+                pool.mode = 2;
+                pool.pool_right_x = flow.x;
+                pool.pool_y = next_y;
+                pool.fill_segment = next_segment == 0
+                    ? std::uint8_t{2}
+                    : static_cast<std::uint8_t>(next_segment - 1u);
+                pool.fill_phase = 0;
+                pool.run_width = 0;
+                pool.partial_segment = 0;
+                pool.source_slot = source_slot;
+                pool.overflow = false;
+                if (source_slot < water_sources_.size()) {
+                    water_sources_[source_slot].mode = 2;
+                }
+                water_controller_.filled_rows = 1;
+                water_controller_.partial_segment = 0;
+                water_controller_.fill_tick = 0;
+                water_controller_.active_pool_flow = next_state.flow_id;
+                flow = WaterFlowState{};
+                water_flow_directions_[id] = 0;
+                changed = true;
+                continue;
+            }
+        }
+
         const auto advance_head = [&](std::size_t target,
                                       std::uint8_t target_segment,
                                       std::int8_t direction) {
@@ -6277,14 +6319,6 @@ bool GameplaySession::step_water() {
             if (can_flow_into(below)) {
                 advance_head(below, 0, 0);
                 moved = true;
-            } else if (water_segment_state(level_.environment_tiles[below], 0).visual_state == 7) {
-                const auto* source = flow_source(flow);
-                begin_pool_fill(
-                    id,
-                    flow,
-                    source != nullptr ? source->remaining : std::uint8_t{0});
-                changed = true;
-                continue;
             }
         }
         if (moved) {
