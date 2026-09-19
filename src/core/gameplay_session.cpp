@@ -5964,6 +5964,10 @@ bool GameplaySession::step_water() {
     if (level_.environment_tiles.size() != level_.tile_count()) {
         return false;
     }
+    if (water_controller_.dispatcher_mode == 1) {
+        water_controller_.dispatcher_mode = 2;
+        return false;
+    }
 
     const auto can_flow_into = [this](std::size_t tile) noexcept {
         // method_390()/h_void_byte() use (byte)(base - 80), not a signed cast
@@ -7344,6 +7348,11 @@ void GameplaySession::initialize_water() {
             water_flow_directions_[id] = 0;
             ++water_controller_.source_count;
         }
+    }
+    if (water_controller_.source_count > 0) {
+        // method_393() arms dispatcher mode 1. method_381() consumes one
+        // update changing it to mode 2 before any flow slot can advance.
+        water_controller_.dispatcher_mode = 1;
     }
 
     // Preserve synthetic/progressed water supplied by a save or a probe. The
