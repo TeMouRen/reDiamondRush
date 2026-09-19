@@ -6791,6 +6791,15 @@ bool GameplaySession::step_water() {
         }
         const auto tile = index(flow.x, flow.y);
         auto state = water_segment_state(level_.environment_tiles[tile], flow.segment);
+        if (flow.mode == 7 && state.visual_state == 6) {
+            // method_396() clears the previous mode-7 visual-6 head when the
+            // cleanup flow has advanced past it. Rendering is side-effect
+            // free here, so perform that deferred clear at the next update,
+            // after the segment has remained drawable for one frame.
+            clear_segment(tile, flow.segment);
+            state = WaterSegmentState{};
+            changed = true;
+        }
         if (state.flow_id == 0 && flow.mode != 7) {
             state = WaterSegmentState{id, 0, 0};
             set_segment(tile, flow.segment, state);
@@ -6854,11 +6863,14 @@ bool GameplaySession::step_water() {
                                       std::uint8_t target_segment,
                                       std::int8_t direction) {
             if (flow.mode == 7) {
-                // Cleanup is destructive: method_392(..., var5=true) clears
-                // both the segment just visited and the next segment instead
-                // of leaving a visual-3 trail or installing a new flow id.
-                set_segment(tile, flow.segment, WaterSegmentState{});
-                set_segment(target, target_segment, WaterSegmentState{});
+                // method_392(..., var5=true) retains the old flow id/phase and
+                // writes visual 6 into the next segment. Java's renderer
+                // clears that transient head after drawing it; the next
+                // update handles that deferred clear above.
+                auto cleanup_head = water_segment_state(
+                    level_.environment_tiles[target], target_segment);
+                cleanup_head.visual_state = 6;
+                set_segment(target, target_segment, cleanup_head);
             } else {
                 auto trail = state;
                 trail.visual_state = 3;
@@ -6890,7 +6902,7 @@ bool GameplaySession::step_water() {
             changed = true;
         };
 
-        if (flow.mode != 7 && flow.direction != 0 &&
+        if (flow.direction != 0 &&
             (flow.segment != 2 || state.phase != 0)) {
             advance_horizontal_phase(tile, flow.segment, state.phase);
             continue;
@@ -6967,7 +6979,7 @@ bool GameplaySession::step_water() {
         bool branched = false;
         if (flow.direction == 0) {
             if (flow.mode == 7) {
-                set_segment(tile, flow.segment, WaterSegmentState{});
+                clear_segment(tile, flow.segment);
             } else {
                 auto trail = state;
                 trail.visual_state = 15;
@@ -6989,7 +7001,7 @@ bool GameplaySession::step_water() {
                             branch.source_slot = source_slot;
                             if (flow.mode == 7) {
                                 branch.mode = 7;
-                                set_segment(left, 2, WaterSegmentState{});
+                                clear_segment(left, 2);
                             } else {
                                 set_segment(left, 2, WaterSegmentState{
                                     branch_id,
