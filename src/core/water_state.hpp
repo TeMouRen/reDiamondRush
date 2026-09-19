@@ -19,6 +19,18 @@ namespace dr {
         base != 10 && base != 37 && base != 34 && base != 35;
 }
 
+[[nodiscard]] constexpr bool water_state_supports_pool(
+    std::int32_t state) noexcept {
+    return state != -1 && (state & 0x40) != 0;
+}
+
+[[nodiscard]] constexpr std::uint8_t water_pool_capacity(
+    std::int32_t state) noexcept {
+    return water_state_supports_pool(state)
+        ? static_cast<std::uint8_t>(state & 0x3f)
+        : std::uint8_t{0};
+}
+
 // cGame.field_500 stores three independent 9-bit water segments per tile:
 // flow id (0..7), visual state (3..6), and horizontal phase (7..8).
 struct WaterSegmentState final {

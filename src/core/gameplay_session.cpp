@@ -1288,6 +1288,7 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
         mix(flow.fill_segment);
         mix(flow.fill_phase);
         mix(flow.run_width);
+        mix(flow.partial_segment);
         mix(flow.source_slot);
         mix(static_cast<std::uint8_t>(flow.overflow));
     }
@@ -6003,112 +6004,201 @@ bool GameplaySession::step_water() {
         return &water_sources_[flow.source_slot];
     };
 
-    const auto set_pool_segment = [&](std::size_t tile,
-                                      std::uint8_t segment,
-                                      std::uint8_t flow_id,
-                                      std::uint8_t visual_state) {
-        set_segment(tile, segment, WaterSegmentState{flow_id, visual_state, 0});
-    };
-
     const auto begin_pool_fill = [&](std::uint8_t flow_id,
-                                     WaterFlowState& flow) {
+                                     WaterFlowState& flow,
+                                     std::uint8_t capacity) {
         auto* source = flow_source(flow);
-        const auto start_x = flow.x;
-        const auto start_y = flow.y;
         flow.mode = 2;
+        flow.volume_capacity = capacity;
         flow.volume_filled = 0;
-        flow.pool_y = flow.y;
+        flow.pool_y = static_cast<std::uint16_t>(flow.y + 1);
         flow.pool_right_x = flow.x;
         flow.fill_segment = 2;
         flow.fill_phase = 0;
         flow.run_width = 0;
+        flow.partial_segment = 0;
+        flow.overflow = false;
         if (source != nullptr) {
-            flow.volume_capacity = source->remaining;
             source->mode = 2;
         }
-        auto left = static_cast<int>(flow.x);
-        auto right = static_cast<int>(flow.x);
-        while (left > 0 && can_flow_into(index(
-                   static_cast<std::uint16_t>(left - 1), flow.pool_y))) {
-            --left;
-        }
-        while (right + 1 < static_cast<int>(level_.width) && can_flow_into(index(
-                   static_cast<std::uint16_t>(right + 1), flow.pool_y))) {
-            ++right;
-        }
-        flow.x = static_cast<std::uint16_t>(left);
-        flow.pool_right_x = static_cast<std::uint16_t>(right);
-        flow.run_width = static_cast<std::uint8_t>(
-            std::min(255, right - left + 1));
-        // A blocked flow's current segment is the first visible pool cell.
-        // Keep its phase, but use the slow surface state from method_385().
-        set_segment(index(start_x, start_y), flow.segment,
-                    WaterSegmentState{flow_id, 7, 0});
+        water_controller_.filled_rows = 0;
+        water_controller_.partial_segment = 0;
+        water_controller_.fill_tick = 0;
         water_controller_.active_pool_flow = flow_id;
+    };
+
+    const auto basin_is_sealed = [&](const WaterFlowState& flow) {
+        if (flow.y + 1 >= level_.height) {
+            return false;
+        }
+        const auto blocked = [&](int x, int y) {
+            return !in_bounds(x, y) || !can_flow_into(index(
+                static_cast<std::uint16_t>(x),
+                static_cast<std::uint16_t>(y)));
+        };
+        if (flow.direction == 0) {
+            return blocked(static_cast<int>(flow.x) - 1, flow.y) &&
+                blocked(static_cast<int>(flow.x) + 1, flow.y);
+        }
+        auto scan_x = static_cast<int>(flow.x);
+        while (true) {
+            scan_x -= flow.direction;
+            if (!in_bounds(scan_x, flow.y)) {
+                return false;
+            }
+            if (!blocked(scan_x, static_cast<int>(flow.y) + 1)) {
+                return false;
+            }
+            if (blocked(scan_x, flow.y)) {
+                return true;
+            }
+        }
     };
 
     const auto step_pool_fill = [&](std::uint8_t id,
                                     WaterFlowState& flow) -> bool {
         auto* source = flow_source(flow);
-        if (source == nullptr || source->remaining == 0 || flow.run_width == 0) {
+        if (source == nullptr) {
             flow.active = false;
             flow.mode = 3;
             return false;
         }
-
-        // method_385() consumes one 8px segment at a time. Three segments
-        // complete a tile, then the cursor moves one row upward. This is the
-        // missing source-volume step that turns a perpetual stream into a
-        // finite pool.
-        const auto left = static_cast<int>(flow.x);
-        const auto width = static_cast<int>(flow.run_width);
-        const auto segment = flow.fill_segment;
-        const auto offset = static_cast<int>(flow.fill_phase %
-                                             static_cast<std::uint8_t>(width));
-        const auto x = left + offset;
-        if (flow.pool_y >= level_.height || !in_bounds(x, flow.pool_y)) {
-            source->mode = 3;
-            source->remaining = 0;
-            flow.active = false;
-            flow.mode = 3;
-            return true;
-        }
-        const auto tile = index(static_cast<std::uint16_t>(x), flow.pool_y);
-        if (!can_flow_into(tile)) {
-            source->mode = 3;
-            source->remaining = 0;
-            flow.active = false;
-            flow.mode = 3;
-            return true;
-        }
-        const auto old = water_segment_state(level_.environment_tiles[tile], segment);
-        if (old.flow_id == 0 || old.flow_id == id) {
-            set_pool_segment(tile, segment,
-                             old.flow_id == 0 ? id : old.flow_id,
-                             flow.pool_y == flow.y ? 7 : 8);
-        }
-        if (source->remaining > 0) {
-            --source->remaining;
-        }
-        ++flow.volume_filled;
-        ++flow.fill_phase;
-        if (flow.fill_phase % static_cast<std::uint8_t>(width) == 0) {
-            flow.fill_phase = 0;
-            if (flow.fill_segment == 0) {
-                if (flow.pool_y == 0) {
-                    source->remaining = 0;
-                } else {
-                    --flow.pool_y;
-                    flow.fill_segment = 2;
+        if (flow.fill_phase == 0) {
+            if (flow.pool_y == 0) {
+                source->mode = 3;
+                flow.mode = 3;
+                return true;
+            }
+            --flow.pool_y;
+            auto right = static_cast<int>(flow.pool_right_x);
+            if (!in_bounds(right, flow.pool_y)) {
+                flow.mode = 3;
+                return true;
+            }
+            if (can_flow_into(index(
+                    static_cast<std::uint16_t>(right), flow.pool_y))) {
+                while (right + 1 < static_cast<int>(level_.width) &&
+                       can_flow_into(index(
+                           static_cast<std::uint16_t>(right + 1),
+                           flow.pool_y))) {
+                    ++right;
                 }
             } else {
-                --flow.fill_segment;
+                while (right >= 0 && !can_flow_into(index(
+                           static_cast<std::uint16_t>(right), flow.pool_y))) {
+                    --right;
+                }
             }
+            if (right < 0) {
+                flow.mode = 3;
+                return true;
+            }
+            auto width = 1;
+            while (right - width >= 0 && can_flow_into(index(
+                       static_cast<std::uint16_t>(right - width),
+                       flow.pool_y))) {
+                ++width;
+            }
+            flow.pool_right_x = static_cast<std::uint16_t>(right);
+            flow.run_width = static_cast<std::uint8_t>(
+                std::min(width, 31));
+
+            auto remaining = static_cast<int>(source->remaining) - width;
+            auto missing = 0;
+            flow.partial_segment = 0;
+            flow.overflow = false;
+            if (remaining < 0) {
+                const auto deficit = -remaining;
+                auto rounding_test = (width + remaining) * 3 - width;
+                auto rounding = 0;
+                if (rounding_test != 0 &&
+                    rounding_test * 3 <= width * 3 / 2) {
+                    rounding = 1;
+                }
+                flow.partial_segment = static_cast<std::uint8_t>(
+                    deficit * 3 / width + rounding);
+                flow.overflow = flow.partial_segment > 2;
+                missing = deficit;
+                remaining = 0;
+            }
+
+            auto filled = static_cast<int>(flow.volume_filled) + width - missing;
+            if (filled > flow.volume_capacity) {
+                const auto correction = static_cast<int>(flow.volume_capacity) - filled;
+                filled += correction;
+                remaining -= correction;
+            }
+            flow.volume_filled = static_cast<std::uint8_t>(
+                std::clamp(filled, 0, 127));
+            source->remaining = static_cast<std::uint8_t>(
+                std::clamp(remaining, 0, 127));
+            water_controller_.partial_segment = flow.partial_segment;
+            flow.fill_phase = 1;
+            return true;
         }
-        if (source->remaining == 0) {
-            source->mode = 3;
-            flow.active = false;
-            flow.mode = 3;
+
+        const auto width = static_cast<int>(flow.run_width);
+        if (width == 0 || water_controller_.fill_tick == 0 ||
+            water_controller_.fill_tick % width != 0) {
+            return false;
+        }
+        water_controller_.fill_tick = 0;
+        const auto segment = flow.fill_segment;
+        if (!flow.overflow) {
+            for (auto offset = 0; offset < width; ++offset) {
+                const auto x = static_cast<int>(flow.pool_right_x) - offset;
+                if (!in_bounds(x, flow.pool_y)) {
+                    continue;
+                }
+                if (water_controller_.filled_rows > 0) {
+                    auto next_segment = static_cast<std::uint8_t>(segment + 1);
+                    auto next_y = static_cast<int>(flow.pool_y);
+                    if (next_segment > 2) {
+                        next_segment = 0;
+                        ++next_y;
+                    }
+                    if (in_bounds(x, next_y)) {
+                        const auto next_tile = index(
+                            static_cast<std::uint16_t>(x),
+                            static_cast<std::uint16_t>(next_y));
+                        if (can_flow_into(next_tile)) {
+                            auto next_state = water_segment_state(
+                                level_.environment_tiles[next_tile],
+                                next_segment);
+                            next_state.visual_state = 8;
+                            set_segment(next_tile, next_segment, next_state);
+                        }
+                    }
+                }
+                const auto tile = index(
+                    static_cast<std::uint16_t>(x), flow.pool_y);
+                auto current = water_segment_state(
+                    level_.environment_tiles[tile], segment);
+                current.flow_id = id;
+                current.visual_state = 7;
+                set_segment(tile, segment, current);
+            }
+            ++water_controller_.filled_rows;
+        }
+
+        if (flow.overflow ||
+            ((flow.volume_filled >= flow.volume_capacity ||
+              source->remaining == 0) &&
+             segment == flow.partial_segment)) {
+            flow.overflow = false;
+            flow.mode = source->remaining == 0 ? 5 : 3;
+            if (source->remaining == 0) {
+                source->mode = 3;
+                water_controller_.fill_tick = -1;
+            }
+            return true;
+        }
+
+        if (segment == 0) {
+            flow.fill_phase = 0;
+            flow.fill_segment = 2;
+        } else {
+            --flow.fill_segment;
         }
         return true;
     };
@@ -6116,10 +6206,19 @@ bool GameplaySession::step_water() {
     bool changed = false;
     for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
         auto& flow = water_flows_[id];
+        if (flow.active && flow.mode == 3) {
+            flow = WaterFlowState{};
+            water_flow_directions_[id] = 0;
+            changed = true;
+            continue;
+        }
         if (!flow.active || flow.x >= level_.width || flow.y >= level_.height) {
             continue;
         }
         if (flow.mode == 2) {
+            if (water_controller_.fill_tick >= 0) {
+                ++water_controller_.fill_tick;
+            }
             changed = step_pool_fill(id, flow) || changed;
             continue;
         }
@@ -6171,7 +6270,11 @@ bool GameplaySession::step_water() {
                 advance_head(below, 0, 0);
                 moved = true;
             } else if (water_segment_state(level_.environment_tiles[below], 0).visual_state == 7) {
-                begin_pool_fill(id, flow);
+                const auto* source = flow_source(flow);
+                begin_pool_fill(
+                    id,
+                    flow,
+                    source != nullptr ? source->remaining : std::uint8_t{0});
                 changed = true;
                 continue;
             }
@@ -6234,7 +6337,19 @@ bool GameplaySession::step_water() {
             }
         }
         if (!branched) {
-            begin_pool_fill(id, flow);
+            const auto support = flow.y + 1 < level_.height
+                ? index(flow.x, static_cast<std::uint16_t>(flow.y + 1))
+                : level_.tile_count();
+            const auto capacity = support < level_.state_tiles.size()
+                ? water_pool_capacity(level_.state_tiles[support])
+                : std::uint8_t{0};
+            if (support < level_.state_tiles.size() &&
+                water_state_supports_pool(level_.state_tiles[support]) &&
+                basin_is_sealed(flow)) {
+                begin_pool_fill(id, flow, capacity);
+            } else {
+                flow.mode = 3;
+            }
             changed = true;
         }
     }

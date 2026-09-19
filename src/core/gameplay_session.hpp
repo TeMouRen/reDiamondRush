@@ -115,6 +115,7 @@ struct WaterFlowState final {
     std::int8_t direction = 0;
     std::uint8_t fill_phase = 0;
     std::uint8_t run_width = 0;
+    std::uint8_t partial_segment = 0;
     std::uint8_t source_slot = 0;
     bool overflow = false;
 };
