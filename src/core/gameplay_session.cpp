@@ -5975,9 +5975,6 @@ bool GameplaySession::step_water() {
         // of base itself. This preserves the Java wraparound at 128..207.
         return water_base_is_flowable(level_.base_tiles[tile]);
     };
-    const auto segment_empty = [&](std::size_t tile, std::uint8_t segment) {
-        return water_segment_state(level_.environment_tiles[tile], segment).flow_id == 0;
-    };
     const auto set_segment = [&](std::size_t tile,
                                  std::uint8_t segment,
                                  WaterSegmentState state) {
@@ -6233,14 +6230,6 @@ bool GameplaySession::step_water() {
             changed = true;
         }
 
-        // The two-bit phase is the 8-pixel horizontal travel used by
-        // method_163(). Keep it moving while a lateral head is active.
-        if (flow.direction != 0) {
-            state.phase = static_cast<std::uint8_t>((state.phase + 1u) & 3u);
-            set_segment(tile, flow.segment, state);
-            changed = true;
-        }
-
         const auto advance_head = [&](std::size_t target,
                                       std::uint8_t target_segment,
                                       std::int8_t direction) {
@@ -6260,13 +6249,32 @@ bool GameplaySession::step_water() {
             changed = true;
         };
 
+        const auto advance_horizontal_phase = [&](std::size_t target,
+                                                   std::uint8_t segment,
+                                                   std::uint8_t old_phase) {
+            auto target_state = water_segment_state(
+                level_.environment_tiles[target], segment);
+            target_state.phase = static_cast<std::uint8_t>(old_phase + 1u);
+            if (target_state.phase > 2) {
+                target_state.phase = 0;
+            }
+            set_segment(target, segment, target_state);
+            changed = true;
+        };
+
+        if (flow.direction != 0 &&
+            (flow.segment != 2 || state.phase != 0)) {
+            advance_horizontal_phase(tile, flow.segment, state.phase);
+            continue;
+        }
+
         bool moved = false;
-        if (flow.segment < 2 && segment_empty(tile, flow.segment + 1)) {
+        if (flow.segment < 2) {
             advance_head(tile, static_cast<std::uint8_t>(flow.segment + 1), 0);
             moved = true;
         } else if (flow.segment == 2 && flow.y + 1 < level_.height) {
             const auto below = index(flow.x, static_cast<std::uint16_t>(flow.y + 1));
-            if (can_flow_into(below) && segment_empty(below, 0)) {
+            if (can_flow_into(below)) {
                 advance_head(below, 0, 0);
                 moved = true;
             } else if (water_segment_state(level_.environment_tiles[below], 0).visual_state == 7) {
@@ -6283,62 +6291,108 @@ bool GameplaySession::step_water() {
             continue;
         }
 
-        // A blocked bottom segment fans left/right. The first branch keeps
-        // the current flow id; the second obtains a new Java flow slot.
         const auto origin_x = flow.x;
         const auto origin_y = flow.y;
-        const std::array<int, 2> directions = flow.direction < 0
-            ? std::array<int, 2>{-1, 1}
-            : std::array<int, 2>{1, -1};
-        bool branched = false;
-        for (const auto dx : directions) {
+        const auto source_slot = flow.source_slot;
+        const auto horizontal_state = [&](int target_x, int dx) {
+            const auto below_y = static_cast<int>(origin_y) + 1;
+            const auto ahead_x = target_x + dx;
+            const auto below_open = in_bounds(target_x, below_y) &&
+                water_base_precedes_barrier(level_.base_tiles[index(
+                    static_cast<std::uint16_t>(target_x),
+                    static_cast<std::uint16_t>(below_y))]);
+            bool ahead_allows_falling_state = true;
+            if (in_bounds(ahead_x, origin_y)) {
+                const auto ahead_base = level_.base_tiles[index(
+                    static_cast<std::uint16_t>(ahead_x), origin_y)];
+                ahead_allows_falling_state = ahead_base != 10 &&
+                    ahead_base != 37 && ahead_base != 34 && ahead_base != 35;
+            }
+            if (below_open && ahead_allows_falling_state) {
+                return static_cast<std::uint8_t>(dx > 0 ? 9 : 12);
+            }
+            if (flow.mode == 6 &&
+                water_controller_.touch_x == target_x &&
+                water_controller_.touch_y == origin_y) {
+                return static_cast<std::uint8_t>(dx > 0 ? 11 : 14);
+            }
+            return static_cast<std::uint8_t>(dx > 0 ? 4 : 5);
+        };
+        const auto try_lateral = [&](int dx) {
             const auto target_x = static_cast<int>(origin_x) + dx;
             if (!in_bounds(target_x, origin_y)) {
-                continue;
+                return false;
             }
             const auto target = index(
                 static_cast<std::uint16_t>(target_x), origin_y);
-            if (!can_flow_into(target) || !segment_empty(target, 2)) {
-                continue;
+            if (!can_flow_into(target)) {
+                return false;
             }
-            const auto branch_id = branched ? allocate_flow() : id;
-            if (branch_id == 0) {
-                continue;
+            flow.x = static_cast<std::uint16_t>(target_x);
+            flow.direction = static_cast<std::int8_t>(dx);
+            water_flow_directions_[id] = flow.direction;
+            if (flow.mode == 7) {
+                set_segment(target, flow.segment, WaterSegmentState{});
+            } else {
+                auto target_state = water_segment_state(
+                    level_.environment_tiles[target], flow.segment);
+                target_state.flow_id = id;
+                target_state.visual_state = horizontal_state(target_x, dx);
+                set_segment(target, flow.segment, target_state);
             }
-            if (branched) {
-                auto& branch = water_flows_[branch_id];
-                branch.x = static_cast<std::uint16_t>(target_x);
-                branch.y = origin_y;
-                branch.segment = 2;
-                branch.direction = static_cast<std::int8_t>(dx);
-                branch.source_slot = flow.source_slot;
-                branch.volume_capacity = flow.volume_capacity;
-                set_segment(target, 2, WaterSegmentState{
-                    branch_id,
-                    static_cast<std::uint8_t>(dx < 0 ? 4 : 5),
-                    0});
-                water_flow_directions_[branch_id] = branch.direction;
-                changed = true;
+            advance_horizontal_phase(target, flow.segment, state.phase);
+            return true;
+        };
+
+        bool branched = false;
+        if (flow.direction == 0) {
+            if (flow.mode == 7) {
+                set_segment(tile, flow.segment, WaterSegmentState{});
             } else {
                 auto trail = state;
-                trail.visual_state = 7;
-                trail.phase = 0;
+                trail.visual_state = 15;
                 set_segment(tile, flow.segment, trail);
-                set_segment(target, 2, WaterSegmentState{
-                    id,
-                    static_cast<std::uint8_t>(dx < 0 ? 4 : 5),
-                    0});
-                flow.x = static_cast<std::uint16_t>(target_x);
-                flow.segment = 2;
-                flow.direction = static_cast<std::int8_t>(dx);
-                water_flow_directions_[id] = flow.direction;
-                branched = true;
-                changed = true;
             }
+            if (try_lateral(1)) {
+                const auto left_x = static_cast<int>(origin_x) - 1;
+                if (in_bounds(left_x, origin_y)) {
+                    const auto left = index(
+                        static_cast<std::uint16_t>(left_x), origin_y);
+                    if (can_flow_into(left)) {
+                        const auto branch_id = allocate_flow();
+                        if (branch_id != 0) {
+                            auto& branch = water_flows_[branch_id];
+                            branch.x = static_cast<std::uint16_t>(left_x);
+                            branch.y = origin_y;
+                            branch.segment = 2;
+                            branch.direction = -1;
+                            branch.source_slot = source_slot;
+                            if (flow.mode == 7) {
+                                branch.mode = 7;
+                                set_segment(left, 2, WaterSegmentState{});
+                            } else {
+                                set_segment(left, 2, WaterSegmentState{
+                                    branch_id,
+                                    5,
+                                    0});
+                            }
+                            water_flow_directions_[branch_id] = -1;
+                            changed = true;
+                        }
+                    }
+                }
+                branched = true;
+            } else {
+                branched = try_lateral(-1);
+            }
+        } else {
+            branched = try_lateral(flow.direction);
         }
         if (!branched) {
-            const auto support = flow.y + 1 < level_.height
-                ? index(flow.x, static_cast<std::uint16_t>(flow.y + 1))
+            flow.x = origin_x;
+            flow.y = origin_y;
+            const auto support = origin_y + 1 < level_.height
+                ? index(origin_x, static_cast<std::uint16_t>(origin_y + 1))
                 : level_.tile_count();
             const auto capacity = support < level_.state_tiles.size()
                 ? water_pool_capacity(level_.state_tiles[support])
