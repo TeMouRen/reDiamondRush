@@ -138,6 +138,7 @@ struct WaterSegmentDrawPlan final {
     std::int32_t cell,
     std::uint8_t segment,
     std::int8_t direction,
+    bool current_flow_segment,
     std::uint64_t visual_tick,
     bool water_above,
     std::uint8_t splash_phase) noexcept {
@@ -155,8 +156,14 @@ struct WaterSegmentDrawPlan final {
             : phase_pixels - 24;
     }
 
-    const auto visual_state = state.visual_state == 4 ? std::uint8_t{1} :
-        state.visual_state == 5 ? std::uint8_t{2} : state.visual_state;
+    // method_396() remaps 4/5 only at the flow slot's current x/y/segment.
+    // Once the head advances, the same packed states are trail frames 8/9
+    // and 10/11 rather than the short head frames 2/3 and 4/5.
+    const auto visual_state = current_flow_segment && state.visual_state == 4
+        ? std::uint8_t{1}
+        : current_flow_segment && state.visual_state == 5
+            ? std::uint8_t{2}
+            : state.visual_state;
     const auto base_composition = static_cast<int>(visual_state) * 2;
     if (visual_state == 15) {
         plan.composition = base_composition + splash_phase % 3u;

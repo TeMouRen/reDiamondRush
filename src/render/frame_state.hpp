@@ -138,6 +138,7 @@ struct FrameState {
     std::vector<ObjectMotionState> object_motions;
     std::vector<GameplayEffectState> gameplay_effects;
     std::vector<IceBeamState> ice_beams;
+    std::array<WaterFlowState, 16> water_flows{};
     std::array<std::int8_t, 16> water_flow_directions{};
     std::vector<std::string> localized_text;
     MenuFrame menu;

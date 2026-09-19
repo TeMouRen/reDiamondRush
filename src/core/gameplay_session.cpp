@@ -953,6 +953,11 @@ const std::vector<IceBeamState>& GameplaySession::ice_beams() const noexcept {
     return ice_beams_;
 }
 
+const std::array<WaterFlowState, 16>&
+GameplaySession::water_flows() const noexcept {
+    return water_flows_;
+}
+
 const std::array<std::int8_t, 16>&
 GameplaySession::water_flow_directions() const noexcept {
     return water_flow_directions_;

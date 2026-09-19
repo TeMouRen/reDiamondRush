@@ -2622,10 +2622,16 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                     const auto direction = state.flow_id < frame.water_flow_directions.size()
                         ? frame.water_flow_directions[state.flow_id]
                         : std::int8_t{0};
+                    const bool current_flow_segment =
+                        state.flow_id < frame.water_flows.size() &&
+                        frame.water_flows[state.flow_id].x == map_x &&
+                        frame.water_flows[state.flow_id].y == map_y &&
+                        frame.water_flows[state.flow_id].segment == segment;
                     const auto plan = dr::water_segment_draw_plan(
                         level.environment_tiles[tile],
                         static_cast<std::uint8_t>(segment),
                         direction,
+                        current_flow_segment,
                         frame.menu.visual_tick,
                         water_above,
                         splash_phase);
