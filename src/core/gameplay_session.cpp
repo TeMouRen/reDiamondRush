@@ -1472,7 +1472,11 @@ bool GameplaySession::step_base47_followup_at(
         return false;
     }
     const auto below = index(x, static_cast<std::uint16_t>(y + 1));
-    if (level_.base_tiles[below] == kEmpty) {
+    const bool supported_by_water_surface =
+        level_.environment_tiles.size() == level_.tile_count() &&
+        level_.environment_tiles[source] != 0 &&
+        level_.environment_tiles[above] == 0;
+    if (level_.base_tiles[below] == kEmpty && !supported_by_water_surface) {
         return false;
     }
     // cGame.method_311() writes field_332/335/336 only. It does not create
