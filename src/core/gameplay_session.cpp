@@ -7200,7 +7200,11 @@ bool GameplaySession::step_falling_icicles() {
                     shatter = true;
                 } else {
                     const auto target = level_.base_tiles[below];
-                    if (target != kEmpty) {
+                    // method_314 treats packed water as a collision even
+                    // when the base layer is empty. The icicle shatters at
+                    // the surface instead of transferring into the water.
+                    if (target != kEmpty ||
+                        level_.environment_tiles[below] != 0) {
                         shatter = true;
                         switch (target) {
                         case 10:
