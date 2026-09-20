@@ -6285,12 +6285,14 @@ bool GameplaySession::step_water() {
             flow.mode = source->remaining == 0 ? 5 : 3;
             if (source->remaining == 0) {
                 source->mode = 3;
-                water_controller_.fill_tick = -1;
-                // method_385() switches field_487 to dispatcher mode 4 when
-                // the exhausted pool has no further fill work. The next
-                // dispatcher tick runs method_383() to create the mode-7
-                // cleanup flow before another source may activate.
-                water_controller_.dispatcher_mode = 4;
+                if (water_controller_.pool_tick < 0) {
+                    water_controller_.fill_tick = -1;
+                    // method_385() only enters dispatcher mode 4 when no
+                    // method_384() reflow is coupled to this fill. Otherwise
+                    // the old pool must finish descending first and performs
+                    // this transition itself at pool_target_y.
+                    water_controller_.dispatcher_mode = 4;
+                }
             }
             return true;
         }
