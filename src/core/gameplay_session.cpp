@@ -2751,12 +2751,13 @@ bool GameplaySession::settle_world() {
                 }
 
                 const auto water_cell = level_.environment_tiles[source];
+                const bool buoyant = water_cell != 0 && water_cell != 3 && y > 0;
                 // cGame.method_351() treats a rock occupying a live water
                 // cell as buoyant: its candidate direction becomes upward
                 // (var6=-1/var7=1) instead of the ordinary falling target.
                 // The exact packed value 3 is the reference exception used
                 // for a just-created segment, so leave that head to settle.
-                if (water_cell != 0 && water_cell != 3 && y > 0 &&
+                if (buoyant &&
                     can_falling_object_enter(x, static_cast<int>(y) - 1)) {
                     const auto above = index(
                         x,
@@ -2786,6 +2787,36 @@ bool GameplaySession::settle_world() {
                     changed = true;
                     run_base47_followup();
                     continue;
+                }
+                if (buoyant) {
+                    const auto above = index(
+                        x,
+                        static_cast<std::uint16_t>(y - 1));
+                    if (!is_rock_support(level_.base_tiles[above])) {
+                        const auto fall_chain = std::max(
+                            motion.fall_chain,
+                            static_cast<std::uint8_t>(
+                                (falling_state & 0x3e0000) >> 17));
+                        if (falling_base == 8 && fall_chain >= 2) {
+                            level_.base_tiles[source] = 54;
+                            level_.state_tiles[source] = 0;
+                            object_motions_[source] = {};
+                            object_activity_ticks_[source] =
+                                kObjectActivityWakeTicks;
+                            wake_object_physics_near(x, y);
+                            changed = true;
+                            continue;
+                        }
+                        // method_351 keeps the upward candidate when the
+                        // target is blocked. Non-rock support clears the
+                        // transient fall/angle/direction state in place; it
+                        // never falls through to the empty cell below.
+                        falling_state =
+                            (falling_state & ~0x3e0000 & ~0xc00) & ~7;
+                        motion.fall_chain = 0;
+                        run_base47_followup();
+                        continue;
+                    }
                 }
 
                 const auto below = index(x, static_cast<std::uint16_t>(y + 1));
