@@ -2757,6 +2757,20 @@ bool GameplaySession::settle_world() {
                     const auto above = index(
                         x,
                         static_cast<std::uint16_t>(y - 1));
+                    if (level_.environment_tiles[above] == 0) {
+                        // method_351 stops buoyant objects in the highest
+                        // water cell. An enterable but dry cell above only
+                        // clears the transient direction/fall count; the
+                        // object is not transferred out of the surface.
+                        falling_state =
+                            (falling_state & ~0x3e0000) & ~7;
+                        motion = {};
+                        object_motions_[above] = {};
+                        activity_ticks = kObjectActivityTicks;
+                        changed = true;
+                        run_base47_followup();
+                        continue;
+                    }
                     move_object(
                         source,
                         above,
