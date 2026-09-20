@@ -2591,6 +2591,10 @@ bool GameplaySession::settle_world() {
                     continue;
                 }
 
+                const auto water_cell = level_.environment_tiles[source];
+                const bool buoyant =
+                    water_cell != 0 && water_cell != 3 && y > 0;
+
                 // During the source-side roll preparation the rock stays in
                 // its original tile.  Moving it to the diagonal destination
                 // before this counter completes is what caused the old port
@@ -2601,16 +2605,21 @@ bool GameplaySession::settle_world() {
                             ObjectMotionPhase::RollPrepLeft
                         ? -1
                         : 1;
+                    const auto vertical_delta = buoyant ? -1 : 1;
+                    const auto vertical_y =
+                        static_cast<int>(y) + vertical_delta;
                     const auto side_x = static_cast<int>(x) + roll_dx;
                     const auto side_free = can_falling_object_enter(side_x, y);
                     const auto diagonal_free = can_falling_object_enter(
-                        side_x, static_cast<int>(y) + 1);
-                    const auto below_free = can_falling_object_enter(
-                        x, static_cast<int>(y) + 1);
+                        side_x, vertical_y);
+                    const auto vertical_free = can_falling_object_enter(
+                        x, vertical_y);
                     const auto support_not_preparing_roll =
                         (level_.state_tiles[index(
-                             x, static_cast<std::uint16_t>(y + 1))] & 0x200) == 0;
-                    if (below_free) {
+                             x,
+                             static_cast<std::uint16_t>(vertical_y))] &
+                         0x200) == 0;
+                    if (vertical_free) {
                         // method_351 keeps the roll marker while its existing
                         // field_335 counter is still positive. It clears the
                         // marker and direction bits only on the zero frame.
@@ -2621,8 +2630,6 @@ bool GameplaySession::settle_world() {
                         if (motion.progress == 0) {
                             falling_state = (falling_state & ~0x200) & ~7;
                             motion.phase = ObjectMotionPhase::Idle;
-                        } else {
-                            motion.phase = ObjectMotionPhase::FallDown;
                         }
                         activity_ticks = kObjectActivityTicks;
                         changed = true;
@@ -2640,10 +2647,13 @@ bool GameplaySession::settle_world() {
                             // the transfer point. The 0x400/0x800 angle bits
                             // survive onto the destination and are advanced
                             // on the progress-12 and progress-0 frames.
-                            falling_state = (falling_state & ~0x200) | 3;
+                            const auto vertical_direction =
+                                buoyant ? 1 : 3;
+                            falling_state = (falling_state & ~0x200) |
+                                vertical_direction;
                             const auto destination = index(
                                 static_cast<std::uint16_t>(side_x),
-                                static_cast<std::uint16_t>(y + 1));
+                                static_cast<std::uint16_t>(vertical_y));
                             move_object(
                                 source,
                                 destination,
@@ -2651,9 +2661,10 @@ bool GameplaySession::settle_world() {
                                     ? ObjectMotionPhase::RollDownLeft
                                     : ObjectMotionPhase::RollDownRight,
                                 12,
-                                1);
+                                0);
                             level_.state_tiles[destination] =
-                                (level_.state_tiles[destination] & ~7) | 3;
+                                (level_.state_tiles[destination] & ~7) |
+                                vertical_direction;
                             changed = true;
                             run_base47_followup();
                             continue;
@@ -2670,8 +2681,6 @@ bool GameplaySession::settle_world() {
                     if (motion.progress == 0) {
                         motion.phase = ObjectMotionPhase::Idle;
                         falling_state = (falling_state & ~0x200) & ~7;
-                    } else {
-                        motion.phase = ObjectMotionPhase::FallDown;
                     }
                     activity_ticks = kObjectActivityTicks;
                     changed = true;
@@ -2687,11 +2696,18 @@ bool GameplaySession::settle_world() {
                         motion.progress > progress_step
                             ? motion.progress - progress_step
                             : 0);
+                    const auto vertical_direction = buoyant ? 1 : 3;
+                    const auto vertical_delta = buoyant ? -1 : 1;
+                    const bool vertical_motion =
+                        phase == ObjectMotionPhase::FallDown ||
+                        phase == ObjectMotionPhase::RollDownLeft ||
+                        phase == ObjectMotionPhase::RollDownRight ||
+                        phase == ObjectMotionPhase::WindUp;
+                    const auto vertical_landing =
+                        vertical_motion && motion.progress == 0 &&
+                        (falling_state & 7) == vertical_direction;
                     const auto downward_landing =
-                        (phase == ObjectMotionPhase::FallDown ||
-                         phase == ObjectMotionPhase::RollDownLeft ||
-                         phase == ObjectMotionPhase::RollDownRight) &&
-                        motion.progress == 0 && (falling_state & 7) == 3;
+                        vertical_landing && vertical_delta > 0;
                     const auto angle_direction = falling_state & 0xc00;
                     const bool angled_rock_motion =
                         phase == ObjectMotionPhase::FallDown ||
@@ -2711,38 +2727,43 @@ bool GameplaySession::settle_world() {
                             : (falling_state - 8) & 0x38;
                         falling_state = (falling_state & ~0x38) | next_angle;
                     }
-                    if (downward_landing) {
-                        const auto landing_tile = index(
-                            x, static_cast<std::uint16_t>(y + 1));
-                        const auto landing_base = level_.base_tiles[landing_tile];
+                    if (motion.progress == 0 &&
+                        (level_.trigger_tiles[source] & 0xff) == 6) {
                         // cGame.method_351() clears the pressure-plate
                         // transition bits on the frame a vertical object
                         // finishes its last 12 pixels. They are not the
                         // boulder's persistent roll angle (bits 0x38);
                         // the impact branch below may re-add only 0x40.
-                        if ((level_.trigger_tiles[source] & 0xff) == 6) {
-                            falling_state &= ~0x1c0;
-                        }
+                        falling_state &= ~0x1c0;
+                    }
+                    if (vertical_landing) {
+                        const auto landing_y =
+                            static_cast<int>(y) + vertical_delta;
                         // method_351 emits the boulder sound when the
                         // method_309 destination test fails. That test is
                         // about the target trigger too, so an empty tile
                         // carrying a forbidden trigger is still an impact.
-                        if ((level_.base_tiles[source] == 0 ||
+                        if (downward_landing &&
+                            (level_.base_tiles[source] == 0 ||
                              level_.base_tiles[source] == 9) &&
-                            !can_rock_enter(x, static_cast<int>(y) + 1)) {
+                            !can_rock_enter(x, landing_y)) {
+                            const auto landing_tile = index(
+                                x, static_cast<std::uint16_t>(landing_y));
+                            const auto landing_base =
+                                level_.base_tiles[landing_tile];
                             pending_events_.push_back(GameplayEvent::Boulder);
                             if (!is_rock_support(landing_base)) {
                                 falling_state |= 64;
                             }
                         }
-                        if (!is_player_tile(x, static_cast<int>(y) + 1)) {
+                        if (!is_player_tile(x, landing_y)) {
                             falling_state &= ~7;
                         }
                     }
                     if (motion.progress == 0) {
                         motion.phase = ObjectMotionPhase::Idle;
                     }
-                    activity_ticks = downward_landing
+                    activity_ticks = vertical_landing
                         ? kRockLandingActivityTicks
                         : kObjectActivityTicks;
                     changed = true;
@@ -2750,8 +2771,6 @@ bool GameplaySession::settle_world() {
                     continue;
                 }
 
-                const auto water_cell = level_.environment_tiles[source];
-                const bool buoyant = water_cell != 0 && water_cell != 3 && y > 0;
                 // cGame.method_351() treats a rock occupying a live water
                 // cell as buoyant: its candidate direction becomes upward
                 // (var6=-1/var7=1) instead of the ordinary falling target.
@@ -2792,7 +2811,87 @@ bool GameplaySession::settle_world() {
                     const auto above = index(
                         x,
                         static_cast<std::uint16_t>(y - 1));
-                    if (!is_rock_support(level_.base_tiles[above])) {
+                    if (is_rock_support(level_.base_tiles[above])) {
+                        const auto below = index(
+                            x, static_cast<std::uint16_t>(y + 1));
+                        if (level_.environment_tiles[above] == 0 &&
+                            level_.base_tiles[below] == kEmpty) {
+                            // When the upper support has left the water,
+                            // method_351 lets the lower object yield downward.
+                            // This special transfer preserves the encoded fall
+                            // count instead of incrementing it like gravity.
+                            move_object(
+                                source,
+                                below,
+                                ObjectMotionPhase::FallDown,
+                                kRockFallMotionUnits,
+                                encoded_fall_chain,
+                                true);
+                            changed = true;
+                            run_base47_followup();
+                            continue;
+                        }
+                        if (object_motions_[above].progress > 0) {
+                            run_base47_followup();
+                            continue;
+                        }
+                        const auto fall_chain = std::max(
+                            motion.fall_chain,
+                            static_cast<std::uint8_t>(
+                                (falling_state & 0x3e0000) >> 17));
+                        if (fall_chain >= 2 &&
+                            (falling_base == 8 ||
+                             level_.base_tiles[above] == 8)) {
+                            const auto shatter = falling_base == 8
+                                ? source
+                                : above;
+                            level_.base_tiles[shatter] = 54;
+                            level_.state_tiles[shatter] = 0;
+                            object_motions_[shatter] = {};
+                            object_activity_ticks_[shatter] =
+                                kObjectActivityWakeTicks;
+                            wake_object_physics_near(
+                                static_cast<std::uint16_t>(
+                                    shatter % level_.width),
+                                static_cast<std::uint16_t>(
+                                    shatter / level_.width));
+                            changed = true;
+                            run_base47_followup();
+                            continue;
+                        }
+
+                        falling_state &= ~0x3e0000;
+                        motion.fall_chain = 0;
+                        const auto can_prepare_buoyant_roll =
+                            [this, x, y, &is_player_tile](int dx) {
+                                const auto side_x = static_cast<int>(x) + dx;
+                                const auto upper_y = static_cast<int>(y) - 1;
+                                return can_rock_enter(side_x, y) &&
+                                    can_rock_enter(side_x, upper_y) &&
+                                    !is_player_tile(side_x, y) &&
+                                    !is_player_tile(side_x, upper_y);
+                            };
+                        const auto roll_dx = can_prepare_buoyant_roll(-1)
+                            ? -1
+                            : can_prepare_buoyant_roll(1) ? 1 : 0;
+                        if (roll_dx != 0 &&
+                            (level_.state_tiles[above] & 0x200) == 0) {
+                            motion.phase = roll_dx < 0
+                                ? ObjectMotionPhase::RollPrepLeft
+                                : ObjectMotionPhase::RollPrepRight;
+                            motion.progress = static_cast<std::uint8_t>(
+                                std::min<unsigned int>(
+                                    12u,
+                                    ((falling_state & 0x7000) >> 12) + 1u));
+                            falling_state = (falling_state & ~0xe07) |
+                                (roll_dx < 0 ? 4 : 2) | 0x200 |
+                                (roll_dx < 0 ? 0x800 : 0x400);
+                            activity_ticks = kObjectActivityTicks;
+                        }
+                        changed = true;
+                        run_base47_followup();
+                        continue;
+                    } else {
                         const auto fall_chain = std::max(
                             motion.fall_chain,
                             static_cast<std::uint8_t>(
@@ -7706,7 +7805,9 @@ void GameplaySession::move_object(
         (phase == ObjectMotionPhase::FallDown ||
          phase == ObjectMotionPhase::RollDownLeft ||
          phase == ObjectMotionPhase::RollDownRight)) {
-        const auto extra_y = static_cast<int>(source_y) + 2;
+        const auto vertical_delta = destination_y < source_y ? -1 : 1;
+        const auto extra_y =
+            static_cast<int>(source_y) + 2 * vertical_delta;
         if (in_bounds(source_x, extra_y)) {
             object_activity_ticks_[index(
                 source_x, static_cast<std::uint16_t>(extra_y))] =
