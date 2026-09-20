@@ -53,6 +53,7 @@ std::optional<GameSaveRecord> parse_game_save(
     save.player_lives = bytes[3];
     save.max_health = bytes[8] == 0 ? 4 : bytes[8];
     save.tool_state = bytes[9];
+    save.diving_gear = bytes[10] != 0;
     save.worlds.reserve(3);
     save.used_size = kWorldOffsetTable + 6;
     std::vector<std::pair<std::size_t, std::size_t>> occupied_ranges;
@@ -170,6 +171,7 @@ std::optional<GameSaveRecord> build_new_game_save(
     save.player_lives = 5;
     save.max_health = 4;
     save.tool_state = 0;
+    save.diving_gear = false;
     save.worlds.reserve(3);
 
     std::size_t total_collectibles = 0;

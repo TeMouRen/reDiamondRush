@@ -282,7 +282,8 @@ public:
         bool play_door_transitions = false,
         std::uint8_t max_health = kMaxHealth,
         std::uint8_t tool_state = 0,
-        std::uint8_t player_lives = 5);
+        std::uint8_t player_lives = 5,
+        bool diving_gear = false);
 
     [[nodiscard]] MoveResult move(MoveDirection direction);
     [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
@@ -315,6 +316,7 @@ public:
     [[nodiscard]] std::uint8_t health() const noexcept;
     [[nodiscard]] std::uint8_t max_health() const noexcept;
     [[nodiscard]] std::uint8_t tool_state() const noexcept;
+    [[nodiscard]] bool diving_gear() const noexcept;
     [[nodiscard]] std::uint8_t invulnerability_ticks() const noexcept;
     [[nodiscard]] std::uint8_t hurt_ticks() const noexcept;
     [[nodiscard]] std::uint8_t burn_ticks() const noexcept;
@@ -596,6 +598,7 @@ private:
     std::size_t checkpoint_special_collectibles_collected_ = 0;
     std::uint8_t checkpoint_gold_keys_ = 0;
     std::uint8_t checkpoint_silver_keys_ = 0;
+    bool checkpoint_diving_gear_ = false;
     std::vector<std::pair<std::uint8_t, std::uint8_t>> checkpoint_special_collectible_markers_;
     std::vector<std::pair<std::uint8_t, std::uint8_t>> checkpoint_processed_markers_;
     std::vector<ObjectMotionState> checkpoint_object_motions_;
@@ -628,6 +631,7 @@ private:
     std::uint8_t health_ = kMaxHealth;
     std::uint8_t max_health_ = kMaxHealth;
     std::uint8_t tool_state_ = 0;
+    bool diving_gear_ = false;
     std::uint8_t lives_ = 5;
     std::uint8_t gold_keys_ = 0;
     std::uint8_t silver_keys_ = 0;

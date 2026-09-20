@@ -39,6 +39,7 @@ struct GameSaveRecord final {
     std::uint8_t player_lives = 5;
     std::uint8_t max_health = 4;
     std::uint8_t tool_state = 0;
+    bool diving_gear = false;
     std::vector<SavedWorld> worlds;
 };
 

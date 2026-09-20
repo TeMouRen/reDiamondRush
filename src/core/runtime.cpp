@@ -985,12 +985,16 @@ void Runtime::load_active_level() {
     const auto saved_player_lives = save_record_
         ? save_record_->player_lives
         : static_cast<std::uint8_t>(5);
+    const auto saved_diving_gear = save_record_
+        ? save_record_->diving_gear
+        : false;
     gameplay_.emplace(
         std::move(level),
         true,
         saved_max_health,
         saved_tool_state,
-        saved_player_lives);
+        saved_player_lives,
+        saved_diving_gear);
     gameplay_->reset_push_hold_counter();
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;
@@ -1219,9 +1223,11 @@ void Runtime::persist_immediate_level_progress() {
     save_record_->player_lives = gameplay_->lives();
     save_record_->max_health = gameplay_->max_health();
     save_record_->tool_state = gameplay_->tool_state();
+    save_record_->diving_gear = gameplay_->diving_gear();
     save_record_->bytes[3] = save_record_->player_lives;
     save_record_->bytes[8] = save_record_->max_health;
     save_record_->bytes[9] = save_record_->tool_state;
+    save_record_->bytes[10] = save_record_->diving_gear ? 1 : 0;
 
     if (has_pending_progress) {
         std::string progress_error;
@@ -1521,9 +1527,11 @@ void Runtime::complete_active_level() {
     save_record_->player_lives = gameplay_->lives();
     save_record_->max_health = gameplay_->max_health();
     save_record_->tool_state = gameplay_->tool_state();
+    save_record_->diving_gear = gameplay_->diving_gear();
     save_record_->bytes[3] = save_record_->player_lives;
     save_record_->bytes[8] = save_record_->max_health;
     save_record_->bytes[9] = save_record_->tool_state;
+    save_record_->bytes[10] = save_record_->diving_gear ? 1 : 0;
 
     const auto before_diamonds = save_record_->bytes.size() >= 8
         ? static_cast<std::size_t>(save_record_->bytes[4] | (save_record_->bytes[5] << 8))

@@ -194,10 +194,12 @@ GameplaySession::GameplaySession(
     bool play_door_transitions,
     std::uint8_t max_health,
     std::uint8_t tool_state,
-    std::uint8_t player_lives)
+    std::uint8_t player_lives,
+    bool diving_gear)
     : level_(std::move(level)),
       max_health_(std::max<std::uint8_t>(1, max_health)),
       tool_state_(tool_state),
+      diving_gear_(diving_gear),
       lives_(player_lives),
       play_door_transitions_(play_door_transitions) {
     if (level_.environment_tiles.size() != level_.tile_count()) {
@@ -328,6 +330,18 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     const auto target_base = level_.base_tiles[target_index];
     const auto target_trigger_value = level_.trigger_tiles[target_index];
     const auto target_trigger = static_cast<std::uint8_t>(target_trigger_value & 0xff);
+    const bool water_blocks_base_dispatch =
+        level_.environment_tiles[target_index] != 0 && !diving_gear_;
+    const bool foreground_already_allows_entry =
+        (target_trigger == kStateGateTrigger && (target_trigger_value >> 8) < 3) ||
+        target_trigger == kExitTrigger;
+    if (water_blocks_base_dispatch && !foreground_already_allows_entry) {
+        // a_boolean_int_int_boolean()/method_288(): field_330[10] is the
+        // persistent diving-equipment flag. Without it a non-zero field_500
+        // target skips the base-layer switch. Foreground 3 below state 3 and
+        // foreground 5 may already have accepted entry before that skip.
+        return MoveResult::Blocked;
+    }
     // Java aBoolean() lets foreground-3 states below 3 continue into the
     // player-layer switch, but state 3 and above skip that switch and block.
     if (target_trigger == kStateGateTrigger && (target_trigger_value >> 8) >= 3) {
@@ -339,13 +353,14 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     if (is_closed_door(target_x, target_y)) {
         return MoveResult::Blocked;
     }
-    if (target_base == 46 || target_base == 49) {
+    if (!water_blocks_base_dispatch && (target_base == 46 || target_base == 49)) {
         // Java aBoolean() blocks player-layer 49 explicitly; base 46 reaches
         // the same blocked result through its default branch. Their object
         // dispatch and hazard collision paths remain separate from entry.
         return MoveResult::Blocked;
     }
-    if (target_base == 19 || target_base == 43 || target_base == 45) {
+    if (!water_blocks_base_dispatch &&
+        (target_base == 19 || target_base == 43 || target_base == 45)) {
         // cGame.method_288() enters these dynamic enemy tiles. Contact is
         // resolved by the following method_304() object-dispatch frame, not
         // by the input method before the player changes tiles. This is what
@@ -363,7 +378,10 @@ MoveResult GameplaySession::move(MoveDirection direction) {
         wake_object_physics_near(player_x_, player_y_);
         return MoveResult::Moved;
     }
-    if (target_base == 48) {
+    if (water_blocks_base_dispatch) {
+        // The accepting foreground branch owns var15 in method_288(); the
+        // water flag keeps the player-layer switch from overriding it.
+    } else if (target_base == 48) {
         pushed = try_push_two_cell_ice_object(target_x, target_y, dx, dy);
         if (!pushed) {
             push_attempted_ = dx != 0;
@@ -680,6 +698,7 @@ void GameplaySession::restore_checkpoint() {
     special_collectibles_collected_ = checkpoint_special_collectibles_collected_;
     gold_keys_ = checkpoint_gold_keys_;
     silver_keys_ = checkpoint_silver_keys_;
+    diving_gear_ = checkpoint_diving_gear_;
     special_collectible_markers_ = checkpoint_special_collectible_markers_;
     processed_markers_ = checkpoint_processed_markers_;
     object_motions_ = checkpoint_object_motions_;
@@ -870,6 +889,10 @@ std::uint8_t GameplaySession::max_health() const noexcept {
 
 std::uint8_t GameplaySession::tool_state() const noexcept {
     return tool_state_;
+}
+
+bool GameplaySession::diving_gear() const noexcept {
+    return diving_gear_;
 }
 
 std::uint8_t GameplaySession::invulnerability_ticks() const noexcept {
@@ -1128,6 +1151,7 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     mix(health_);
     mix(max_health_);
     mix(tool_state_);
+    mix(static_cast<std::uint8_t>(diving_gear_));
     mix(level_.world_index);
     mix(invulnerability_ticks_);
     mix(hurt_ticks_);
@@ -3882,6 +3906,8 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         tool_state_ = std::max<std::uint8_t>(tool_state_, 2);
     } else if (base == 26) {
         tool_state_ = std::max<std::uint8_t>(tool_state_, 8);
+    } else if (base == 40) {
+        diving_gear_ = true;
     } else if (effective_base == 6) {
         ++lives_;
     } else if (effective_base == 7) {
@@ -8370,6 +8396,7 @@ void GameplaySession::capture_checkpoint(bool emit_event) {
     checkpoint_special_collectibles_collected_ = special_collectibles_collected_;
     checkpoint_gold_keys_ = gold_keys_;
     checkpoint_silver_keys_ = silver_keys_;
+    checkpoint_diving_gear_ = diving_gear_;
     checkpoint_special_collectible_markers_ = special_collectible_markers_;
     checkpoint_processed_markers_ = processed_markers_;
     checkpoint_object_motions_ = object_motions_;
