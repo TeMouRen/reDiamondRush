@@ -6288,8 +6288,9 @@ bool GameplaySession::step_water() {
                 static_cast<std::uint16_t>(y)));
         };
         if (flow.direction == 0) {
-            return blocked(static_cast<int>(flow.x) - 1, flow.y) &&
-                blocked(static_cast<int>(flow.x) + 1, flow.y);
+            return water_direction_zero_basin_sealed_reference(
+                blocked(static_cast<int>(flow.x) - 1, flow.y),
+                blocked(static_cast<int>(flow.x) + 1, flow.y));
         }
         auto scan_x = static_cast<int>(flow.x);
         while (true) {

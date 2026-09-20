@@ -31,6 +31,18 @@ namespace dr {
         : std::uint8_t{0};
 }
 
+// method_389()/a_boolean_int_int_int() keeps its initial true result for the
+// direction-zero branch even when the OR-heavy tile condition is false. The
+// branch is only reached after lateral movement failed, but preserving this
+// result is still important for the reference's basin predicate.
+[[nodiscard]] constexpr bool water_direction_zero_basin_sealed_reference(
+    bool left_blocked,
+    bool right_blocked) noexcept {
+    static_cast<void>(left_blocked);
+    static_cast<void>(right_blocked);
+    return true;
+}
+
 // cGame.field_500 stores three independent 9-bit water segments per tile:
 // flow id (0..7), visual state (3..6), and horizontal phase (7..8).
 struct WaterSegmentState final {

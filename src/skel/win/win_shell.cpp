@@ -1619,13 +1619,17 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     };
     const auto draw_water_marker = [&](std::size_t tile, int tile_x, int tile_y) {
-        if (tile >= level.trigger_tiles.size() || water_marker == nullptr) {
+        if (tile >= level.trigger_tiles.size() || water_marker == nullptr ||
+            water_marker->modules_by_palette.empty() ||
+            water_marker->modules_by_palette.front().empty()) {
             return;
         }
         if ((level.trigger_tiles[tile] & 0xff) == 27) {
-            blit_anchored(
-                surface,
-                cached_composition(water_marker, 0, 0),
+            // cGame.method_150() draws field_318[21][0] directly. The
+            // composition has origin (0,6), so anchored composition rendering
+            // would move the source marker six pixels above the tile anchor.
+            surface.blit(
+                water_marker->modules_by_palette.front().front(),
                 tile_x,
                 tile_y);
         }
