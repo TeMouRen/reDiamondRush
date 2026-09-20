@@ -81,6 +81,56 @@ struct ObjectMotionOffset final {
     return {};
 }
 
+[[nodiscard]] constexpr bool water_bob_support_base(
+    std::uint8_t base) noexcept {
+    // cGame.method_344(): these are the only falling-object bases treated as
+    // support below a water surface.
+    return base == 0 || base == 1 || base == 8 || base == 9;
+}
+
+// cGame.method_191()/method_192(): the water-surface displacement advances
+// every two visual ticks and is phase-shifted by the map X coordinate.
+[[nodiscard]] constexpr int water_bob_offset(
+    std::uint16_t tile_x,
+    std::uint64_t visual_tick) noexcept {
+    const auto phase = (visual_tick >> 1u) + tile_x;
+    auto offset = static_cast<int>(phase % 4u);
+    if (((phase / 4u) & 1u) != 0u) {
+        offset = 4 - offset;
+    }
+    return offset;
+}
+
+[[nodiscard]] constexpr int player_water_bob_offset(
+    std::uint16_t tile_x,
+    std::uint64_t visual_tick,
+    bool moving_vertically,
+    bool below_has_water,
+    std::uint8_t below_base) noexcept {
+    if (moving_vertically || !below_has_water ||
+        !water_bob_support_base(below_base)) {
+        return 0;
+    }
+    return water_bob_offset(tile_x, visual_tick);
+}
+
+[[nodiscard]] constexpr int object_water_bob_offset(
+    std::uint8_t object_base,
+    std::uint16_t tile_x,
+    std::uint64_t visual_tick,
+    bool current_has_water,
+    bool below_has_water,
+    std::uint8_t below_base) noexcept {
+    const bool uses_method_192 = object_base == 0 || object_base == 1 ||
+        object_base == 8 || object_base == 9 || object_base == 47;
+    if (!uses_method_192 ||
+        (!current_has_water &&
+         !(below_has_water && water_bob_support_base(below_base)))) {
+        return 0;
+    }
+    return water_bob_offset(tile_x, visual_tick);
+}
+
 enum class GameplayTriggerLayer : std::uint8_t {
     Hidden,
     BeforeObjects,

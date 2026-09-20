@@ -1129,6 +1129,22 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     const int player_world_x = static_cast<int>(frame.menu.player_x) * tile_size + player_offset_x;
     const int player_world_y = static_cast<int>(frame.menu.player_y) * tile_size + player_offset_y;
+    int player_water_bob_y = 0;
+    const auto player_below_y = static_cast<std::size_t>(frame.menu.player_y) + 1u;
+    if (frame.menu.player_x < level.width && player_below_y < level.height &&
+        level.environment_tiles.size() == level.tile_count()) {
+        const auto below = static_cast<std::size_t>(frame.menu.player_x) +
+            player_below_y * level.width;
+        const bool moving_vertically = frame.menu.player_motion_ticks > 0 &&
+            (frame.menu.player_motion_direction == dr::MoveDirection::Up ||
+             frame.menu.player_motion_direction == dr::MoveDirection::Down);
+        player_water_bob_y = dr::player_water_bob_offset(
+            frame.menu.player_x,
+            frame.menu.visual_tick,
+            moving_vertically,
+            level.environment_tiles[below] != 0,
+            level.base_tiles[below]);
+    }
     const int maximum_camera_x = std::max(
         0,
         static_cast<int>(level.width) * tile_size - board_width);
@@ -1802,6 +1818,19 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 // cGame selects the boulder animation from the movement
                 // state; it does not rotate the static composition every
                 // frame. Keep the tile angle stable during vertical falls.
+            }
+            if (level.environment_tiles.size() == level.tile_count()) {
+                const bool has_below = map_y + 1 < static_cast<int>(level.height);
+                const auto below = has_below
+                    ? index + level.width
+                    : index;
+                object_offset_y += dr::object_water_bob_offset(
+                    base,
+                    static_cast<std::uint16_t>(map_x),
+                    frame.menu.visual_tick,
+                    level.environment_tiles[index] != 0,
+                    has_below && level.environment_tiles[below] != 0,
+                    has_below ? level.base_tiles[below] : 0xffu);
             }
 
             const dr::RenderedSprite* sprite = nullptr;
@@ -2583,7 +2612,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 surface,
                 player,
                 player_tile_x + mapping.x,
-                player_tile_y + mapping.y);
+                player_tile_y + mapping.y + player_water_bob_y);
         }
     }
 
@@ -2754,7 +2783,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             frame.menu.player_displaying_chest_reward,
             frame.menu.chest_reward_base.has_value())) {
         const int reward_x = player_world_x - camera_pixel_x;
-        const int reward_y = player_world_y - camera_pixel_y - tile_size;
+        const int reward_y = player_world_y - camera_pixel_y - tile_size +
+            player_water_bob_y;
         const auto reward = *frame.menu.chest_reward_base;
         const dr::DecodedImage* reward_module = nullptr;
         const dr::RenderedSprite* reward_sprite = nullptr;
@@ -2809,7 +2839,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             blit_ui_number_right(
                 surface,
                 reward_x + tile_size,
-                player_world_y - camera_pixel_y - 10,
+                player_world_y - camera_pixel_y - 10 + player_water_bob_y,
                 frame.menu.chest_reward_amount,
                 gameplay_ui->modules_by_palette.front());
         }
