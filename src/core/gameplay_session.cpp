@@ -3602,7 +3602,14 @@ std::uint8_t GameplaySession::enemy_direction_toward(
             const auto [dx, dy] = ice_direction_delta(direction);
             const auto next_x = static_cast<int>(x) + dx;
             const auto next_y = static_cast<int>(y) + dy;
+            const bool next_has_water =
+                in_bounds(next_x, next_y) &&
+                level_.environment_tiles.size() == level_.tile_count() &&
+                level_.environment_tiles[index(
+                    static_cast<std::uint16_t>(next_x),
+                    static_cast<std::uint16_t>(next_y))] != 0;
             if (!can_patroller_enter(next_x, next_y) ||
+                next_has_water ||
                 retractable_spike_occupies(next_x, next_y)) {
                 direction = delta_x > 0 ? 4u : delta_x < 0 ? 2u : 0u;
                 if (direction != 0) {
