@@ -7118,19 +7118,15 @@ bool GameplaySession::step_water() {
         const auto source_slot = flow.source_slot;
         const auto horizontal_state = [&](int target_x, int dx) {
             const auto below_y = static_cast<int>(origin_y) + 1;
-            const auto ahead_x = target_x + dx;
             const auto below_open = in_bounds(target_x, below_y) &&
                 water_base_precedes_barrier(level_.base_tiles[index(
                     static_cast<std::uint16_t>(target_x),
                     static_cast<std::uint16_t>(below_y))]);
-            bool ahead_allows_falling_state = true;
-            if (in_bounds(ahead_x, origin_y)) {
-                const auto ahead_base = level_.base_tiles[index(
-                    static_cast<std::uint16_t>(ahead_x), origin_y)];
-                ahead_allows_falling_state = ahead_base != 10 &&
-                    ahead_base != 37 && ahead_base != 34 && ahead_base != 35;
-            }
-            if (below_open && ahead_allows_falling_state) {
+            // cGame.method_386() tests the tile below the new head and the
+            // new head itself. The latter is already guaranteed by
+            // try_lateral()/method_386()'s opening predicate; it does not
+            // inspect the tile one more step in the travel direction.
+            if (below_open) {
                 return static_cast<std::uint8_t>(dx > 0 ? 9 : 12);
             }
             if (flow.mode == 6 &&
