@@ -2776,11 +2776,16 @@ bool GameplaySession::settle_world() {
                 // (var6=-1/var7=1) instead of the ordinary falling target.
                 // The exact packed value 3 is the reference exception used
                 // for a just-created segment, so leave that head to settle.
-                if (buoyant &&
-                    can_falling_object_enter(x, static_cast<int>(y) - 1)) {
-                    const auto above = index(
-                        x,
-                        static_cast<std::uint16_t>(y - 1));
+                const auto above_y = static_cast<int>(y) - 1;
+                const auto above = buoyant
+                    ? index(x, static_cast<std::uint16_t>(above_y))
+                    : source;
+                const auto above_is_spear =
+                    buoyant && level_.base_tiles[above] == 21;
+                const auto above_enterable =
+                    can_falling_object_enter(x, above_y) ||
+                    (above_is_spear && !is_player_tile(x, above_y));
+                if (buoyant && above_enterable) {
                     if (level_.environment_tiles[above] == 0) {
                         // method_351 stops buoyant objects in the highest
                         // water cell. An enterable but dry cell above only
@@ -2789,7 +2794,13 @@ bool GameplaySession::settle_world() {
                         falling_state =
                             (falling_state & ~0x3e0000) & ~7;
                         motion = {};
-                        object_motions_[above] = {};
+                        if (above_is_spear) {
+                            // A dry base-21 target keeps its projectile state;
+                            // Java only writes field_335[target] = 0 here.
+                            object_motions_[above].progress = 0;
+                        } else {
+                            object_motions_[above] = {};
+                        }
                         activity_ticks = kObjectActivityTicks;
                         changed = true;
                         run_base47_followup();
@@ -2800,7 +2811,9 @@ bool GameplaySession::settle_world() {
                         above,
                         ObjectMotionPhase::WindUp,
                         kRockFallMotionUnits,
-                        motion.fall_chain);
+                        motion.fall_chain,
+                        false,
+                        above_is_spear);
                     level_.state_tiles[above] =
                         (level_.state_tiles[above] & ~7) | 1;
                     changed = true;
@@ -2808,13 +2821,13 @@ bool GameplaySession::settle_world() {
                     continue;
                 }
                 if (buoyant) {
-                    const auto above = index(
+                    const auto support_above = index(
                         x,
                         static_cast<std::uint16_t>(y - 1));
-                    if (is_rock_support(level_.base_tiles[above])) {
+                    if (is_rock_support(level_.base_tiles[support_above])) {
                         const auto below = index(
                             x, static_cast<std::uint16_t>(y + 1));
-                        if (level_.environment_tiles[above] == 0 &&
+                        if (level_.environment_tiles[support_above] == 0 &&
                             level_.base_tiles[below] == kEmpty) {
                             // When the upper support has left the water,
                             // method_351 lets the lower object yield downward.
@@ -2831,7 +2844,7 @@ bool GameplaySession::settle_world() {
                             run_base47_followup();
                             continue;
                         }
-                        if (object_motions_[above].progress > 0) {
+                        if (object_motions_[support_above].progress > 0) {
                             run_base47_followup();
                             continue;
                         }
@@ -2841,10 +2854,10 @@ bool GameplaySession::settle_world() {
                                 (falling_state & 0x3e0000) >> 17));
                         if (fall_chain >= 2 &&
                             (falling_base == 8 ||
-                             level_.base_tiles[above] == 8)) {
+                             level_.base_tiles[support_above] == 8)) {
                             const auto shatter = falling_base == 8
                                 ? source
-                                : above;
+                                : support_above;
                             level_.base_tiles[shatter] = 54;
                             level_.state_tiles[shatter] = 0;
                             object_motions_[shatter] = {};
@@ -2875,7 +2888,7 @@ bool GameplaySession::settle_world() {
                             ? -1
                             : can_prepare_buoyant_roll(1) ? 1 : 0;
                         if (roll_dx != 0 &&
-                            (level_.state_tiles[above] & 0x200) == 0) {
+                            (level_.state_tiles[support_above] & 0x200) == 0) {
                             motion.phase = roll_dx < 0
                                 ? ObjectMotionPhase::RollPrepLeft
                                 : ObjectMotionPhase::RollPrepRight;
@@ -7751,7 +7764,8 @@ void GameplaySession::move_object(
         phase == ObjectMotionPhase::RollDownLeft ||
         phase == ObjectMotionPhase::RollDownRight ||
         phase == ObjectMotionPhase::PushedLeft ||
-        phase == ObjectMotionPhase::PushedRight;
+        phase == ObjectMotionPhase::PushedRight ||
+        phase == ObjectMotionPhase::WindUp;
     if (is_rock_transfer && writes_transfer_marker) {
         // cGame.method_351() writes Integer.MIN_VALUE when an object is
         // committed to a new tile. Keep that activity marker in the raw
@@ -7765,6 +7779,13 @@ void GameplaySession::move_object(
         switch (phase) {
         case ObjectMotionPhase::FallDown:
             moved_state = (moved_state & ~7) | 3;
+            break;
+        case ObjectMotionPhase::WindUp:
+            // method_351's water/target transfer adds one completed fall to
+            // the packed state before writing direction 1 at the destination.
+            moved_state = static_cast<std::int32_t>(
+                static_cast<std::uint32_t>(moved_state) + 131072u);
+            moved_state = (moved_state & ~7) | 1;
             break;
         case ObjectMotionPhase::PushedLeft:
             // cGame.method_286(): a horizontal push clears the old roll
@@ -7810,8 +7831,11 @@ void GameplaySession::move_object(
     if (is_rock_transfer &&
         (phase == ObjectMotionPhase::FallDown ||
          phase == ObjectMotionPhase::RollDownLeft ||
-         phase == ObjectMotionPhase::RollDownRight)) {
-        const auto vertical_delta = destination_y < source_y ? -1 : 1;
+         phase == ObjectMotionPhase::RollDownRight ||
+         phase == ObjectMotionPhase::WindUp)) {
+        const auto vertical_delta = phase == ObjectMotionPhase::WindUp
+            ? -1
+            : destination_y < source_y ? -1 : 1;
         const auto extra_y =
             static_cast<int>(source_y) + 2 * vertical_delta;
         if (in_bounds(source_x, extra_y)) {
