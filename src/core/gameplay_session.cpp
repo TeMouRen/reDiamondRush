@@ -6896,10 +6896,12 @@ bool GameplaySession::step_water() {
             source = WaterSourceState{};
 
             int start_x = static_cast<int>(source_x);
-            int start_y = static_cast<int>(source_y) + 1;
+            int start_y = static_cast<int>(source_y);
             std::uint8_t start_segment = 0;
             std::int8_t direction = 0;
-            if (source_direction == 1) {
+            if (source_direction == 0) {
+                ++start_y;
+            } else if (source_direction == 1) {
                 ++start_x;
                 start_segment = 2;
                 direction = 1;
