@@ -6853,11 +6853,6 @@ bool GameplaySession::step_water() {
         source.mode = 2;
         const auto source_tile = index(source.x, source.y);
         level_.base_tiles[source_tile] = kEmpty;
-        // cGame.method_400() clears field_334 at the same time it consumes
-        // the base-38 source. Trigger 27 is only the cached source-marker
-        // layer while the source is dormant; leaving it set would repaint the
-        // ring over the live water stream on every subsequent frame.
-        level_.trigger_tiles[source_tile] = -1;
         if (source.y + 1 >= level_.height) {
             source.mode = 3;
             return;
