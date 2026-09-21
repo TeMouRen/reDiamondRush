@@ -7122,11 +7122,18 @@ bool GameplaySession::step_water() {
                 water_base_precedes_barrier(level_.base_tiles[index(
                     static_cast<std::uint16_t>(target_x),
                     static_cast<std::uint16_t>(below_y))]);
-            // cGame.method_386() tests the tile below the new head and the
-            // new head itself. The latter is already guaranteed by
-            // try_lateral()/method_386()'s opening predicate; it does not
-            // inspect the tile one more step in the travel direction.
-            if (below_open) {
+            // method_386() advances x before its second visual-state test:
+            // both i.java and cGame.java then inspect x + direction. Keep
+            // that ahead-tile gate separate from try_lateral()'s opening
+            // predicate, which only validates the new head itself.
+            auto ahead_open = true;
+            const auto ahead_x = target_x + dx;
+            if (in_bounds(ahead_x, origin_y)) {
+                ahead_open = water_base_is_flowable(level_.base_tiles[index(
+                    static_cast<std::uint16_t>(ahead_x),
+                    static_cast<std::uint16_t>(origin_y))]);
+            }
+            if (below_open && ahead_open) {
                 return static_cast<std::uint8_t>(dx > 0 ? 9 : 12);
             }
             if (flow.mode == 6 &&
