@@ -7144,9 +7144,13 @@ bool GameplaySession::step_water() {
             auto ahead_open = true;
             const auto ahead_x = target_x + dx;
             if (in_bounds(ahead_x, origin_y)) {
-                ahead_open = water_base_is_flowable(level_.base_tiles[index(
+                const auto ahead_base = level_.base_tiles[index(
                     static_cast<std::uint16_t>(ahead_x),
-                    static_cast<std::uint16_t>(origin_y))]);
+                    static_cast<std::uint16_t>(origin_y))];
+                // method_386() only excludes the four special barriers here;
+                // it does not repeat the target-cell flowability predicate.
+                ahead_open = ahead_base != 10 && ahead_base != 37 &&
+                    ahead_base != 34 && ahead_base != 35;
             }
             if (below_open && ahead_open) {
                 return static_cast<std::uint8_t>(dx > 0 ? 9 : 12);
