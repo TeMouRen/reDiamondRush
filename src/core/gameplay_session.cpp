@@ -6647,10 +6647,10 @@ bool GameplaySession::step_water() {
         std::uint8_t source_direction = 0;
         std::int8_t old_direction = 0;
         if (detected_direction != 2) {
-            // method_399() stores 1 when the old water is on the left and 2
-            // when it is on the right. In the C++ signed encoding that means
-            // the pool drains toward the opening, opposite the detected side.
-            old_direction = static_cast<std::int8_t>(-detected_direction);
+            // Java method-399 writes field_483 directly to the old pool's
+            // direction field; only the new mode-6 head takes the opposite
+            // direction while entering the opening.
+            old_direction = detected_direction;
             source_x = touch_x + detected_direction;
             source_y = touch_y;
             target_y = touch_y + 1;
