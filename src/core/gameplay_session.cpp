@@ -6755,7 +6755,10 @@ bool GameplaySession::step_water() {
 
             if (flow.direction != 0) {
                 if (flow.direction < 0) {
-                    while (right >= water_controller_.touch_x &&
+                    // Java method-384 uses the same <= touch bound for
+                    // both horizontal directions; >= is reserved for the
+                    // vertical direction branch.
+                    while (right <= water_controller_.touch_x &&
                            flowable_at(right + 1)) {
                         ++right;
                     }
