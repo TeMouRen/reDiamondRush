@@ -6577,6 +6577,10 @@ bool GameplaySession::step_water() {
                 auto state = water_segment_state(
                     level_.environment_tiles[tile], 2);
                 state.flow_id = pool_id;
+                // method_398() seeds the pool with visual 8 via method_395,
+                // then immediately overwrites every transferred segment with
+                // visual 0 through method_374, including the first cell.
+                state.visual_state = 0;
                 set_segment(tile, 2, state);
                 offset += direction;
             }
