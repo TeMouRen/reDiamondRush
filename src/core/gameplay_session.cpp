@@ -4666,15 +4666,25 @@ bool GameplaySession::step_hook() {
         level_.base_tiles[next] = 32;
         level_.state_tiles[next] = ((remaining_segments - 1) << 1) |
             (tip_state & 1);
-        // bX_void() creates the next segment with cByte=30 before its
-        // neighborhood wake is observed by the rest of the map pass.
-        object_activity_ticks_[next] = kHookSegmentStartActivityTicks;
+        // bX_void() creates the next segment with cByte=30, then calls
+        // q_void_int_int(current), which wakes the surrounding 3x3 cells to
+        // 48. The Java aO() pass scans x in ascending order: a rightward
+        // segment is therefore dispatched again in this same pass, while a
+        // leftward segment has already passed the scan cursor and waits for
+        // the next pass.
+        object_activity_ticks_[next] = kObjectActivityWakeTicks;
         object_motions_[next] = ObjectMotionState{
             dx > 0 ? ObjectMotionPhase::HookExtendRight
                    : ObjectMotionPhase::HookExtendLeft,
             kHookMotionUnits,
             0,
             0};
+        if (dx > 0) {
+            // bd() sees the newly-created right segment later in the same
+            // aO() scan and applies one 6-unit progress step immediately.
+            hook_progress_ = static_cast<std::uint8_t>(kHookMotionUnits - kHookStep);
+            object_motions_[next].progress = hook_progress_;
+        }
         return true;
     }
     if (hook_phase_ != HookPhase::Pulling) {
