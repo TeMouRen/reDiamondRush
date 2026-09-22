@@ -2443,6 +2443,11 @@ bool GameplaySession::settle_world() {
     const auto max_y = static_cast<std::uint16_t>(
         std::min(static_cast<int>(level_.height) - 2, static_cast<int>(player_y_) + 8));
     const auto player_tile = index(player_x_, player_y_);
+    const auto player_water_visual =
+        level_.environment_tiles.size() == level_.tile_count()
+        ? water_segment_state(level_.environment_tiles[player_tile], 0).visual_state
+        : std::uint8_t{0};
+    const bool player_water_blocks_crush = player_water_visual != 0;
     if (player_motion_ticks_ <= 6 &&
         (level_.trigger_tiles[player_tile] & 0xff) == 26) {
         // Target i.aO() dispatches trigger 26 only after the hero overlaps
@@ -2981,7 +2986,8 @@ bool GameplaySession::settle_world() {
                         suicide_ticks_ == 0 && !player_frozen_ &&
                         !entering_ && !exiting_ &&
                         combat_gate_cutscene_phase_ == 0 && !chest_tile_ &&
-                        !action_active_ && !player_animation_gated_this_step_;
+                        !action_active_ && !player_animation_gated_this_step_ &&
+                        !player_water_blocks_crush;
                     if (!crush_animation_active) {
                         crush_ticks_ = 0;
                     } else {
