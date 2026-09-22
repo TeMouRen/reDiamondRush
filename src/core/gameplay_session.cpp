@@ -6433,6 +6433,9 @@ bool GameplaySession::step_water() {
         }
         water_controller_.fill_tick = 0;
         const auto segment = flow.fill_segment;
+        // cGame.method_385() writes field_43 for every completed fill tick;
+        // keep the public flow snapshot on the segment being materialized.
+        flow.segment = segment;
         if (!flow.overflow) {
             for (auto offset = 0; offset < width; ++offset) {
                 const auto x = static_cast<int>(flow.pool_right_x) - offset;
