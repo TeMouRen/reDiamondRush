@@ -510,6 +510,17 @@ bool GameplaySession::activate(MoveDirection direction) {
     const auto tile = index(player_x_, player_y_);
     if (player_x_ != checkpoint_player_x_ || player_y_ != checkpoint_player_y_ ||
         (level_.trigger_tiles[tile] & 0xff) != 4) {
+        // cGame.method_227() refuses to enter the tool-target scan while the
+        // player's current segment-0 water visual is the settled head (7/8).
+        // This gate is after the checkpoint branch: a checkpoint action still
+        // restores even when an old water segment overlaps the checkpoint.
+        const auto current_water_visual = level_.environment_tiles.size() ==
+                level_.tile_count()
+            ? water_segment_state(level_.environment_tiles[tile], 0).visual_state
+            : std::uint8_t{0};
+        if (current_water_visual == 7 || current_water_visual == 8) {
+            return false;
+        }
         if (tool_state_ == 0) {
             return false;
         }
