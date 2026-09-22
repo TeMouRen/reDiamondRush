@@ -6240,6 +6240,24 @@ bool GameplaySession::step_water() {
         // cleared; unlike method_374(), it does not wake the row below.
         object_activity_ticks_[tile] = kObjectActivityTicks;
     };
+    const auto clear_visual6_for_flow = [&](std::uint8_t id) {
+        // cGame.method_396() clears every visual-6 segment whose flow slot is
+        // no longer the current mode-7 head. A slot that method_382() releases
+        // has no drawable coordinates, so perform that renderer-side cleanup
+        // while the packed segment still carries the old flow id.
+        for (std::uint16_t y = 0; y < level_.height; ++y) {
+            for (std::uint16_t x = 0; x < level_.width; ++x) {
+                const auto tile = index(x, y);
+                for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                    const auto state = water_segment_state(
+                        level_.environment_tiles[tile], segment);
+                    if (state.flow_id == id && state.visual_state == 6) {
+                        clear_segment(tile, segment);
+                    }
+                }
+            }
+        }
+    };
     const auto allocate_flow = [&]() -> std::uint8_t {
         for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
             if (!water_flows_[id].active) {
@@ -6976,6 +6994,7 @@ bool GameplaySession::step_water() {
     for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
         auto& flow = water_flows_[id];
         if (flow.active && flow.mode == 3) {
+            clear_visual6_for_flow(id);
             flow = WaterFlowState{};
             water_flow_directions_[id] = 0;
             changed = true;
