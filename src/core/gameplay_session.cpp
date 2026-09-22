@@ -7081,10 +7081,14 @@ bool GameplaySession::step_water() {
                 }
                 trail.phase = 0;
                 set_segment(tile, flow.segment, trail);
+                auto next_head = water_segment_state(
+                    level_.environment_tiles[target], target_segment);
+                next_head.flow_id = id;
+                next_head.visual_state = 0;
                 set_segment(
                     target,
                     target_segment,
-                    WaterSegmentState{id, 0, 0});
+                    next_head);
             }
             flow.x = static_cast<std::uint16_t>(target % level_.width);
             flow.y = static_cast<std::uint16_t>(target / level_.width);
