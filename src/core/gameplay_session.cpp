@@ -7079,7 +7079,6 @@ bool GameplaySession::step_water() {
                 if (trail.visual_state == 0) {
                     trail.visual_state = 3;
                 }
-                trail.phase = 0;
                 set_segment(tile, flow.segment, trail);
                 auto next_head = water_segment_state(
                     level_.environment_tiles[target], target_segment);
