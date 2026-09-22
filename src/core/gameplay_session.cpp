@@ -6383,12 +6383,6 @@ bool GameplaySession::step_water() {
                 ++width;
             }
             flow.pool_right_x = static_cast<std::uint16_t>(right);
-            // cGame.method_385() publishes the scanned row through the flow
-            // slot's x/y bits (offsets 14/20), not only through its private
-            // fill cursor. Renderer and later reflow logic observe this
-            // coordinate before the first segment-7 write.
-            flow.x = static_cast<std::uint16_t>(right);
-            flow.y = flow.pool_y;
             flow.run_width = static_cast<std::uint8_t>(
                 std::min(width, 31));
 
