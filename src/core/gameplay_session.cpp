@@ -6966,6 +6966,12 @@ bool GameplaySession::step_water() {
         start_source_cleanup();
         return true;
     }
+    // cGame.method_381() case 3/default is an idle dispatcher gate. The
+    // preceding method_384() reflow block has already run when applicable,
+    // but an idle mode must not advance any active flow slots.
+    if (water_controller_.dispatcher_mode != 2) {
+        return changed;
+    }
 
     for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
         auto& flow = water_flows_[id];
