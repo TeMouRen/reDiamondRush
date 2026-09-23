@@ -217,7 +217,15 @@ void Runtime::tick(double dt_seconds) {
     audio_.tick(now_ms);
     if (frame_.menu.screen == ScreenState::Game && gameplay_) {
         gameplay_step_accumulator_ += clamped_dt;
-        while (gameplay_step_accumulator_ >= kGameplayStepSeconds) {
+        // The target JAR's run() loop invokes f() once per outer iteration.
+        // Keep any elapsed remainder for a later host iteration, but never
+        // replay several world frames in one Runtime::tick() call.  A burst
+        // here would skip the observable intermediate input/action states
+        // that exist between two Java iterations.
+        for (int logical_steps = 0;
+             logical_steps < 1 &&
+             gameplay_step_accumulator_ >= kGameplayStepSeconds;
+             ++logical_steps) {
             gameplay_step_accumulator_ -= kGameplayStepSeconds;
             const bool player_direction_active =
                 gameplay_->player_motion_ticks() > 0 ||
