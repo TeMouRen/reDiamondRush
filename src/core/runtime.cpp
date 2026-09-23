@@ -466,11 +466,11 @@ void Runtime::handle_press(int vk_code) {
     if (vk_code == 0x08) {
         if (frame_.menu.screen == ScreenState::Game && gameplay_) {
             const auto animation = frame_.menu.player_animation;
-            const auto climb_animation = static_cast<std::uint8_t>(
+            const auto stable_water_animation = static_cast<std::uint8_t>(
                 35u + frame_.menu.player_facing);
             const auto animation_allows_suicide =
                 animation <= 3 || animation == 34 || animation == 35 ||
-                animation == climb_animation;
+                animation == stable_water_animation;
             const auto checkpoint_restore_active = std::any_of(
                 gameplay_->effects().begin(),
                 gameplay_->effects().end(),
