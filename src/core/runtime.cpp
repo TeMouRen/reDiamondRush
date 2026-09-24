@@ -1,6 +1,7 @@
 #include "core/runtime.hpp"
 
 #include "core/player_animation_rules.hpp"
+#include "core/gameplay_audio_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,7 +96,7 @@ Runtime::Runtime(
       worlds_(3) {
     frame_.menu.screen = ScreenState::Title;
     load_preferences();
-    if (!asset_report_.found) {
+    if (!asset_report_.found || !asset_report_.target_manifest_valid) {
         update_clear_color();
         return;
     }
@@ -1158,54 +1159,7 @@ void Runtime::play_gameplay_events(std::uint64_t now_ms) {
         return;
     }
     for (const auto event : gameplay_->take_events()) {
-        SoundId sound = SoundId::Boulder;
-        switch (event) {
-        case GameplayEvent::Switch:
-            sound = SoundId::Switch;
-            break;
-        case GameplayEvent::Working:
-            sound = SoundId::Working;
-            break;
-        case GameplayEvent::Riddle:
-            sound = SoundId::Riddle;
-            break;
-        case GameplayEvent::DoorClose:
-            sound = SoundId::Boulder;
-            break;
-        case GameplayEvent::ChestSearch:
-            sound = SoundId::ChestSearch;
-            break;
-        case GameplayEvent::ChestOpen:
-            sound = SoundId::ChestOpen;
-            break;
-        case GameplayEvent::HeroHurt:
-            sound = SoundId::HeroHurt;
-            break;
-        case GameplayEvent::HeroDeath:
-            sound = SoundId::Death;
-            break;
-        case GameplayEvent::EnemyHurt:
-            sound = SoundId::EnemyHurt;
-            break;
-        case GameplayEvent::Break:
-            sound = SoundId::Break;
-            break;
-        case GameplayEvent::Checkpoint:
-            sound = SoundId::Checkpoint;
-            break;
-        case GameplayEvent::Boulder:
-            sound = SoundId::Boulder;
-            break;
-        case GameplayEvent::Mine:
-            sound = SoundId::Mine;
-            break;
-        case GameplayEvent::Hooking:
-            sound = SoundId::Hooking;
-            break;
-        case GameplayEvent::HammerBlocked:
-            sound = SoundId::HammerBlocked;
-            break;
-        }
+        const auto sound = sound_for_gameplay_event(event);
         static_cast<void>(audio_.play(sound, now_ms));
     }
 }

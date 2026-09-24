@@ -48,8 +48,14 @@ bool WinMidiBackend::set_midi_voice(MidiVoice voice) {
     }
     auto renderer = std::make_unique<SoundFontMidiRenderer>(
         soundfont_paths_[voice_index(voice)]);
+    if (!renderer->ready()) {
+        // Keep the current voice and renderer intact.  A missing optional
+        // SoundFont must not be reported as a successful preference change
+        // while silently changing playback to the MCI fallback.
+        return false;
+    }
     stop();
-    renderer_ = renderer->ready() ? std::move(renderer) : nullptr;
+    renderer_ = std::move(renderer);
     pcm_cache_.clear();
     midi_voice_ = voice;
     return true;

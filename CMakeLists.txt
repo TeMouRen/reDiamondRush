@@ -119,6 +119,22 @@ add_executable(diamond_rush_audio_probe EXCLUDE_FROM_ALL
 
 target_include_directories(diamond_rush_audio_probe PRIVATE src third_party/tinysoundfont)
 
+add_executable(diamond_rush_win_midi_probe EXCLUDE_FROM_ALL
+  src/audio/soundfont_midi_renderer.cpp
+  src/core/resource_locator.cpp
+  src/skel/win/win_midi_backend.cpp
+  src/tools/win_midi_probe.cpp
+)
+
+target_include_directories(diamond_rush_win_midi_probe PRIVATE src third_party/tinysoundfont)
+target_compile_definitions(diamond_rush_win_midi_probe PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+)
+target_link_libraries(diamond_rush_win_midi_probe PRIVATE Winmm)
+
 add_executable(diamond_rush_text_catalog_probe EXCLUDE_FROM_ALL
   src/core/text_catalog.cpp
   src/core/resource_locator.cpp
@@ -134,6 +150,7 @@ set(diamond_rush_tool_targets
   diamond_rush_gameplay_probe
   diamond_rush_resource_locator_probe
   diamond_rush_audio_probe
+  diamond_rush_win_midi_probe
   diamond_rush_text_catalog_probe
 )
 foreach(tool_target IN LISTS diamond_rush_tool_targets)
@@ -163,6 +180,7 @@ endif()
 if(BUILD_TESTING)
   add_test(NAME diamond_rush_resource_locator COMMAND diamond_rush_resource_locator_probe)
   add_test(NAME diamond_rush_audio COMMAND diamond_rush_audio_probe)
+  add_test(NAME diamond_rush_win_midi COMMAND diamond_rush_win_midi_probe)
   add_test(NAME diamond_rush_text_catalog COMMAND diamond_rush_text_catalog_probe)
   add_test(NAME diamond_rush_assets COMMAND diamond_rush_asset_probe)
   set_tests_properties(diamond_rush_assets PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

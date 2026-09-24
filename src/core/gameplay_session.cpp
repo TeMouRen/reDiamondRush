@@ -6230,6 +6230,9 @@ void GameplaySession::begin_water_reflow_at(
         return;
     }
 
+    // i.lVoid()/cGame.method_433(SOUND_SFX_WATER) emits the water SFX at the
+    // moment a settled pool is reflowed into the newly opened cell.
+    pending_events_.push_back(GameplayEvent::Water);
     water_controller_.touch_x = static_cast<std::int16_t>(x);
     water_controller_.touch_y = static_cast<std::int16_t>(y);
     water_controller_.touch_direction = direction;

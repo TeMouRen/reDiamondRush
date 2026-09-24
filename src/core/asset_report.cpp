@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace dr {
 
@@ -56,6 +57,62 @@ void count_files(const std::filesystem::path& root, std::size_t& file_count, std
         ++file_count;
         total_bytes += entry.file_size(ec);
     }
+}
+
+struct TargetManifestSummary final {
+    std::size_t file_count = 0;
+    std::uint64_t total_bytes = 0;
+    std::uint64_t fingerprint = 14695981039346656037ull;
+};
+
+TargetManifestSummary target_manifest(const std::filesystem::path& root) {
+    constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+    TargetManifestSummary summary;
+    std::vector<std::pair<std::string, std::filesystem::path>> files;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root, ec)) {
+        if (ec) {
+            break;
+        }
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const auto relative = entry.path().lexically_relative(root).generic_string();
+        if (relative.rfind("soundfonts/", 0) == 0) {
+            continue;
+        }
+        files.emplace_back(relative, entry.path());
+    }
+    std::sort(files.begin(), files.end(), [](const auto& left, const auto& right) {
+        return left.first < right.first;
+    });
+
+    const auto mix = [&](std::uint8_t byte) {
+        summary.fingerprint ^= byte;
+        summary.fingerprint *= kFnvPrime;
+    };
+    for (const auto& [relative, path] : files) {
+        for (const auto byte : relative) {
+            mix(static_cast<std::uint8_t>(byte));
+        }
+        mix(0);
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) {
+            continue;
+        }
+        std::array<char, 8192> buffer{};
+        while (stream) {
+            stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const auto count = stream.gcount();
+            for (std::streamsize index = 0; index < count; ++index) {
+                mix(static_cast<std::uint8_t>(buffer[static_cast<std::size_t>(index)]));
+            }
+            summary.total_bytes += static_cast<std::uint64_t>(count);
+        }
+        mix(0);
+    }
+    summary.file_count = files.size();
+    return summary;
 }
 
 std::optional<LanguagePackSummary> parse_language_pack(
@@ -315,6 +372,24 @@ AssetReport inspect_assets(const std::filesystem::path& resource_root) {
     report.found = true;
     report.root = resource_root;
     count_files(report.root, report.file_count, report.total_bytes);
+    const auto manifest = target_manifest(report.root);
+    report.target_manifest_file_count = manifest.file_count;
+    report.target_manifest_bytes = manifest.total_bytes;
+    report.target_manifest_fingerprint = manifest.fingerprint;
+    constexpr std::size_t kTargetFileCount = 50;
+    constexpr std::uint64_t kTargetBytes = 654840;
+    constexpr std::uint64_t kTargetFingerprint = 0xC1A99F72A45EF960ull;
+    report.target_manifest_valid =
+        manifest.file_count == kTargetFileCount &&
+        manifest.total_bytes == kTargetBytes &&
+        manifest.fingerprint == kTargetFingerprint;
+    if (!report.target_manifest_valid) {
+        report.errors.push_back(
+            "resource manifest mismatch: expected target JAR file set (50 files, "
+            "654840 bytes, fingerprint C1A99F72A45EF960)");
+        report.found = false;
+        return report;
+    }
 
     const auto mc_path = report.root / "mc";
     if (std::error_code ec; std::filesystem::exists(mc_path, ec)) {

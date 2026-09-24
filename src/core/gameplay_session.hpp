@@ -49,6 +49,7 @@ enum class GameplayEvent : std::uint8_t {
     Mine,
     Hooking,
     HammerBlocked,
+    Water,
 };
 
 enum class ObjectMotionPhase : std::uint8_t {

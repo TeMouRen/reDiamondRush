@@ -42,9 +42,13 @@ struct LanguagePackSummary {
 
 struct AssetReport {
     bool found = false;
+    bool target_manifest_valid = false;
     std::filesystem::path root;
     std::size_t file_count = 0;
     std::uint64_t total_bytes = 0;
+    std::size_t target_manifest_file_count = 0;
+    std::uint64_t target_manifest_bytes = 0;
+    std::uint64_t target_manifest_fingerprint = 0;
     std::size_t mc_size = 0;
     std::vector<std::string> errors;
     std::optional<LanguagePackSummary> language;
