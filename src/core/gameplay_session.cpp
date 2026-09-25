@@ -6541,14 +6541,6 @@ bool GameplaySession::step_water() {
         int total = 0;
         std::uint8_t pool_id = 0;
 
-        const auto finish = [&](int volume) {
-            if (pool_id != 0 && pool_id < water_flows_.size()) {
-                water_flows_[pool_id].volume_filled = static_cast<std::uint8_t>(
-                    std::clamp(volume, 0, 127));
-            }
-            return volume;
-        };
-
         for (std::size_t guard = 0; guard < level_.tile_count(); ++guard) {
             int crossed = 0;
             const auto crosses_supported_barrier = [&]() {
@@ -6572,7 +6564,7 @@ bool GameplaySession::step_water() {
                 x += direction;
             }
             if (!in_bounds(x, y)) {
-                return finish(total);
+                return total;
             }
 
             int offset = 0;
@@ -6583,7 +6575,7 @@ bool GameplaySession::step_water() {
                 if (pool_id == 0) {
                     pool_id = allocate_flow();
                     if (pool_id == 0) {
-                        return finish(total);
+                        return total;
                     }
                     auto& pool = water_flows_[pool_id];
                     pool.mode = 5;
@@ -6594,7 +6586,10 @@ bool GameplaySession::step_water() {
                     pool.pool_right_x = static_cast<std::uint16_t>(x);
                     pool.pool_y = static_cast<std::uint16_t>(y);
                     pool.fill_segment = 2;
-                    pool.source_slot = 0xff;
+                    // method_398() calls method_395(..., sourceSlot=0), then
+                    // changes the new pool to mode 5. It does not copy the
+                    // transferred width into the pool's volume field.
+                    pool.source_slot = 0;
                     water_flow_directions_[pool_id] = -1;
                     set_segment(
                         index(pool.x, pool.y),
@@ -6617,7 +6612,7 @@ bool GameplaySession::step_water() {
 
             const auto width = std::abs(offset);
             if (width == 0) {
-                return finish(total);
+                return total;
             }
             total += width;
             ++y;
@@ -6627,15 +6622,15 @@ bool GameplaySession::step_water() {
                        static_cast<std::uint16_t>(y))] == 0) {
                 x += direction;
                 if (crossed >= width || !in_bounds(x, y)) {
-                    return finish(total);
+                    return total;
                 }
                 ++crossed;
             }
             if (!in_bounds(x, y)) {
-                return finish(total);
+                return total;
             }
         }
-        return finish(total);
+        return total;
     };
 
     // Dispatcher mode 5 is i.u_void_int_int()/cGame.method_399(). It turns
