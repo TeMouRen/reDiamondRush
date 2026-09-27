@@ -6982,6 +6982,13 @@ bool GameplaySession::step_water() {
             if (flow_id == 0) {
                 continue;
             }
+            // i.a(IIBBBB)B with visual=7 calls c(x,y,segment) before the
+            // allocator writes the new mode-7 flow record. Keep that order
+            // explicit even though the structured slot is not packed yet.
+            const auto cleanup_tile = index(
+                static_cast<std::uint16_t>(start_x),
+                static_cast<std::uint16_t>(start_y));
+            clear_segment(cleanup_tile, start_segment);
             auto& cleanup = water_flows_[flow_id];
             cleanup.active = true;
             cleanup.mode = 7;
@@ -6991,9 +6998,6 @@ bool GameplaySession::step_water() {
             cleanup.direction = direction;
             cleanup.source_slot = 0xff;
             water_flow_directions_[flow_id] = direction;
-            // method_395(..., visual=7) clears the initial segment while
-            // assigning the cleanup flow slot.
-            clear_segment(index(cleanup.x, cleanup.y), cleanup.segment);
         }
         water_controller_.dispatcher_mode = 2;
     };
