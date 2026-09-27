@@ -7231,7 +7231,9 @@ bool GameplaySession::step_water() {
             }
             const auto target = index(
                 static_cast<std::uint16_t>(target_x), origin_y);
-            if (!can_flow_into(target)) {
+            if (water_lateral_result(
+                    level_.base_tiles[target],
+                    static_cast<std::int8_t>(dx)) == -2) {
                 return false;
             }
             flow.x = static_cast<std::uint16_t>(target_x);

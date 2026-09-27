@@ -19,6 +19,16 @@ namespace dr {
         base != 10 && base != 37 && base != 34 && base != 35;
 }
 
+// i.a(BIIBBBZ)B returns the caller's signed-byte lateral delta when the
+// target player-layer cell is open, and -2 before it writes any flow/cell
+// state when the target is blocked. Keep that sentinel separate from the
+// structured C++ bool used by the still-unmapped bq() support branch.
+[[nodiscard]] constexpr std::int8_t water_lateral_result(
+    std::uint8_t base,
+    std::int8_t delta) noexcept {
+    return water_base_is_flowable(base) ? delta : std::int8_t{-2};
+}
+
 [[nodiscard]] constexpr bool water_state_supports_pool(
     std::int32_t state) noexcept {
     return state != -1 && (state & 0x40) != 0;
