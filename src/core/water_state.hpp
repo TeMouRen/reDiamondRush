@@ -110,6 +110,22 @@ struct WaterSegmentDrawPlan final {
         (static_cast<std::uint32_t>(cell) >> shift) & mask);
 }
 
+// Target i.a(int,byte,byte)I reads one field from a 1-based packed a:[J]
+// flow record. Java long shifts use only the low six bits of the distance;
+// keep that behavior explicit while leaving the packed record unconnected to
+// the structured WaterFlowState lifecycle.
+[[nodiscard]] constexpr std::int32_t water_flow_record_field(
+    std::uint64_t packed,
+    std::uint8_t offset,
+    std::uint8_t width) noexcept {
+    const auto shift = static_cast<unsigned>(offset) & 63u;
+    const auto width_shift = static_cast<unsigned>(width) & 63u;
+    const auto mask = width_shift == 0u
+        ? std::uint64_t{0}
+        : (std::uint64_t{1} << width_shift) - 1u;
+    return static_cast<std::int32_t>((packed >> shift) & mask);
+}
+
 [[nodiscard]] constexpr std::int32_t water_write_segment_field(
     std::int32_t cell,
     std::uint8_t segment,
