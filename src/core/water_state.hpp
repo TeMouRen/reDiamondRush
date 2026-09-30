@@ -126,6 +126,28 @@ struct WaterSegmentDrawPlan final {
     return static_cast<std::int32_t>((packed >> shift) & mask);
 }
 
+// Target i.a(int,byte,byte,byte)V clears one packed a:[J] field with the
+// value returned by the reader, then ORs the sign-extended Java byte into the
+// same shift. Keep this helper pure: the target's 1-based slot lookup and
+// flow lifecycle are still separate from WaterFlowState.
+[[nodiscard]] constexpr std::uint64_t water_write_flow_record_field(
+    std::uint64_t packed,
+    std::int8_t value,
+    std::int8_t offset,
+    std::int8_t width) noexcept {
+    const auto shift = static_cast<unsigned>(
+        static_cast<std::uint8_t>(offset)) & 63u;
+    const auto previous_field = static_cast<std::uint64_t>(
+        static_cast<std::int64_t>(water_flow_record_field(
+            packed,
+            static_cast<std::uint8_t>(offset),
+            static_cast<std::uint8_t>(width))));
+    const auto previous_shifted = previous_field << shift;
+    const auto value_shifted = static_cast<std::uint64_t>(
+        static_cast<std::int64_t>(value)) << shift;
+    return (packed ^ previous_shifted) | value_shifted;
+}
+
 [[nodiscard]] constexpr std::int32_t water_write_segment_field(
     std::int32_t cell,
     std::uint8_t segment,
