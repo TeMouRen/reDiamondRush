@@ -148,6 +148,34 @@ struct WaterSegmentDrawPlan final {
     return (packed ^ previous_shifted) | value_shifted;
 }
 
+// Target i.a(byte,byte,byte,byte)V writes a b:[J] source record. Unlike the
+// a:[J] writer above, the target shifts the byte value as an int first and
+// widens that shifted int to long; retain the low-five-bit int shift and its
+// sign extension explicitly.
+[[nodiscard]] constexpr std::uint64_t water_write_source_record_field(
+    std::uint64_t packed,
+    std::int8_t value,
+    std::int8_t offset,
+    std::int8_t width) noexcept {
+    const auto long_shift = static_cast<unsigned>(
+        static_cast<std::uint8_t>(offset)) & 63u;
+    const auto previous_field = static_cast<std::uint64_t>(
+        static_cast<std::int64_t>(water_flow_record_field(
+            packed,
+            static_cast<std::uint8_t>(offset),
+            static_cast<std::uint8_t>(width))));
+    const auto previous_shifted = previous_field << long_shift;
+    const auto int_shift = static_cast<unsigned>(
+        static_cast<std::uint8_t>(offset)) & 31u;
+    const auto shifted_value_bits = static_cast<std::uint32_t>(
+        static_cast<std::int32_t>(value)) << int_shift;
+    const auto shifted_value = static_cast<std::uint64_t>(shifted_value_bits) |
+        ((shifted_value_bits & UINT32_C(0x80000000)) != 0
+            ? UINT64_C(0xffffffff00000000)
+            : UINT64_C(0));
+    return (packed ^ previous_shifted) | shifted_value;
+}
+
 [[nodiscard]] constexpr std::int32_t water_write_segment_field(
     std::int32_t cell,
     std::uint8_t segment,
