@@ -7033,7 +7033,10 @@ bool GameplaySession::step_water() {
         return changed;
     }
 
-    for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
+    // DiamondRushSource/i.java:16067-16078 scans dispatcher slots 1..15.
+    // High slots may not fit the packed 3-bit cell id, but their mode-3
+    // records still have to be retired by the structured dispatcher.
+    for (std::uint8_t id = 1; id < water_flows_.size(); ++id) {
         auto& flow = water_flows_[id];
         if (flow.active && flow.mode == 3) {
             clear_visual6_for_flow(id);
