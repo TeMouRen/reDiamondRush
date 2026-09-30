@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace dr {
@@ -124,6 +125,22 @@ struct WaterSegmentDrawPlan final {
         ? std::uint64_t{0}
         : (std::uint64_t{1} << width_shift) - 1u;
     return static_cast<std::int32_t>((packed >> shift) & mask);
+}
+
+// Target i.b(int,int) scans the independent b:[J] source table in slot order
+// and returns the first record whose packed x/y fields match. Keep the fixed
+// 15-slot table explicit while leaving source-record ownership unmapped.
+[[nodiscard]] constexpr std::int8_t water_find_source_record(
+    const std::array<std::uint64_t, 15>& records,
+    std::int32_t x,
+    std::int32_t y) noexcept {
+    for (std::size_t index = 0; index < records.size(); ++index) {
+        if (water_flow_record_field(records[index], 13, 7) == x &&
+            water_flow_record_field(records[index], 20, 7) == y) {
+            return static_cast<std::int8_t>(index);
+        }
+    }
+    return static_cast<std::int8_t>(-1);
 }
 
 // Target i.a(int,byte,byte,byte)V clears one packed a:[J] field with the
