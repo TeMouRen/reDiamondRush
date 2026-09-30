@@ -143,6 +143,17 @@ struct WaterSegmentDrawPlan final {
     return static_cast<std::int8_t>(-1);
 }
 
+// Target i.f(byte) clears exactly one 1-based a:[J] flow slot. Returning the
+// updated fixed table keeps the mutation pure and makes neighboring slots
+// observable in tests; valid Java callers provide slot values 1..15.
+[[nodiscard]] constexpr std::array<std::uint64_t, 15>
+water_clear_flow_record_slot(
+    std::array<std::uint64_t, 15> records,
+    std::uint8_t slot) noexcept {
+    records[static_cast<std::size_t>(slot) - 1u] = 0;
+    return records;
+}
+
 // Target i.a(int,byte,byte,byte)V clears one packed a:[J] field with the
 // value returned by the reader, then ORs the sign-extended Java byte into the
 // same shift. Keep this helper pure: the target's 1-based slot lookup and
