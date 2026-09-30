@@ -415,7 +415,9 @@ private:
     [[nodiscard]] bool step_angkor_boss();
     [[nodiscard]] bool boss_hits_player() const noexcept;
     void trigger_angkor_level5_line(std::size_t tile);
-    void clear_angkor_level5_line(std::size_t tile);
+    void clear_connected_trigger_group(
+        std::size_t tile,
+        std::uint8_t trigger_code);
     [[nodiscard]] bool step_breakable_objects(
         std::uint16_t min_x,
         std::uint16_t max_x,

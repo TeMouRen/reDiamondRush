@@ -2297,20 +2297,23 @@ bool GameplaySession::step_angkor_boss() {
         boss.auxiliary_active;
 }
 
-void GameplaySession::clear_angkor_level5_line(std::size_t tile) {
+void GameplaySession::clear_connected_trigger_group(
+    std::size_t tile,
+    std::uint8_t trigger_code) {
     if (tile >= level_.tile_count() ||
-        (level_.trigger_tiles[tile] & 0xff) != 1) {
+        (level_.trigger_tiles[tile] & 0xff) != trigger_code) {
         return;
     }
 
-    // cGame.method_287() clears one orthogonally connected trigger-1 group,
-    // not every trigger-1 tile in the level.
+    // Java b(int,int,byte) recursively clears one orthogonally connected
+    // foreground group. The explicit stack keeps the same visitation set
+    // while preserving C++ bounds safety at the map edge.
     std::vector<std::size_t> pending{tile};
     while (!pending.empty()) {
         const auto current = pending.back();
         pending.pop_back();
         if (current >= level_.tile_count() ||
-            (level_.trigger_tiles[current] & 0xff) != 1) {
+            (level_.trigger_tiles[current] & 0xff) != trigger_code) {
             continue;
         }
         level_.trigger_tiles[current] = -1;
@@ -2336,7 +2339,7 @@ void GameplaySession::trigger_angkor_level5_line(std::size_t tile) {
     }
     angkor_level5_flash_ticks_ = 120;
     ++angkor_level5_stage_;
-    clear_angkor_level5_line(tile);
+    clear_connected_trigger_group(tile, 1);
 }
 
 bool GameplaySession::step_angkor_level5() {
