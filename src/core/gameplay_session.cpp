@@ -5911,6 +5911,8 @@ void GameplaySession::reset_ice_beam_from_emitter(
     const auto lower_state = level_.state_tiles[lower];
     int beam_x = x;
     switch (lower_state & 7) {
+    // aiVoid()/aP() selects x-1 for low-nibble state 2; the shared source
+    // branch applies the decrement after loading the current x.
     case 2: --beam_x; break;
     case 4: ++beam_x; break;
     default: beam_x += (lower_state & 16) == 0 ? 1 : -1; break;
@@ -5920,8 +5922,7 @@ void GameplaySession::reset_ice_beam_from_emitter(
         return;
     }
     const auto target = index(static_cast<std::uint16_t>(beam_x), y);
-    if (level_.base_tiles[target] != kEmpty &&
-        frozen_appearance(level_.base_tiles[target]) < 0) {
+    if (level_.base_tiles[target] != kEmpty) {
         ice_beams_[emitter] = {};
         return;
     }
