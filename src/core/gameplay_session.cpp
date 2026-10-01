@@ -5367,7 +5367,11 @@ bool GameplaySession::step_pressure_switches() {
 }
 
 bool GameplaySession::step_color_switch() {
-    if (color_switch_direction_ == 0 || (world_ticks_ & 3u) != 0 ||
+    // DiamondRushSource advances the switch when ((aSInt >> 1) & 1) == 0.
+    // Align the first C++ world tick with that starting phase residue without
+    // treating world_ticks_ as a globally equivalent aSInt counter.
+    const auto source_tick = world_ticks_ == 0 ? 0u : world_ticks_ - 1u;
+    if (color_switch_direction_ == 0 || (source_tick & 2u) != 0 ||
         color_switch_advanced_tick_ == world_ticks_) {
         return false;
     }
