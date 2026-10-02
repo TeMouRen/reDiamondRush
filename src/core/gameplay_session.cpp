@@ -6613,6 +6613,18 @@ bool GameplaySession::step_water() {
         int total = 0;
         std::uint8_t pool_id = 0;
 
+        const auto finish = [&](int volume) {
+            if (pool_id != 0 && pool_id < water_flows_.size()) {
+                // i.java:16591-16592 writes the accumulated lower-run width
+                // into the newly allocated pool's field 7..13. In the
+                // structured state this is the filled-volume field; the old
+                // pool remains the source used for the subtraction below.
+                water_flows_[pool_id].volume_filled = static_cast<std::uint8_t>(
+                    std::clamp(volume, 0, 127));
+            }
+            return volume;
+        };
+
         for (std::size_t guard = 0; guard < level_.tile_count(); ++guard) {
             int crossed = 0;
             const auto crosses_supported_barrier = [&]() {
@@ -6636,7 +6648,7 @@ bool GameplaySession::step_water() {
                 x += direction;
             }
             if (!in_bounds(x, y)) {
-                return total;
+                return finish(total);
             }
 
             int offset = 0;
@@ -6659,8 +6671,8 @@ bool GameplaySession::step_water() {
                     pool.pool_y = static_cast<std::uint16_t>(y);
                     pool.fill_segment = 2;
                     // method_398() calls method_395(..., sourceSlot=0), then
-                    // changes the new pool to mode 5. It does not copy the
-                    // transferred width into the pool's volume field.
+                    // changes the new pool to mode 5. Its accumulated width
+                    // is written to field 7..13 when the scan completes.
                     pool.source_slot = 0;
                     water_flow_directions_[pool_id] = -1;
                     set_segment(
@@ -6674,9 +6686,10 @@ bool GameplaySession::step_water() {
                 auto state = water_segment_state(
                     level_.environment_tiles[tile], 2);
                 state.flow_id = pool_id;
-                // method_398() seeds the pool with visual 8 via method_395,
-                // then immediately overwrites every transferred segment with
-                // visual 0 through method_374, including the first cell.
+                // The structured adapter keeps transferred segments at visual
+                // 0. The main-source six-argument writer at i.java:16577
+                // proves only the flow-id write; visual inheritance remains
+                // the separate 5.52 TODO.
                 state.visual_state = 0;
                 set_segment(tile, 2, state);
                 offset += direction;
@@ -6684,7 +6697,7 @@ bool GameplaySession::step_water() {
 
             const auto width = std::abs(offset);
             if (width == 0) {
-                return total;
+                return finish(total);
             }
             total += width;
             ++y;
@@ -6694,15 +6707,15 @@ bool GameplaySession::step_water() {
                        static_cast<std::uint16_t>(y))] == 0) {
                 x += direction;
                 if (crossed >= width || !in_bounds(x, y)) {
-                    return total;
+                    return finish(total);
                 }
                 ++crossed;
             }
             if (!in_bounds(x, y)) {
-                return total;
+                return finish(total);
             }
         }
-        return total;
+        return finish(total);
     };
 
     // Dispatcher mode 5 is i.u_void_int_int()/cGame.method_399(). It turns
