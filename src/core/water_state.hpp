@@ -30,6 +30,29 @@ namespace dr {
     return water_base_is_flowable(base) ? delta : std::int8_t{-2};
 }
 
+// The direction-nonzero branch of i.a(III)Z evaluates one scan cell at a
+// time: an open cell below stops the basin scan as open, a blocked current
+// cell seals it, and an open current cell keeps the x -= direction loop alive.
+// Keep this tri-state separate from the caller's bounds adaptation and from
+// the unresolved direction-zero bytecode back-edge.
+enum class WaterBasinScanResult : std::uint8_t {
+    Continue,
+    Open,
+    Sealed,
+};
+
+[[nodiscard]] constexpr WaterBasinScanResult water_basin_scan_step(
+    bool below_open,
+    bool current_open) noexcept {
+    if (below_open) {
+        return WaterBasinScanResult::Open;
+    }
+    if (!current_open) {
+        return WaterBasinScanResult::Sealed;
+    }
+    return WaterBasinScanResult::Continue;
+}
+
 [[nodiscard]] constexpr bool water_state_supports_pool(
     std::int32_t state) noexcept {
     return state != -1 && (state & 0x40) != 0;

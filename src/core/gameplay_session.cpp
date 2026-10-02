@@ -6431,10 +6431,13 @@ bool GameplaySession::step_water() {
             if (!in_bounds(scan_x, flow.y)) {
                 return false;
             }
-            if (!blocked(scan_x, static_cast<int>(flow.y) + 1)) {
+            const auto scan_result = water_basin_scan_step(
+                !blocked(scan_x, static_cast<int>(flow.y) + 1),
+                !blocked(scan_x, flow.y));
+            if (scan_result == WaterBasinScanResult::Open) {
                 return false;
             }
-            if (blocked(scan_x, flow.y)) {
+            if (scan_result == WaterBasinScanResult::Sealed) {
                 return true;
             }
         }
@@ -6686,10 +6689,9 @@ bool GameplaySession::step_water() {
                 auto state = water_segment_state(
                     level_.environment_tiles[tile], 2);
                 state.flow_id = pool_id;
-                // The structured adapter keeps transferred segments at visual
-                // 0. The main-source six-argument writer at i.java:16577
-                // proves only the flow-id write; visual inheritance remains
-                // the separate 5.52 TODO.
+                // The structured adapter explicitly writes visual 0 here.
+                // Main source i.java:16577 writes only the flow-id field;
+                // visual inheritance remains the separate 5.52 TODO.
                 state.visual_state = 0;
                 set_segment(tile, 2, state);
                 offset += direction;
