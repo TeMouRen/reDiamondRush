@@ -7701,12 +7701,19 @@ bool GameplaySession::step_mines() {
                 level_.base_tiles[tile] = kEmpty;
                 level_.state_tiles[tile] = -1;
                 object_motions_[tile] = {};
+                // i.aV() calls kVoid(x,y) on the end frame before returning;
+                // wake the complete 3x3 neighborhood even though the source
+                // mine layer has already been cleared.
+                wake_object_physics_near(x, y);
                 changed = true;
                 continue;
             }
 
             if (elapsed == 1) {
                 pending_events_.push_back(GameplayEvent::Mine);
+                // The source plays the mine sound and immediately calls
+                // kVoid(x,y), which refreshes activity for all nine cells.
+                wake_object_physics_near(x, y);
             } else if (elapsed == kMineAnimationSteps / 2) {
                 for (int dy = -1; dy <= 1; ++dy) {
                     for (int dx = -1; dx <= 1; ++dx) {
@@ -7723,11 +7730,17 @@ bool GameplaySession::step_mines() {
                             level_.base_tiles[target] = 54;
                             level_.state_tiles[target] = 0;
                             object_motions_[target] = {};
+                            wake_object_physics_near(
+                                static_cast<std::uint16_t>(target_x),
+                                static_cast<std::uint16_t>(target_y));
                             break;
                         case 10:
                         case 30:
                         case 37:
                             level_.state_tiles[target] = 1;
+                            wake_object_physics_near(
+                                static_cast<std::uint16_t>(target_x),
+                                static_cast<std::uint16_t>(target_y));
                             break;
                         case 16:
                         case 19:
@@ -7750,6 +7763,9 @@ bool GameplaySession::step_mines() {
 
             state = elapsed;
             object_motions_[tile].progress = 24;
+            // aV() writes cByteArrArr[source] = 24 after every non-end
+            // branch, overriding the source cell's 48 written by kVoid.
+            object_activity_ticks_[tile] = kObjectActivityTicks;
             changed = true;
         }
     }
