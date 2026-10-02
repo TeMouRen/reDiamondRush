@@ -722,6 +722,7 @@ void GameplaySession::restore_checkpoint() {
     water_sources_ = checkpoint_water_sources_;
     water_controller_ = checkpoint_water_controller_;
     water_flow_directions_ = checkpoint_water_flow_directions_;
+    water_reflow_queue_ = checkpoint_water_reflow_queue_;
     diamond_gate_tile_ = checkpoint_diamond_gate_tile_;
     diamond_gate_remaining_ = checkpoint_diamond_gate_remaining_;
     color_switch_progress_ = checkpoint_color_switch_progress_;
@@ -1334,6 +1335,18 @@ std::uint64_t GameplaySession::state_fingerprint() const noexcept {
     }
     for (const auto direction : water_flow_directions_) {
         mix(static_cast<std::uint8_t>(direction));
+    }
+    const auto reflow_queue_size = static_cast<std::uint64_t>(
+        water_reflow_queue_.size());
+    for (std::size_t byte = 0; byte < sizeof(reflow_queue_size); ++byte) {
+        mix(static_cast<std::uint8_t>(reflow_queue_size >> (byte * 8u)));
+    }
+    for (const auto& request : water_reflow_queue_) {
+        mix(static_cast<std::uint8_t>(request.x));
+        mix(static_cast<std::uint8_t>(request.x >> 8));
+        mix(static_cast<std::uint8_t>(request.y));
+        mix(static_cast<std::uint8_t>(request.y >> 8));
+        mix(static_cast<std::uint8_t>(request.direction));
     }
     for (const auto& source : water_sources_) {
         mix(source.mode);
@@ -6241,6 +6254,46 @@ void GameplaySession::begin_water_reflow_at(
     // i.lVoid()/cGame.method_433(SOUND_SFX_WATER) emits the water SFX at the
     // moment a settled pool is reflowed into the newly opened cell.
     pending_events_.push_back(GameplayEvent::Water);
+    const auto current_touch_matches =
+        water_controller_.touch_x == static_cast<std::int16_t>(x) &&
+        water_controller_.touch_y == static_cast<std::int16_t>(y) &&
+        water_controller_.dispatcher_mode == 5;
+    const auto active_reflow_head_matches = std::any_of(
+        water_flows_.begin(),
+        water_flows_.end(),
+        [x, y](const WaterFlowState& flow) {
+            return flow.active && flow.mode == 6 && flow.x == x && flow.y == y;
+        });
+    if (current_touch_matches || active_reflow_head_matches) {
+        return;
+    }
+    const auto reflow_busy = water_controller_.dispatcher_mode == 5 ||
+        water_controller_.dispatcher_mode == 4 ||
+        water_controller_.dispatcher_mode == 1 ||
+        water_controller_.reflow_flow != 0 ||
+        water_controller_.pool_tick >= 0 ||
+        water_controller_.activate_sources ||
+        std::any_of(
+            water_flows_.begin(),
+            water_flows_.end(),
+            [](const WaterFlowState& flow) {
+                return flow.active &&
+                    (flow.mode == 1 || flow.mode == 2 || flow.mode == 3 ||
+                     flow.mode == 6 || flow.mode == 7);
+            });
+    if (reflow_busy || !water_reflow_queue_.empty()) {
+        const auto duplicate = std::find_if(
+            water_reflow_queue_.begin(),
+            water_reflow_queue_.end(),
+            [x, y](const WaterReflowRequest& request) {
+                return request.x == x && request.y == y;
+            });
+        if (duplicate == water_reflow_queue_.end()) {
+            water_reflow_queue_.push_back(
+                WaterReflowRequest{x, y, direction});
+        }
+        return;
+    }
     water_controller_.touch_x = static_cast<std::int16_t>(x);
     water_controller_.touch_y = static_cast<std::int16_t>(y);
     water_controller_.touch_direction = direction;
@@ -6899,6 +6952,108 @@ bool GameplaySession::step_water() {
     };
 
     bool changed = false;
+    bool queued_reflow_loaded = false;
+    auto queued_reflow_it = water_reflow_queue_.end();
+    bool retired_mode3_this_frame = false;
+
+    // A failed mode-5 start can return the dispatcher to idle while leaving
+    // a mode-3 record for the normal retirement scan. Retire that record here
+    // before the idle early return; defer queue ownership for one frame so a
+    // newly freed slot cannot be reused in the same dispatch.
+    if (water_controller_.dispatcher_mode == 3) {
+        for (std::uint8_t id = 1; id < water_flows_.size(); ++id) {
+            auto& flow = water_flows_[id];
+            if (!flow.active || flow.mode != 3) {
+                continue;
+            }
+            clear_visual6_for_flow(id);
+            flow = WaterFlowState{};
+            water_flow_directions_[id] = 0;
+            retired_mode3_this_frame = true;
+            changed = true;
+        }
+    }
+
+    // Java keeps one lVoid() touch coordinate, but the C++ object scan can
+    // open several water blockers in one pass. Retain later openings until
+    // the mode-1/2/4/5 controller lifecycle and mode-1/2/3/6/7 flow
+    // ownership have released the shared controller. Mode 3 is retired by
+    // the dispatcher scan below, so it must not be reused in this frame.
+    const auto has_cleanup_or_pool_flow = std::any_of(
+        water_flows_.begin(),
+        water_flows_.end(),
+        [](const WaterFlowState& flow) {
+            return flow.active &&
+                (flow.mode == 1 || flow.mode == 2 || flow.mode == 3 ||
+                 flow.mode == 6 || flow.mode == 7);
+        });
+    const auto reflow_busy = water_controller_.dispatcher_mode == 5 ||
+        water_controller_.dispatcher_mode == 4 ||
+        water_controller_.dispatcher_mode == 1 ||
+        water_controller_.reflow_flow != 0 ||
+        water_controller_.pool_tick >= 0 ||
+        has_cleanup_or_pool_flow;
+    if (!water_reflow_queue_.empty() && !reflow_busy &&
+        !retired_mode3_this_frame &&
+        !water_controller_.activate_sources) {
+        // The preceding reflow can move the neighbor that was selected when
+        // the request was queued. Re-read the current water surface before
+        // claiming the shared touch controller; requests with no source stay
+        // pending instead of being consumed as an invalid mode-5 start.
+        const auto detect_direction = [this](
+            std::uint16_t x,
+            std::uint16_t y) -> std::int8_t {
+            if (x == 0 || y == 0 || x + 1 >= level_.width) {
+                return 0;
+            }
+            const auto has_active_source = [this](
+                std::uint16_t neighbor_x,
+                std::uint16_t neighbor_y) {
+                const auto neighbor = index(neighbor_x, neighbor_y);
+                const auto source = water_segment_state(
+                    level_.environment_tiles[neighbor], 2);
+                return source.flow_id != 0 &&
+                    source.flow_id < water_flows_.size() &&
+                    water_flows_[source.flow_id].active;
+            };
+            if (level_.environment_tiles[index(
+                    static_cast<std::uint16_t>(x - 1), y)] != 0 &&
+                has_active_source(
+                    static_cast<std::uint16_t>(x - 1), y)) {
+                return -1;
+            }
+            if (level_.environment_tiles[index(
+                    static_cast<std::uint16_t>(x + 1), y)] != 0 &&
+                has_active_source(
+                    static_cast<std::uint16_t>(x + 1), y)) {
+                return 1;
+            }
+            if (level_.environment_tiles[index(
+                    x, static_cast<std::uint16_t>(y - 1))] != 0 &&
+                has_active_source(
+                    x, static_cast<std::uint16_t>(y - 1))) {
+                return 2;
+            }
+            return 0;
+        };
+        for (auto it = water_reflow_queue_.begin();
+             it != water_reflow_queue_.end();
+             ++it) {
+            const auto direction = detect_direction(it->x, it->y);
+            if (direction == 0) {
+                continue;
+            }
+            it->direction = direction;
+            queued_reflow_it = it;
+            water_controller_.touch_x = static_cast<std::int16_t>(it->x);
+            water_controller_.touch_y = static_cast<std::int16_t>(it->y);
+            water_controller_.touch_direction = direction;
+            water_controller_.dispatcher_mode = 5;
+            queued_reflow_loaded = true;
+            changed = true;
+            break;
+        }
+    }
 
     // cGame.method_236() consumes field_474 before method_381() scans flow
     // slots. Only one registered source is converted from base 38 to a live
@@ -7017,7 +7172,11 @@ bool GameplaySession::step_water() {
         changed = step_water_reflow() || changed;
     }
     if (water_controller_.dispatcher_mode == 5) {
-        changed = start_water_reflow() || changed;
+        const auto started = start_water_reflow();
+        if (started && queued_reflow_loaded) {
+            water_reflow_queue_.erase(queued_reflow_it);
+        }
+        changed = started || changed;
         return changed;
     }
     if (water_controller_.dispatcher_mode == 1) {
@@ -8682,6 +8841,7 @@ void GameplaySession::capture_checkpoint(bool emit_event) {
     checkpoint_water_sources_ = water_sources_;
     checkpoint_water_controller_ = water_controller_;
     checkpoint_water_flow_directions_ = water_flow_directions_;
+    checkpoint_water_reflow_queue_ = water_reflow_queue_;
     checkpoint_diamond_gate_tile_ = diamond_gate_tile_;
     checkpoint_diamond_gate_remaining_ = diamond_gate_remaining_;
     checkpoint_color_switch_progress_ = color_switch_progress_;

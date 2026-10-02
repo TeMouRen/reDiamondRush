@@ -147,6 +147,12 @@ struct WaterControllerState final {
     std::uint8_t source_count = 0;
 };
 
+struct WaterReflowRequest final {
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::int8_t direction = 0;
+};
+
 struct AngkorFlameState final {
     std::uint8_t animation_frame = 0;
     std::uint8_t reach = 0;
@@ -589,6 +595,7 @@ private:
     std::array<WaterSourceState, 15> water_sources_{};
     WaterControllerState water_controller_{};
     std::array<std::int8_t, 16> water_flow_directions_{};
+    std::vector<WaterReflowRequest> water_reflow_queue_;
     std::vector<GameplayEvent> pending_events_;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
@@ -611,6 +618,7 @@ private:
     std::array<WaterSourceState, 15> checkpoint_water_sources_{};
     WaterControllerState checkpoint_water_controller_{};
     std::array<std::int8_t, 16> checkpoint_water_flow_directions_{};
+    std::vector<WaterReflowRequest> checkpoint_water_reflow_queue_;
     std::optional<std::size_t> checkpoint_diamond_gate_tile_;
     std::size_t checkpoint_diamond_gate_remaining_ = 0;
     std::uint8_t checkpoint_color_switch_progress_ = 0;
