@@ -6678,10 +6678,13 @@ bool GameplaySession::step_water() {
                     // is written to field 7..13 when the scan completes.
                     pool.source_slot = 0;
                     water_flow_directions_[pool_id] = -1;
-                    set_segment(
-                        index(pool.x, pool.y),
-                        2,
-                        WaterSegmentState{pool_id, 8, 0});
+                    auto initial = water_segment_state(
+                        level_.environment_tiles[index(pool.x, pool.y)], 2);
+                    initial.flow_id = pool_id;
+                    initial.visual_state = 8;
+                    // i.java:16719-16743 writes flow-id then visual=8;
+                    // neither writer touches the phase bits.
+                    set_segment(index(pool.x, pool.y), 2, initial);
                 }
                 const auto tile = index(
                     static_cast<std::uint16_t>(x + offset),
@@ -6689,10 +6692,9 @@ bool GameplaySession::step_water() {
                 auto state = water_segment_state(
                     level_.environment_tiles[tile], 2);
                 state.flow_id = pool_id;
-                // The structured adapter explicitly writes visual 0 here.
-                // Main source i.java:16577 writes only the flow-id field;
-                // visual inheritance remains the separate 5.52 TODO.
-                state.visual_state = 0;
+                // Main source i.java:16577 calls the six-argument writer,
+                // whose i.java:15890-15897 bit update replaces only the
+                // segment-2 flow-id field. Preserve visual and phase bits.
                 set_segment(tile, 2, state);
                 offset += direction;
             }
