@@ -7750,6 +7750,16 @@ bool GameplaySession::step_mines() {
                                 static_cast<std::uint16_t>(target_y));
                             break;
                         case 10:
+                            // DiamondRushSource/i.java:13271 only falls
+                            // through from player-layer 10 when xByte == 3.
+                            // The source water dispatcher maps that idle value
+                            // to structured dispatcher mode 3; active flow,
+                            // pool, cleanup, and reflow modes leave the cell
+                            // state untouched.
+                            if (water_controller_.dispatcher_mode != 3) {
+                                break;
+                            }
+                            [[fallthrough]];
                         case 30:
                         case 37:
                             level_.state_tiles[target] = 1;
