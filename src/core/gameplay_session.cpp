@@ -5005,7 +5005,11 @@ bool GameplaySession::strike_tool_target() {
         changed = thaw_frozen_object(tile) || changed;
         break;
     case 10:
-        if (level_.state_tiles[tile] <= 0) {
+        // DiamondRushSource/i.java:aBoolean() only commits a player-layer 10
+        // break when xByte == 3.  The structured water controller represents
+        // that idle gate with dispatcher mode 3 and no pending pool/reflow
+        // cursor; active water phases must leave the web untouched.
+        if (water_action_gate_open() && level_.state_tiles[tile] <= 0) {
             level_.state_tiles[tile] = 1;
             object_activity_ticks_[tile] = kObjectActivityTicks;
             consumed = true;
@@ -5090,6 +5094,13 @@ bool GameplaySession::strike_tool_target() {
         }
     }
     return changed;
+}
+
+bool GameplaySession::water_action_gate_open() const noexcept {
+    return water_controller_.dispatcher_mode == 3 &&
+        water_controller_.reflow_flow == 0 &&
+        water_controller_.pool_tick < 0 &&
+        water_controller_.fill_tick < 0;
 }
 
 bool GameplaySession::strike_enemy(std::size_t tile) {

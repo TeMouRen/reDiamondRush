@@ -501,6 +501,7 @@ private:
     [[nodiscard]] bool step_chest();
     [[nodiscard]] bool step_action();
     [[nodiscard]] bool step_hook();
+    [[nodiscard]] bool water_action_gate_open() const noexcept;
     [[nodiscard]] bool strike_tool_target();
     [[nodiscard]] bool begin_tool_action(MoveDirection facing);
     [[nodiscard]] bool can_select_hook_target(
