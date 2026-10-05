@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/gameplay_events.hpp"
 #include "core/world_archive.hpp"
 #include "core/water_state.hpp"
 
@@ -14,6 +15,11 @@ namespace dr {
 
 class GameplaySessionTestAccess;
 class RuntimeTestAccess;
+class GameplayPlayerSystem;
+class GameplayObjectSystem;
+class GameplayWaterSystem;
+class GameplayInteractionSystem;
+class GameplaySaveSystem;
 
 enum class MoveDirection : std::uint8_t {
     Left,
@@ -31,25 +37,6 @@ enum class MoveResult : std::uint8_t {
     Restored,
     Completed,
     Died,
-};
-
-enum class GameplayEvent : std::uint8_t {
-    Switch,
-    Working,
-    Riddle,
-    DoorClose,
-    ChestSearch,
-    ChestOpen,
-    HeroHurt,
-    HeroDeath,
-    EnemyHurt,
-    Break,
-    Checkpoint,
-    Boulder,
-    Mine,
-    Hooking,
-    HammerBlocked,
-    Water,
 };
 
 enum class ObjectMotionPhase : std::uint8_t {
@@ -168,6 +155,34 @@ struct AngkorLevel5State final {
     std::uint16_t flash_ticks = 0;
 };
 
+// Stable read-only boundary for deterministic gameplay traces.  The full
+// mutable session stays private, while probes and future platform adapters
+// can compare the observable simulation state after every 20 Hz tick.
+struct GameplayFrameSnapshot final {
+    std::uint64_t world_ticks = 0;
+    std::uint64_t state_fingerprint = 0;
+    std::uint16_t player_x = 0;
+    std::uint16_t player_y = 0;
+    std::size_t diamonds_collected = 0;
+    std::size_t special_collectibles_collected = 0;
+    std::size_t pending_event_count = 0;
+    std::uint8_t health = 0;
+    std::uint8_t max_health = 0;
+    std::uint8_t lives = 0;
+    std::uint8_t gold_keys = 0;
+    std::uint8_t silver_keys = 0;
+    std::uint8_t player_motion_ticks = 0;
+    std::uint8_t action_ticks = 0;
+    std::uint8_t action_animation = 0;
+    bool completed = false;
+    bool dead = false;
+    bool entering = false;
+    bool exiting = false;
+    bool player_frozen = false;
+    bool actioning = false;
+    bool hooking = false;
+};
+
 // cGame.field_180..183 and the b0.f sprite instance used by world 0 level 8.
 // Keep this separate from ordinary map enemies: the original JAR dispatches
 // this encounter through method_278() instead of the regular object scan.
@@ -270,6 +285,11 @@ struct RetractableSpikeState final {
 class GameplaySession final {
     friend class GameplaySessionTestAccess;
     friend class RuntimeTestAccess;
+    friend class GameplayPlayerSystem;
+    friend class GameplayObjectSystem;
+    friend class GameplayWaterSystem;
+    friend class GameplayInteractionSystem;
+    friend class GameplaySaveSystem;
 
 public:
     static constexpr std::uint8_t kMaxHealth = 4;
@@ -379,9 +399,17 @@ public:
     [[nodiscard]] std::uint8_t combat_gate_message_ticks() const noexcept;
     [[nodiscard]] AngkorLevel5State angkor_level5_state() const noexcept;
     [[nodiscard]] AngkorBossState angkor_boss_state() const noexcept;
+    [[nodiscard]] GameplayFrameSnapshot snapshot() const noexcept;
     [[nodiscard]] std::uint64_t state_fingerprint() const noexcept;
 
 private:
+    // Tick orchestration is kept separate from the state and rules sections so
+    // later J2ME parity work can replace one phase without changing callers.
+    void begin_tick(std::uint64_t now_ms);
+    [[nodiscard]] std::optional<MoveResult> step_status_phase();
+    [[nodiscard]] MoveResult step_player_phase();
+    void advance_player_motion_after_world_step() noexcept;
+
     [[nodiscard]] std::size_t index(std::uint16_t x, std::uint16_t y) const noexcept;
     [[nodiscard]] bool in_bounds(int x, int y) const noexcept;
     [[nodiscard]] bool can_enter(int x, int y) const noexcept;
@@ -597,7 +625,7 @@ private:
     WaterControllerState water_controller_{};
     std::array<std::int8_t, 16> water_flow_directions_{};
     std::vector<WaterReflowRequest> water_reflow_queue_;
-    std::vector<GameplayEvent> pending_events_;
+    GameplayEventQueue pending_events_;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
     WorldLevel checkpoint_level_;

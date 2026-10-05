@@ -18,7 +18,12 @@ add_executable(diamond_rush_win WIN32
   src/audio/audio_system.cpp
   src/audio/soundfont_midi_renderer.cpp
   src/core/asset_report.cpp
+  src/core/gameplay_events.cpp
   src/core/gameplay_session.cpp
+  src/core/gameplay_snapshot.cpp
+  src/core/gameplay_systems.cpp
+  src/core/gameplay_tick.cpp
+  src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/runtime.cpp
   src/core/sprite_decoder.cpp
@@ -46,7 +51,12 @@ target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm
 
 add_executable(diamond_rush_asset_probe EXCLUDE_FROM_ALL
   src/core/asset_report.cpp
+  src/core/gameplay_events.cpp
   src/core/gameplay_session.cpp
+  src/core/gameplay_snapshot.cpp
+  src/core/gameplay_systems.cpp
+  src/core/gameplay_tick.cpp
+  src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/sprite_decoder.cpp
   src/core/text_catalog.cpp
@@ -71,7 +81,12 @@ target_include_directories(diamond_rush_asset_exporter PRIVATE src)
 add_executable(diamond_rush_runtime_probe EXCLUDE_FROM_ALL
   src/audio/audio_system.cpp
   src/core/asset_report.cpp
+  src/core/gameplay_events.cpp
   src/core/gameplay_session.cpp
+  src/core/gameplay_snapshot.cpp
+  src/core/gameplay_systems.cpp
+  src/core/gameplay_tick.cpp
+  src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/runtime.cpp
   src/core/sprite_decoder.cpp
@@ -88,7 +103,12 @@ target_include_directories(diamond_rush_runtime_probe PRIVATE src)
 
 add_executable(diamond_rush_gameplay_probe EXCLUDE_FROM_ALL
   src/core/asset_report.cpp
+  src/core/gameplay_events.cpp
   src/core/gameplay_session.cpp
+  src/core/gameplay_snapshot.cpp
+  src/core/gameplay_systems.cpp
+  src/core/gameplay_tick.cpp
+  src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/sprite_decoder.cpp
   src/core/text_catalog.cpp
