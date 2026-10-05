@@ -6093,37 +6093,6 @@ bool GameplaySession::step_ice_beams() {
 }
 
 
-bool GameplaySession::step_tibet_ice_traps() {
-    bool changed = false;
-    for (std::uint16_t y = 1; y < level_.height; ++y) {
-        for (std::uint16_t x = 0; x < level_.width; ++x) {
-            const auto tile = index(x, y);
-            if (level_.base_tiles[tile] != 36) {
-                continue;
-            }
-            const auto above = index(x, static_cast<std::uint16_t>(y - 1));
-            auto& state = level_.state_tiles[tile];
-            if (state == 0) {
-                if (level_.base_tiles[above] == 11) {
-                    state = 1;
-                    advance_combat_gate();
-                    changed = true;
-                }
-                continue;
-            }
-            if (player_x_ == x && player_y_ == y - 1) {
-                // cGame.method_318() uses the state64 damage path.
-                static_cast<void>(apply_burn_damage(1));
-                if (dead_) {
-                    return true;
-                }
-            }
-            changed = true;
-        }
-    }
-    return changed;
-}
-
 bool GameplaySession::step_falling_icicles() {
     constexpr std::int32_t kPhaseMask = 0x38;
     constexpr std::int32_t kWarningPhase = 1 << 3;

@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "core/gameplay_objects.hpp"
+
 namespace dr {
 
 class GameplaySession;
@@ -12,19 +14,6 @@ class GameplayPlayerSystem final {
 public:
     static std::optional<MoveResult> step_status(GameplaySession& session);
     static void advance_motion(GameplaySession& session) noexcept;
-};
-
-// These system entry points are the migration seams for the source domains.
-// They intentionally preserve the current session-owned state during the
-// first refactor; moving a rule body behind one seam cannot change tick order.
-class GameplayObjectSystem final {
-public:
-    static bool step_actor_phase(
-        GameplaySession& session,
-        std::uint16_t min_x,
-        std::uint16_t max_x,
-        std::uint16_t min_y,
-        std::uint16_t max_y);
 };
 
 class GameplayWaterSystem final {
