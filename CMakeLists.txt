@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.24)
 
 project(DiamondRushPort LANGUAGES CXX)
 
+option(DIAMOND_RUSH_BUILD_TOOLS
+  "Build probe/exporter executables and register their tests" OFF)
+option(BUILD_TESTING "Build CTest tests" OFF)
 include(CTest)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -49,6 +52,7 @@ target_compile_definitions(diamond_rush_win PRIVATE
 
 target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm)
 
+if(DIAMOND_RUSH_BUILD_TOOLS)
 add_executable(diamond_rush_asset_probe EXCLUDE_FROM_ALL
   src/core/asset_report.cpp
   src/core/gameplay_events.cpp
@@ -208,4 +212,5 @@ if(BUILD_TESTING)
   set_tests_properties(diamond_rush_runtime PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   add_test(NAME diamond_rush_gameplay COMMAND diamond_rush_gameplay_probe)
   set_tests_properties(diamond_rush_gameplay PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endif()
 endif()
