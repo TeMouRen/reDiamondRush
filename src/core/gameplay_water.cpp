@@ -44,10 +44,12 @@ void GameplaySession::begin_water_reflow_at(
     // i.lVoid()/cGame.method_433(SOUND_SFX_WATER) emits the water SFX at the
     // moment a settled pool is reflowed into the newly opened cell.
     pending_events_.push_back(GameplayEvent::Water);
+    const auto opening_tile = index(x, y);
     const auto current_touch_matches =
         water_controller_.touch_x == static_cast<std::int16_t>(x) &&
         water_controller_.touch_y == static_cast<std::int16_t>(y) &&
-        water_controller_.dispatcher_mode == 5;
+        level_.base_tiles[opening_tile] == kEmpty &&
+        level_.state_tiles[opening_tile] <= 0;
     const auto active_reflow_head_matches = std::any_of(
         water_flows_.begin(),
         water_flows_.end(),

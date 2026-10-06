@@ -4967,10 +4967,61 @@ bool GameplaySession::strike_tool_target() {
 }
 
 bool GameplaySession::water_action_gate_open() const noexcept {
-    return water_controller_.dispatcher_mode == 3 &&
-        water_controller_.reflow_flow == 0 &&
-        water_controller_.pool_tick < 0 &&
-        water_controller_.fill_tick < 0;
+    if (water_controller_.dispatcher_mode != 3 ||
+        water_controller_.reflow_flow != 0 ||
+        water_controller_.pool_tick >= 0 ||
+        water_controller_.fill_tick >= 0) {
+        return false;
+    }
+
+    const auto has_active_source = [this](
+                                      std::uint16_t x,
+                                      std::uint16_t y) noexcept {
+        if (x >= level_.width || y >= level_.height) {
+            return false;
+        }
+        const auto state = water_segment_state(
+            level_.environment_tiles[index(x, y)], 2);
+        return state.flow_id != 0 &&
+            state.flow_id < water_flows_.size() &&
+            water_flows_[state.flow_id].active;
+    };
+    const auto queued_reflow_is_actionable = [this, &has_active_source](
+                                                const WaterReflowRequest& request) {
+        if (request.x == 0 || request.y == 0 ||
+            request.x + 1 >= level_.width) {
+            return false;
+        }
+        // step_water() re-reads the neighbor when it takes a queued request;
+        // mirror that rule here so an orphaned request does not keep xByte
+        // effectively busy after its original source has disappeared.
+        return (request.x > 0 &&
+                has_active_source(
+                    static_cast<std::uint16_t>(request.x - 1), request.y)) ||
+            has_active_source(
+                static_cast<std::uint16_t>(request.x + 1), request.y) ||
+            (request.y > 0 &&
+             has_active_source(
+                 request.x, static_cast<std::uint16_t>(request.y - 1)));
+    };
+    if (std::any_of(
+            water_reflow_queue_.begin(),
+            water_reflow_queue_.end(),
+            queued_reflow_is_actionable)) {
+        return false;
+    }
+
+    // The reference xByte gate is idle only after all moving/cleanup slots have
+    // settled. The input action captures this result before its animation;
+    // these live-slot checks prevent mode 3 from exposing a transient gap.
+    return std::none_of(
+        water_flows_.begin(),
+        water_flows_.end(),
+        [](const WaterFlowState& flow) {
+            return flow.active &&
+                (flow.mode == 1 || flow.mode == 2 || flow.mode == 3 ||
+                 flow.mode == 6 || flow.mode == 7);
+        });
 }
 
 bool GameplaySession::strike_enemy(std::size_t tile) {
