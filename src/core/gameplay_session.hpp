@@ -737,6 +737,7 @@ private:
     ActionKind action_kind_ = ActionKind::None;
     bool action_active_ = false;
     bool action_hit_applied_ = false;
+    bool action_water_gate_open_ = false;
     std::uint8_t action_ticks_ = 0;
     std::uint8_t action_animation_ = 0;
     MoveDirection action_direction_ = MoveDirection::Right;

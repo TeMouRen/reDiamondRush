@@ -653,6 +653,7 @@ void GameplaySession::restore_checkpoint() {
     action_active_ = false;
     action_kind_ = ActionKind::None;
     action_hit_applied_ = false;
+    action_water_gate_open_ = false;
     action_ticks_ = 0;
     action_animation_ = 0;
     unlock_tile_.reset();
@@ -1514,6 +1515,7 @@ bool GameplaySession::try_unlock_adjacent_lock() {
         action_kind_ = ActionKind::Unlock;
         action_active_ = true;
         action_hit_applied_ = false;
+        action_water_gate_open_ = false;
         action_ticks_ = 0;
         action_direction_ = dx > 0 ? MoveDirection::Right : MoveDirection::Left;
         action_animation_ = dx > 0 ? 18u : 17u;
@@ -4141,6 +4143,7 @@ bool GameplaySession::step_action() {
             action_active_ = false;
             action_kind_ = ActionKind::None;
             action_hit_applied_ = false;
+            action_water_gate_open_ = false;
             action_ticks_ = 0;
             action_animation_ = 0;
             unlock_tile_.reset();
@@ -4165,6 +4168,7 @@ bool GameplaySession::step_action() {
         action_active_ = false;
         action_kind_ = ActionKind::None;
         action_hit_applied_ = false;
+        action_water_gate_open_ = false;
         action_ticks_ = 0;
         action_animation_ = 0;
     }
@@ -4350,6 +4354,10 @@ bool GameplaySession::begin_tool_action(MoveDirection facing) {
     action_kind_ = ActionKind::Strike;
     action_active_ = true;
     action_hit_applied_ = false;
+    // The handset accepts a base-10 water-web action on the input frame. The
+    // water dispatcher may advance during the strike animation, but that
+    // later phase must not retroactively cancel the already accepted hit.
+    action_water_gate_open_ = water_action_gate_open();
     action_ticks_ = 0;
     action_direction_ = move_direction(selected_direction);
     action_animation_ = action_direction_ == MoveDirection::Up ? 13u :
@@ -4438,6 +4446,7 @@ bool GameplaySession::begin_hook(MoveDirection direction) {
         action_kind_ = ActionKind::Hook;
         action_active_ = true;
         action_hit_applied_ = false;
+        action_water_gate_open_ = false;
         action_ticks_ = 0;
         action_direction_ = direction;
         action_animation_ = hook_action_animation(false);
@@ -4599,6 +4608,7 @@ bool GameplaySession::step_hook() {
     clear_hook_chain();
     action_active_ = false;
     action_kind_ = ActionKind::None;
+    action_water_gate_open_ = false;
     action_ticks_ = 0;
     action_animation_ = 0;
     hook_phase_ = HookPhase::None;
@@ -4723,6 +4733,7 @@ void GameplaySession::cancel_hook() {
     clear_hook_chain();
     action_active_ = false;
     action_kind_ = ActionKind::None;
+    action_water_gate_open_ = false;
     action_ticks_ = 0;
     action_animation_ = 0;
     hook_phase_ = HookPhase::None;
@@ -4859,18 +4870,22 @@ bool GameplaySession::strike_tool_target() {
         consumed = true;
         changed = thaw_frozen_object(tile) || changed;
         break;
-    case 10:
+    case 10: {
         // DiamondRushSource/i.java:aBoolean() only commits a player-layer 10
         // break when xByte == 3.  The structured water controller represents
         // that idle gate with dispatcher mode 3 and no pending pool/reflow
         // cursor; active water phases must leave the web untouched.
-        if (water_action_gate_open() && level_.state_tiles[tile] <= 0) {
+        const auto water_gate_open = action_active_
+            ? action_water_gate_open_
+            : water_action_gate_open();
+        if (water_gate_open && level_.state_tiles[tile] <= 0) {
             level_.state_tiles[tile] = 1;
             object_activity_ticks_[tile] = kObjectActivityTicks;
             consumed = true;
             changed = true;
         }
         break;
+    }
     case 16:
         consumed = true;
         blocked = true;

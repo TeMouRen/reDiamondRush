@@ -139,6 +139,37 @@ bool GameplaySession::step_water() {
             }
         }
     };
+    const auto clear_stale_visual6 = [&]() {
+        bool cleared = false;
+        for (std::uint16_t y = 0; y < level_.height; ++y) {
+            for (std::uint16_t x = 0; x < level_.width; ++x) {
+                const auto tile = index(x, y);
+                for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                    const auto state = water_segment_state(
+                        level_.environment_tiles[tile], segment);
+                    if (state.visual_state != 6) {
+                        continue;
+                    }
+                    if (state.flow_id == 0 ||
+                        state.flow_id >= water_flows_.size() ||
+                        !water_flows_[state.flow_id].active) {
+                        continue;
+                    }
+                    const auto& flow = water_flows_[state.flow_id];
+                    const auto current = flow.mode == 7 &&
+                        flow.x == x && flow.y == y && flow.segment == segment;
+                    if (!current) {
+                        clear_segment(tile, segment);
+                        cleared = true;
+                    }
+                }
+            }
+        }
+        return cleared;
+    };
+    const auto finish_step = [&](bool changed) {
+        return clear_stale_visual6() || changed;
+    };
     const auto allocate_flow = [&]() -> std::uint8_t {
         for (std::uint8_t id = 1; id < water_flows_.size() && id < 8; ++id) {
             if (!water_flows_[id].active) {
@@ -984,23 +1015,23 @@ bool GameplaySession::step_water() {
             water_reflow_queue_.erase(queued_reflow_it);
         }
         changed = started || changed;
-        return changed;
+        return finish_step(changed);
     }
     if (water_controller_.dispatcher_mode == 1) {
         // method_381() case 1 is an intentional one-frame gate. The source
         // head written above remains segment 0 until the next tick.
         water_controller_.dispatcher_mode = 2;
-        return changed;
+        return finish_step(changed);
     }
     if (water_controller_.dispatcher_mode == 4) {
         start_source_cleanup();
-        return true;
+        return finish_step(true);
     }
     // cGame.method_381() case 3/default is an idle dispatcher gate. The
     // preceding method_384() reflow block has already run when applicable,
     // but an idle mode must not advance any active flow slots.
     if (water_controller_.dispatcher_mode != 2) {
-        return changed;
+        return finish_step(changed);
     }
 
     // DiamondRushSource/i.java:16067-16078 scans dispatcher slots 1..15.
@@ -1296,7 +1327,7 @@ bool GameplaySession::step_water() {
             changed = true;
         }
     }
-    return changed;
+    return finish_step(changed);
 }
 void GameplaySession::initialize_water() {
     if (level_.environment_tiles.size() != level_.tile_count()) {

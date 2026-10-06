@@ -285,6 +285,12 @@ water_clear_flow_record_slot(
     if (state.flow_id == 0) {
         return {};
     }
+    // method_396() only draws visual-6 at the active mode-7 head. Cleanup
+    // advances retain the old packed flow id while moving the transient head;
+    // an id/coordinate mismatch is renderer-side residue, not a water trail.
+    if (state.visual_state == 6 && !current_flow_segment) {
+        return {};
+    }
 
     WaterSegmentDrawPlan plan;
     const auto phase_pixels = static_cast<int>(state.phase) * 8;

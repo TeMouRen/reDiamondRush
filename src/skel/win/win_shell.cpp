@@ -2657,6 +2657,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         : std::int8_t{0};
                     const bool current_flow_segment =
                         state.flow_id < frame.water_flows.size() &&
+                        frame.water_flows[state.flow_id].active &&
+                        frame.water_flows[state.flow_id].mode == 7 &&
                         frame.water_flows[state.flow_id].x == map_x &&
                         frame.water_flows[state.flow_id].y == map_y &&
                         frame.water_flows[state.flow_id].segment == segment;
