@@ -4354,10 +4354,12 @@ bool GameplaySession::begin_tool_action(MoveDirection facing) {
     action_kind_ = ActionKind::Strike;
     action_active_ = true;
     action_hit_applied_ = false;
-    // The handset accepts a base-10 water-web action on the input frame. The
-    // water dispatcher may advance during the strike animation, but that
-    // later phase must not retroactively cancel the already accepted hit.
-    action_water_gate_open_ = water_action_gate_open();
+    // The reference accepts the input while xByte is idle. A source
+    // activation can consume that idle pulse before the impact frame without
+    // starting a reflow; preserve that narrow hand-off window. Actual reflow
+    // cursors are checked again at impact below.
+    action_water_gate_open_ = water_action_gate_open() &&
+        water_controller_.activate_sources;
     action_ticks_ = 0;
     action_direction_ = move_direction(selected_direction);
     action_animation_ = action_direction_ == MoveDirection::Up ? 13u :
@@ -4875,9 +4877,18 @@ bool GameplaySession::strike_tool_target() {
         // break when xByte == 3.  The structured water controller represents
         // that idle gate with dispatcher mode 3 and no pending pool/reflow
         // cursor; active water phases must leave the web untouched.
-        const auto water_gate_open = action_active_
-            ? action_water_gate_open_
-            : water_action_gate_open();
+        // The reference checks xByte on the strike impact frame. Preserve an
+        // input accepted on the idle pulse only while the intervening water
+        // work is a source hand-off; once reflow/pool state exists, the hit is
+        // blocked by the live gate.
+        const auto reflow_started =
+            water_controller_.reflow_flow != 0 ||
+            water_controller_.pool_tick >= 0 ||
+            water_controller_.fill_tick >= 0 ||
+            water_controller_.dispatcher_mode == 4 ||
+            water_controller_.dispatcher_mode == 5;
+        const auto water_gate_open = water_action_gate_open() ||
+            (action_water_gate_open_ && !reflow_started);
         if (water_gate_open && level_.state_tiles[tile] <= 0) {
             level_.state_tiles[tile] = 1;
             object_activity_ticks_[tile] = kObjectActivityTicks;
