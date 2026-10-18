@@ -278,6 +278,7 @@ water_clear_flow_record_slot(
     std::uint8_t segment,
     std::int8_t direction,
     bool current_flow_segment,
+    bool current_mode7_cleanup_segment,
     std::uint64_t visual_tick,
     bool water_above,
     std::uint8_t splash_phase) noexcept {
@@ -288,7 +289,7 @@ water_clear_flow_record_slot(
     // method_396() only draws visual-6 at the active mode-7 head. Cleanup
     // advances retain the old packed flow id while moving the transient head;
     // an id/coordinate mismatch is renderer-side residue, not a water trail.
-    if (state.visual_state == 6 && !current_flow_segment) {
+    if (state.visual_state == 6 && !current_mode7_cleanup_segment) {
         return {};
     }
 
