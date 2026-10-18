@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "core/water_state.hpp"
+
 namespace dr {
 
 inline constexpr std::uint8_t kBasePlayerMaxHealth = 4;
@@ -27,6 +29,18 @@ inline constexpr std::uint8_t kMaxPlayerMaxHealth = 8;
         (animation >= 24 && animation <= 27);
 }
 
+[[nodiscard]] constexpr bool player_cell_has_swimmable_water_segment(
+    std::int32_t environment_cell) noexcept {
+    for (std::uint8_t segment = 0; segment < 3; ++segment) {
+        const auto state = water_segment_state(environment_cell, segment);
+        if (state.flow_id != 0 &&
+            (state.visual_state == 7 || state.visual_state == 8)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] constexpr bool player_action_animation_is_finite(
     std::uint8_t animation) noexcept {
     return (animation >= 13 && animation <= 18) ||
@@ -50,9 +64,7 @@ inline constexpr std::uint8_t kMaxPlayerMaxHealth = 8;
         return requested;
     }
 
-    const auto environment = static_cast<std::uint8_t>(
-        (static_cast<std::uint32_t>(environment_cell) >> 3u) & 0x0fu);
-    if ((environment == 7 || environment == 8) &&
+    if (player_cell_has_swimmable_water_segment(environment_cell) &&
         player_uses_environment_animation(requested)) {
         return static_cast<std::uint8_t>(35u + facing);
     }
