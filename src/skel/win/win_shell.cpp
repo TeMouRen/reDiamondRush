@@ -2305,14 +2305,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         frame_index,
                         base == 43 ? 1u : creature_palette);
                     if (index < frame.object_motions.size()) {
-                        const auto progress = static_cast<int>(
-                            frame.object_motions[index].progress);
-                        switch (direction) {
-                        case 1: object_offset_y += progress; break;
-                        case 2: object_offset_x -= progress; break;
-                        case 3: object_offset_y -= progress; break;
-                        case 4: object_offset_x += progress; break;
-                        default: break;
+                        const auto& motion = frame.object_motions[index];
+                        // Hook pulls already use the generic motion offset.
+                        if (motion.phase != dr::ObjectMotionPhase::PulledLeft &&
+                            motion.phase != dr::ObjectMotionPhase::PulledRight) {
+                            const auto progress = static_cast<int>(motion.progress);
+                            switch (direction) {
+                            case 1: object_offset_y += progress; break;
+                            case 2: object_offset_x -= progress; break;
+                            case 3: object_offset_y -= progress; break;
+                            case 4: object_offset_x += progress; break;
+                            default: break;
+                            }
                         }
                     }
                 }

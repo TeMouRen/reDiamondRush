@@ -4638,8 +4638,8 @@ void GameplaySession::contact_hook_target(std::size_t target) {
         state &= ~0x200;
     }
     hook_target_original_state_ = state;
-    level_.state_tiles[target] =
-        (state & ~7) | (hook_distance_ < 0 ? 4 : 2);
+    // Keep the contact frame's direction paired with its existing motion.
+    // The pull direction is installed together with the first tile transfer.
     pending_events_.push_back(GameplayEvent::Hooking);
 }
 
@@ -4675,7 +4675,7 @@ void GameplaySession::move_hook_target(int dx) {
         level_.state_tiles[destination] = -1;
         object_motions_[destination] = {};
     }
-    auto moved_state = level_.state_tiles[source];
+    auto moved_state = (hook_target_original_state_ & ~7) | (dx < 0 ? 4 : 2);
     if (moved_base == 48) {
         if ((moved_state & 8) == 0) {
             if (dx > 0) {
@@ -4763,6 +4763,7 @@ void GameplaySession::clear_hook_chain() {
 
 bool GameplaySession::is_hook_target(std::size_t tile) const noexcept {
     return action_active_ && action_kind_ == ActionKind::Hook &&
+        hook_phase_ == HookPhase::Pulling &&
         tile == index(hook_target_x_, hook_target_y_);
 }
 
