@@ -15,6 +15,11 @@ namespace dr {
 using namespace detail;
 
 void GameplaySession::normalize_loaded_level() {
+    const auto preserve_archive_chest_style =
+        (level_.world_index == 0 && level_.archive_level_index == 8) ||
+        (level_.world_index == 1 && level_.archive_level_index == 9) ||
+        (level_.world_index == 2 && level_.archive_level_index == 10);
+
     for (std::size_t tile = 0; tile < level_.tile_count(); ++tile) {
         auto& base = level_.base_tiles[tile];
         auto& state = level_.state_tiles[tile];
@@ -65,6 +70,28 @@ void GameplaySession::normalize_loaded_level() {
                     trigger = -1;
                 }
                 break;
+            }
+
+            if (code == 14 || code == 33) {
+                // cGame.method_296() first uses the blue chest marker for
+                // ordinary levels, then recolors reward-bearing chests red.
+                // Treasure levels retain their archive marker until the
+                // reward-specific override below.
+                auto chest_code = preserve_archive_chest_style ? code : 33;
+                switch (base) {
+                case 4:  // Gold key
+                case 6:  // Extra life
+                case 24:
+                case 26:
+                case 27:
+                case 40:
+                case 42:
+                    chest_code = 14;
+                    break;
+                default:
+                    break;
+                }
+                trigger = (trigger & ~0xff) | chest_code;
             }
         }
         switch (base) {

@@ -35,3 +35,12 @@ Thumbs.db
 /.omx/
 /build-review/
 /C?/
+
+# Keep local documentation and tooling out of the published repository.
+**/[dD][oO][cC][sS]/
+**/[tT][oO][oO][lL][sS]/
+*.[mM][dD]
+
+# Publish only the root Windows build script.
+*.ps1
+!/build-win.ps1
