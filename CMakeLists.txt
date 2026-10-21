@@ -21,12 +21,22 @@ add_executable(diamond_rush_win WIN32
   src/audio/audio_system.cpp
   src/audio/soundfont_midi_renderer.cpp
   src/core/asset_report.cpp
+  src/core/gameplay_boss.cpp
+  src/core/gameplay_chests.cpp
+  src/core/gameplay_checkpoint.cpp
+  src/core/gameplay_combat.cpp
+  src/core/gameplay_effects.cpp
+  src/core/gameplay_enemies.cpp
   src/core/gameplay_events.cpp
+  src/core/gameplay_level.cpp
+  src/core/gameplay_mechanisms.cpp
   src/core/gameplay_objects.cpp
+  src/core/gameplay_physics.cpp
+  src/core/gameplay_player.cpp
   src/core/gameplay_session.cpp
-  src/core/gameplay_snapshot.cpp
-  src/core/gameplay_systems.cpp
   src/core/gameplay_tick.cpp
+  src/core/gameplay_tools.cpp
+  src/core/gameplay_traps.cpp
   src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/runtime.cpp
@@ -36,6 +46,8 @@ add_executable(diamond_rush_win WIN32
   src/core/world_map.cpp
   src/input/input_state.cpp
   src/render/frame_state.cpp
+  src/render/win_game_renderer.cpp
+  src/render/win_renderer.cpp
   src/save/save_system.cpp
   src/skel/win/win_main.cpp
   src/skel/win/win_midi_backend.cpp

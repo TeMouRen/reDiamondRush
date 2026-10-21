@@ -13,12 +13,6 @@
 
 namespace dr {
 
-class GameplayPlayerSystem;
-class GameplayObjectSystem;
-class GameplayWaterSystem;
-class GameplayInteractionSystem;
-class GameplaySaveSystem;
-
 enum class MoveDirection : std::uint8_t {
     Left,
     Right,
@@ -254,12 +248,6 @@ struct RetractableSpikeState final {
 }
 
 class GameplaySession final {
-    friend class GameplayPlayerSystem;
-    friend class GameplayObjectSystem;
-    friend class GameplayWaterSystem;
-    friend class GameplayInteractionSystem;
-    friend class GameplaySaveSystem;
-
 public:
     static constexpr std::uint8_t kMaxHealth = 4;
     // o.f animation 11 lasts 9+3+7+4+4+2+2 fixed frames. Target i.aB()
@@ -409,6 +397,11 @@ private:
         int dy);
     [[nodiscard]] MoveResult step_transition();
     [[nodiscard]] bool settle_world();
+    [[nodiscard]] bool step_actor_phase(
+        std::uint16_t min_x,
+        std::uint16_t max_x,
+        std::uint16_t min_y,
+        std::uint16_t max_y);
     [[nodiscard]] bool is_angkor_level5() const noexcept;
     [[nodiscard]] bool step_angkor_level5();
     [[nodiscard]] bool is_angkor_boss() const noexcept;

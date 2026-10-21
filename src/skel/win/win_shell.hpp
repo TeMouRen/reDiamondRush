@@ -33,7 +33,6 @@ private:
     void paint();
     [[nodiscard]] bool handle_asset_browser_key(WPARAM key);
     void normalize_asset_browser_selection();
-    void paint_asset_browser(HDC hdc, const RECT& client);
     [[nodiscard]] std::wstring asset_browser_title() const;
 
     HINSTANCE instance_;

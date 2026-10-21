@@ -1,5 +1,4 @@
 #include "core/gameplay_session.hpp"
-#include "core/gameplay_systems.hpp"
 #include "core/player_animation_rules.hpp"
 
 namespace dr {
@@ -108,16 +107,16 @@ MoveResult GameplaySession::step_player_phase() {
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
-        GameplayPlayerSystem::advance_motion(*this);
+        advance_player_motion_after_world_step();
         const auto result =
-            GameplayInteractionSystem::step_combat_gate_cutscene(*this);
+            step_combat_gate_cutscene();
         return dead_ ? MoveResult::Died : result;
     }
     if (player_motion_ticks_ <= 6) {
         static_cast<void>(try_unlock_adjacent_lock());
     }
     if (action_active_) {
-        static_cast<void>(GameplayInteractionSystem::step_action(*this));
+        static_cast<void>(step_action());
         // cGame.method_263() is followed by method_304() in the same update,
         // including the frame that finishes the hook pull. Do not defer the
         // freshly transferred boulder's falling scan to the next tick.
@@ -125,10 +124,10 @@ MoveResult GameplaySession::step_player_phase() {
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
-        GameplayPlayerSystem::advance_motion(*this);
+        advance_player_motion_after_world_step();
         if (combat_gate_cutscene_phase_ != 0) {
             const auto result =
-                GameplayInteractionSystem::step_combat_gate_cutscene(*this);
+                step_combat_gate_cutscene();
             return dead_ ? MoveResult::Died : result;
         }
         return dead_ ? MoveResult::Died : MoveResult::Moved;
@@ -140,15 +139,15 @@ MoveResult GameplaySession::step_player_phase() {
         static_cast<void>(queue_closed_chest_at_player());
     }
     if (chest_tile_) {
-        const auto collected = GameplayInteractionSystem::step_chest(*this);
+        const auto collected = step_chest();
         static_cast<void>(settle_world());
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
-        GameplayPlayerSystem::advance_motion(*this);
+        advance_player_motion_after_world_step();
         if (combat_gate_cutscene_phase_ != 0) {
             const auto result =
-                GameplayInteractionSystem::step_combat_gate_cutscene(*this);
+                step_combat_gate_cutscene();
             return dead_ ? MoveResult::Died : result;
         }
         if (dead_) {
@@ -160,10 +159,10 @@ MoveResult GameplaySession::step_player_phase() {
     if (crush_timeout_returned_this_step_) {
         return dead_ ? MoveResult::Died : MoveResult::Moved;
     }
-    GameplayPlayerSystem::advance_motion(*this);
+    advance_player_motion_after_world_step();
     if (combat_gate_cutscene_phase_ != 0) {
         const auto result =
-            GameplayInteractionSystem::step_combat_gate_cutscene(*this);
+            step_combat_gate_cutscene();
         return dead_ ? MoveResult::Died : result;
     }
     return dead_ ? MoveResult::Died : MoveResult::Moved;

@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "core/gameplay_session.hpp"
-#include "core/gameplay_systems.hpp"
 #include "core/water_state.hpp"
 
 namespace dr {
@@ -1565,10 +1564,6 @@ void GameplaySession::initialize_water() {
             }
         }
     }
-}
-
-bool GameplayWaterSystem::step(GameplaySession& session) {
-    return session.step_water();
 }
 
 }  // namespace dr

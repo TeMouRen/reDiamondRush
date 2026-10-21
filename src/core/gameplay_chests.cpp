@@ -1,0 +1,271 @@
+#include "core/gameplay_session.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#include "core/chest_rules.hpp"
+#include "core/gameplay_session_detail.hpp"
+#include "core/player_animation_rules.hpp"
+
+namespace dr {
+using namespace detail;
+
+void GameplaySession::collect_falling_diamond(std::size_t source) {
+    const auto x = static_cast<std::uint16_t>(source % level_.width);
+    const auto y = static_cast<std::uint16_t>(source / level_.width);
+    level_.base_tiles[source] = kEmpty;
+    level_.state_tiles[source] = -1;
+    object_motions_[source] = {};
+    ++diamonds_collected_;
+    reduce_diamond_gate(1);
+    spawn_effect(GameplayEffectKind::Common, x, y, 3, kCommonEffectSteps);
+}
+
+bool GameplaySession::collect_at_player() {
+    return collect_reward(index(player_x_, player_y_), false);
+}
+
+bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
+    if (!from_chest && chest_is_locked(level_.trigger_tiles[tile])) {
+        return false;
+    }
+    const auto base = level_.base_tiles[tile];
+    switch (base) {
+    case kDiamond:
+    case kSpecialCollectible:
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+    case 24:
+    case 26:
+    case 27:
+    case 40:
+    case 41:
+    case 42:
+    case 51:
+    case 52:
+    case 53:
+        break;
+    default:
+        return false;
+    }
+    const auto x = static_cast<std::uint16_t>(tile % level_.width);
+    auto y = static_cast<std::uint16_t>(tile / level_.width);
+    if (from_chest && y > 0) {
+        --y;
+    }
+    const auto effective_base = static_cast<std::uint8_t>(
+        base == 6 && lives_ >= 99 ? 7u : base);
+    const auto effect_animation = effective_base == kDiamond || effective_base == 41 ? 3u :
+        effective_base == 4 ? 2u : effective_base == 5 ? 1u :
+        effective_base == 7 ? 4u : 0u;
+    level_.base_tiles[tile] = kEmpty;
+    if (base == kDiamond || base == 41) {
+        const auto amount = base == 41 && level_.state_tiles[tile] > 0
+            ? static_cast<std::size_t>(level_.state_tiles[tile])
+            : 1u;
+        diamonds_collected_ += amount;
+        reduce_diamond_gate(amount);
+    } else if (base == kSpecialCollectible) {
+        ++special_collectibles_collected_;
+        const auto marker_x = static_cast<std::uint8_t>(tile % level_.width);
+        const auto marker_y = static_cast<std::uint8_t>(tile / level_.width);
+        special_collectible_markers_.emplace_back(marker_x, marker_y);
+        processed_markers_.emplace_back(marker_x, marker_y);
+    } else if (base == 4) {
+        ++gold_keys_;
+    } else if (base == 5) {
+        ++silver_keys_;
+    } else if (base == 24) {
+        tool_state_ = std::max<std::uint8_t>(tool_state_, 1);
+    } else if (base == 27) {
+        tool_state_ = std::max<std::uint8_t>(tool_state_, 2);
+    } else if (base == 26) {
+        tool_state_ = std::max<std::uint8_t>(tool_state_, 8);
+    } else if (base == 40) {
+        diving_gear_ = true;
+    } else if (effective_base == 6) {
+        ++lives_;
+    } else if (effective_base == 7) {
+        health_ = max_health_;
+    }
+    if (base >= 51 && base <= 53) {
+        // cGame.method_321() resets frameCounter when a world treasure is
+        // collected; method_236() returns to the level result after tick 140.
+        treasure_completion_ticks_ = std::uint16_t{0};
+    }
+    if (from_chest && !chest_reward_reopens_on_level_entry(effective_base)) {
+        const auto coordinate = std::pair{
+            static_cast<std::uint8_t>(tile % level_.width),
+            static_cast<std::uint8_t>(tile / level_.width)};
+        if (std::find(processed_markers_.begin(), processed_markers_.end(), coordinate) ==
+            processed_markers_.end()) {
+            processed_markers_.push_back(coordinate);
+        }
+        if (chest_reward_removes_marker_immediately(effective_base) &&
+            std::find(
+                immediate_processed_markers_.begin(),
+                immediate_processed_markers_.end(),
+                coordinate) == immediate_processed_markers_.end()) {
+            immediate_processed_markers_.push_back(coordinate);
+        }
+        if (chest_reward_saves_immediately(effective_base) &&
+            std::find(
+                immediate_saved_markers_.begin(),
+                immediate_saved_markers_.end(),
+                coordinate) == immediate_saved_markers_.end()) {
+            immediate_saved_markers_.push_back(coordinate);
+        }
+    }
+    level_.state_tiles[tile] = -1;
+    spawn_effect(
+        GameplayEffectKind::Common,
+        x,
+        y,
+        static_cast<std::uint8_t>(effect_animation),
+        kCommonEffectSteps);
+    return true;
+}
+
+bool GameplaySession::queue_closed_chest_at_player() {
+    const auto tile = index(player_x_, player_y_);
+    const auto trigger = level_.trigger_tiles[tile];
+    const auto trigger_code = trigger & 0xff;
+    if ((trigger_code != 14 && trigger_code != 33) || (trigger >> 8) != 0) {
+        return false;
+    }
+    if (!chest_tile_) {
+        chest_tile_ = tile;
+        chest_ticks_ = 0;
+        chest_search_animation_ = 40;
+        chest_search_started_ = false;
+        chest_open_sound_played_ = false;
+        chest_reward_collected_ = false;
+        chest_displaying_reward_ = false;
+        chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
+    }
+    return true;
+}
+
+bool GameplaySession::step_chest() {
+    if (!chest_tile_) {
+        return false;
+    }
+    const auto tile = *chest_tile_;
+    const auto trigger_code = level_.trigger_tiles[tile] & 0xff;
+    if (tile != index(player_x_, player_y_) ||
+        (trigger_code != 14 && trigger_code != 33)) {
+        chest_tile_.reset();
+        chest_ticks_ = 0;
+        chest_search_animation_ = 40;
+        chest_search_started_ = false;
+        chest_open_sound_played_ = false;
+        chest_reward_collected_ = false;
+        chest_displaying_reward_ = false;
+        chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
+        return false;
+    }
+    if (player_motion_ticks_ > 0) {
+        return false;
+    }
+    if (!chest_search_started_) {
+        const auto quick_search = last_chest_search_end_ms_ &&
+            current_time_ms_ >= *last_chest_search_end_ms_ &&
+            current_time_ms_ - *last_chest_search_end_ms_ < kChestQuickWindowMs;
+        chest_search_animation_ = quick_search ? 48 : 40;
+        chest_search_started_ = true;
+        chest_ticks_ = 0;
+        level_.trigger_tiles[tile] = (1 << 8) | trigger_code;
+        pending_events_.push_back(GameplayEvent::ChestSearch);
+        return false;
+    }
+    if (!chest_displaying_reward_) {
+        ++chest_ticks_;
+        const auto frame = static_cast<std::int32_t>(
+            std::min<std::uint8_t>(3, 1 + chest_ticks_ / 5));
+        level_.trigger_tiles[tile] = (frame << 8) | trigger_code;
+
+        const auto quick_search = chest_search_animation_ == 48;
+        const auto open_sound_tick = quick_search
+            ? kChestQuickRewardTick
+            : kChestNormalOpenSoundTick;
+        const auto reward_tick = quick_search
+            ? kChestQuickRewardTick
+            : kChestNormalRewardTick;
+        const auto end_tick = quick_search
+            ? kChestQuickEndTick
+            : kChestNormalEndTick;
+        if (!chest_open_sound_played_ && chest_ticks_ >= open_sound_tick) {
+            chest_open_sound_played_ = true;
+            pending_events_.push_back(GameplayEvent::ChestOpen);
+        }
+        if (!chest_reward_collected_ && chest_ticks_ >= reward_tick) {
+            chest_reward_base_ = level_.base_tiles[tile];
+            chest_reward_amount_ = *chest_reward_base_ == 41 &&
+                    level_.state_tiles[tile] > 0
+                ? static_cast<std::uint16_t>(level_.state_tiles[tile])
+                : 0;
+            // cGame.method_321() enters the separate animation 47 only for
+            // tools, world items and the three saved special items. Keys,
+            // diamonds, health and lives are shown by the 40/48 chest
+            // animation itself and must not extend into animation 47.
+            const auto displays_reward = *chest_reward_base_ == 24 ||
+                *chest_reward_base_ == 26 || *chest_reward_base_ == 27 ||
+                *chest_reward_base_ == 40 || *chest_reward_base_ == 42 ||
+                (*chest_reward_base_ >= 51 && *chest_reward_base_ <= 53);
+            const auto collected = collect_reward(tile, true);
+            if (!collected) {
+                chest_tile_.reset();
+                chest_ticks_ = 0;
+                chest_search_started_ = false;
+                chest_open_sound_played_ = false;
+                chest_reward_base_.reset();
+                chest_reward_amount_ = 0;
+                return false;
+            }
+            chest_reward_collected_ = true;
+            if (displays_reward) {
+                chest_displaying_reward_ = true;
+                chest_ticks_ = 0;
+            }
+            return true;
+        }
+        if (chest_ticks_ < end_tick) {
+            return false;
+        }
+        last_chest_search_end_ms_ = current_time_ms_;
+        chest_tile_.reset();
+        chest_ticks_ = 0;
+        chest_search_animation_ = 40;
+        chest_search_started_ = false;
+        chest_open_sound_played_ = false;
+        chest_reward_collected_ = false;
+        chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
+        return false;
+    }
+    ++chest_ticks_;
+    if (chest_ticks_ < kChestDisplaySteps) {
+        return false;
+    }
+    chest_tile_.reset();
+    chest_ticks_ = 0;
+    last_chest_search_end_ms_ = current_time_ms_;
+    chest_search_animation_ = 40;
+    chest_search_started_ = false;
+    chest_open_sound_played_ = false;
+    chest_reward_collected_ = false;
+    chest_displaying_reward_ = false;
+    chest_reward_base_.reset();
+    chest_reward_amount_ = 0;
+    return false;
+}
+
+}  // namespace dr
