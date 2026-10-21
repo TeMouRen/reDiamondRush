@@ -492,6 +492,7 @@ private:
     [[nodiscard]] bool dig_at_player();
     [[nodiscard]] bool collect_at_player();
     [[nodiscard]] bool collect_reward(std::size_t tile, bool from_chest);
+    [[nodiscard]] bool queue_closed_chest_at_player();
     [[nodiscard]] bool step_chest();
     [[nodiscard]] bool step_action();
     [[nodiscard]] bool step_hook();

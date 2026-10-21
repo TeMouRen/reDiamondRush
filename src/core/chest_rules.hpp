@@ -58,8 +58,14 @@ enum class ChestRewardPersistence : std::uint8_t {
         ChestRewardPersistence::SavedImmediately;
 }
 
+[[nodiscard]] constexpr bool chest_is_locked(std::int32_t trigger) noexcept {
+    const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
+    return (trigger_code == 14 || trigger_code == 33) &&
+        (trigger >> 8) == 255;
+}
+
 // cGame.method_196() suppresses the base-2 special collectible while a chest
-// with trigger 14/33 is still in its closed/opening state (state <= 11).
+// with trigger 14/33 is locked or still in its closed/opening state.
 // This is deliberately narrower than hiding every object under a chest.
 [[nodiscard]] constexpr bool chest_hides_special_reward(
     std::uint8_t base,
@@ -67,7 +73,8 @@ enum class ChestRewardPersistence : std::uint8_t {
     const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);
     const auto chest_state = trigger >> 8;
     return base == 2 &&
-        (trigger_code == 14 || trigger_code == 33) && chest_state <= 11;
+        (trigger_code == 14 || trigger_code == 33) &&
+        (chest_state <= 11 || chest_is_locked(trigger));
 }
 
 } // namespace dr

@@ -1408,8 +1408,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         return;
                     }
                     const auto& animation = chest->animations.front();
-                    const auto encoded_frame = static_cast<std::size_t>(
-                        std::max(0, trigger >> 8));
+                    const auto encoded_frame = dr::chest_is_locked(trigger)
+                        ? std::size_t{0}
+                        : static_cast<std::size_t>(std::max(0, trigger >> 8));
                     const auto frame_index = std::min(
                         encoded_frame,
                         animation.frames.size() - 1);

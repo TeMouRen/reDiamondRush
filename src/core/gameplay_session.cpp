@@ -445,23 +445,7 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     static_cast<void>(dig_at_player());
     bool collected = false;
     const auto player_tile = index(player_x_, player_y_);
-    const auto player_trigger_value = level_.trigger_tiles[player_tile];
-    const auto player_trigger = player_trigger_value & 0xff;
-    const auto closed_chest = (player_trigger == 14 || player_trigger == 33) &&
-        (player_trigger_value >> 8) == 0;
-    if (closed_chest) {
-        if (!chest_tile_) {
-            chest_tile_ = player_tile;
-            chest_ticks_ = 0;
-            chest_search_animation_ = 40;
-            chest_search_started_ = false;
-            chest_open_sound_played_ = false;
-            chest_reward_collected_ = false;
-            chest_displaying_reward_ = false;
-            chest_reward_base_.reset();
-            chest_reward_amount_ = 0;
-        }
-    } else {
+    if (!queue_closed_chest_at_player()) {
         collected = GameplayInteractionSystem::collect_at_player(*this);
     }
     if (is_angkor_level5() &&
@@ -3910,6 +3894,9 @@ bool GameplaySession::collect_at_player() {
 }
 
 bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
+    if (!from_chest && chest_is_locked(level_.trigger_tiles[tile])) {
+        return false;
+    }
     const auto base = level_.base_tiles[tile];
     switch (base) {
     case kDiamond:
@@ -4009,6 +3996,27 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     return true;
 }
 
+bool GameplaySession::queue_closed_chest_at_player() {
+    const auto tile = index(player_x_, player_y_);
+    const auto trigger = level_.trigger_tiles[tile];
+    const auto trigger_code = trigger & 0xff;
+    if ((trigger_code != 14 && trigger_code != 33) || (trigger >> 8) != 0) {
+        return false;
+    }
+    if (!chest_tile_) {
+        chest_tile_ = tile;
+        chest_ticks_ = 0;
+        chest_search_animation_ = 40;
+        chest_search_started_ = false;
+        chest_open_sound_played_ = false;
+        chest_reward_collected_ = false;
+        chest_displaying_reward_ = false;
+        chest_reward_base_.reset();
+        chest_reward_amount_ = 0;
+    }
+    return true;
+}
+
 bool GameplaySession::step_chest() {
     if (!chest_tile_) {
         return false;
@@ -4077,7 +4085,6 @@ bool GameplaySession::step_chest() {
                 *chest_reward_base_ == 40 || *chest_reward_base_ == 42 ||
                 (*chest_reward_base_ >= 51 && *chest_reward_base_ <= 53);
             const auto collected = collect_reward(tile, true);
-            level_.trigger_tiles[tile] = (255 << 8) | trigger_code;
             if (!collected) {
                 chest_tile_.reset();
                 chest_ticks_ = 0;

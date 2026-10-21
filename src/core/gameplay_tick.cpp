@@ -133,6 +133,12 @@ MoveResult GameplaySession::step_player_phase() {
         }
         return dead_ ? MoveResult::Died : MoveResult::Moved;
     }
+    // method_342 checks the occupied chest every frame, including a combat
+    // chest unlocked while the player is already standing on it.
+    if (!chest_tile_ && !player_animation_gated_this_step_ &&
+        !treasure_completion_ticks_ && health_ > 0 && player_motion_ticks_ == 0) {
+        static_cast<void>(queue_closed_chest_at_player());
+    }
     if (chest_tile_) {
         const auto collected = GameplayInteractionSystem::step_chest(*this);
         static_cast<void>(settle_world());
