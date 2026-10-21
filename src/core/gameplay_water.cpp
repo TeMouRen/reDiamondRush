@@ -874,9 +874,8 @@ bool GameplaySession::step_water() {
                 static_cast<std::uint16_t>(next_y));
             auto next = water_segment_state(
                 level_.environment_tiles[next_tile], next_segment);
-            if (belongs_to_retained_pool(next)) {
-                continue;
-            }
+            // Keep the retained pool's owner and phase while its surface
+            // inherits the descending wave in this same reflow step.
             const auto keep_existing =
                 (next_y == water_controller_.pool_target_y && segment == 2)
                     ? next.visual_state == 0 || next.visual_state == 3
