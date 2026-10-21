@@ -1114,7 +1114,11 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
         sync_gameplay_frame();
         return true;
     }
+    const bool player_was_frozen = gameplay_->player_frozen();
     const auto result = gameplay_->move(direction);
+    if (!player_was_frozen) {
+        frame_.menu.player_facing = static_cast<std::uint8_t>(facing);
+    }
     gameplay_->mark_player_input_committed_after_world_step();
     if (result == MoveResult::Pushed) {
         set_player_animation(direction == MoveDirection::Right ? 8u : 9u);
