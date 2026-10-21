@@ -13,8 +13,6 @@
 
 namespace dr {
 
-class GameplaySessionTestAccess;
-class RuntimeTestAccess;
 class GameplayPlayerSystem;
 class GameplayObjectSystem;
 class GameplayWaterSystem;
@@ -128,6 +126,7 @@ struct WaterControllerState final {
     std::int8_t touch_direction = 0;
     std::uint8_t active_pool_flow = 0;
     std::uint8_t reflow_flow = 0;
+    std::uint8_t retained_pool_flow = 0;
     std::int16_t pool_target_y = 0;
     std::int32_t fill_tick = -1;
     std::uint8_t source_cursor = 0;
@@ -153,34 +152,6 @@ struct AngkorLevel5State final {
     std::uint16_t pillar_animation_tick = 0;
     std::uint8_t fire_animation = 2;
     std::uint16_t flash_ticks = 0;
-};
-
-// Stable read-only boundary for deterministic gameplay traces.  The full
-// mutable session stays private, while probes and future platform adapters
-// can compare the observable simulation state after every 20 Hz tick.
-struct GameplayFrameSnapshot final {
-    std::uint64_t world_ticks = 0;
-    std::uint64_t state_fingerprint = 0;
-    std::uint16_t player_x = 0;
-    std::uint16_t player_y = 0;
-    std::size_t diamonds_collected = 0;
-    std::size_t special_collectibles_collected = 0;
-    std::size_t pending_event_count = 0;
-    std::uint8_t health = 0;
-    std::uint8_t max_health = 0;
-    std::uint8_t lives = 0;
-    std::uint8_t gold_keys = 0;
-    std::uint8_t silver_keys = 0;
-    std::uint8_t player_motion_ticks = 0;
-    std::uint8_t action_ticks = 0;
-    std::uint8_t action_animation = 0;
-    bool completed = false;
-    bool dead = false;
-    bool entering = false;
-    bool exiting = false;
-    bool player_frozen = false;
-    bool actioning = false;
-    bool hooking = false;
 };
 
 // cGame.field_180..183 and the b0.f sprite instance used by world 0 level 8.
@@ -283,8 +254,6 @@ struct RetractableSpikeState final {
 }
 
 class GameplaySession final {
-    friend class GameplaySessionTestAccess;
-    friend class RuntimeTestAccess;
     friend class GameplayPlayerSystem;
     friend class GameplayObjectSystem;
     friend class GameplayWaterSystem;
@@ -399,9 +368,6 @@ public:
     [[nodiscard]] std::uint8_t combat_gate_message_ticks() const noexcept;
     [[nodiscard]] AngkorLevel5State angkor_level5_state() const noexcept;
     [[nodiscard]] AngkorBossState angkor_boss_state() const noexcept;
-    [[nodiscard]] GameplayFrameSnapshot snapshot() const noexcept;
-    [[nodiscard]] std::uint64_t state_fingerprint() const noexcept;
-
 private:
     // Tick orchestration is kept separate from the state and rules sections so
     // later J2ME parity work can replace one phase without changing callers.
@@ -737,7 +703,6 @@ private:
     ActionKind action_kind_ = ActionKind::None;
     bool action_active_ = false;
     bool action_hit_applied_ = false;
-    bool action_water_gate_open_ = false;
     std::uint8_t action_ticks_ = 0;
     std::uint8_t action_animation_ = 0;
     MoveDirection action_direction_ = MoveDirection::Right;

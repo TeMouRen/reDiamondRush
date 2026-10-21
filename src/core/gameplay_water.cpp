@@ -141,6 +141,27 @@ bool GameplaySession::step_water() {
             }
         }
     };
+    const auto clear_segments_for_flow = [&](std::uint8_t id) {
+        // This C++ cleanup removes outgoing ownership before its slot can be
+        // reused. Retained lower water must first acquire a separate pool
+        // owner, including its upper segments.
+        bool cleared = false;
+        for (std::uint16_t y = 0; y < level_.height; ++y) {
+            for (std::uint16_t x = 0; x < level_.width; ++x) {
+                const auto tile = index(x, y);
+                for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                    const auto state = water_segment_state(
+                        level_.environment_tiles[tile], segment);
+                    if (state.flow_id != id) {
+                        continue;
+                    }
+                    clear_segment(tile, segment);
+                    cleared = true;
+                }
+            }
+        }
+        return cleared;
+    };
     const auto clear_stale_visual6 = [&]() {
         bool cleared = false;
         for (std::uint16_t y = 0; y < level_.height; ++y) {
@@ -198,6 +219,41 @@ bool GameplaySession::step_water() {
             return nullptr;
         }
         return &water_sources_[flow.source_slot];
+    };
+
+    const auto settle_retained_pool = [&]() {
+        const auto id = water_controller_.retained_pool_flow;
+        if (id == 0 || id >= water_flows_.size() ||
+            !water_flows_[id].active || water_flows_[id].mode != 5) {
+            return;
+        }
+        // Ownership changes when the opening is made; appearance changes
+        // only once the descending surface reaches this retained water.
+        for (std::uint16_t y = 0; y < level_.height; ++y) {
+            for (std::uint16_t x = 0; x < level_.width; ++x) {
+                const auto tile = index(x, y);
+                for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                    auto state = water_segment_state(
+                        level_.environment_tiles[tile], segment);
+                    if (state.flow_id != id ||
+                        (state.visual_state != 7 && state.visual_state != 8)) {
+                        continue;
+                    }
+                    const auto above = segment > 0
+                        ? water_segment_state(level_.environment_tiles[tile],
+                              static_cast<std::uint8_t>(segment - 1))
+                        : y > 0
+                            ? water_segment_state(
+                                  level_.environment_tiles[tile - level_.width], 2)
+                            : WaterSegmentState{};
+                    state.visual_state = above.flow_id == id ? 8 : 7;
+                    state.phase = 0;
+                    set_segment(tile, segment, state);
+                }
+            }
+        }
+        water_flows_[id].direction = 0;
+        water_flow_directions_[id] = 0;
     };
 
     const auto begin_pool_fill = [&](std::uint8_t flow_id,
@@ -413,13 +469,13 @@ bool GameplaySession::step_water() {
         return true;
     };
 
-    // i.f_int_int_int()/cGame.method_398() detaches water already below a
-    // side opening into a stable pool before the remaining volume becomes a
-    // temporary source. This prevents the same water from being counted
-    // twice while the upper pool drains through the removed obstacle.
+    // Detach existing settled water below a side opening before converting
+    // the outgoing volume to a source. Keep every occupied segment together
+    // so cleanup, drawing and a later opening see the same retained pool.
     const auto transfer_lower_reflow_water = [&](int start_x,
                                                   int start_y,
-                                                  int direction) -> int {
+                                                  int direction,
+                                                  std::uint8_t old_flow_id) -> int {
         if (direction == 0) {
             return 0;
         }
@@ -430,12 +486,46 @@ bool GameplaySession::step_water() {
 
         const auto finish = [&](int volume) {
             if (pool_id != 0 && pool_id < water_flows_.size()) {
-                // i.java:16591-16592 writes the accumulated lower-run width
-                // into the newly allocated pool's field 7..13. In the
-                // structured state this is the filled-volume field; the old
-                // pool remains the source used for the subtraction below.
-                water_flows_[pool_id].volume_filled = static_cast<std::uint8_t>(
+                auto& pool = water_flows_[pool_id];
+                pool.volume_filled = static_cast<std::uint8_t>(
                     std::clamp(volume, 0, 127));
+                int top_band = static_cast<int>(level_.height) * 3;
+                int right = 0;
+                for (std::uint16_t row = 0; row < level_.height; ++row) {
+                    for (std::uint16_t column = 0; column < level_.width; ++column) {
+                        const auto tile = index(column, row);
+                        for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                            auto state = water_segment_state(
+                                level_.environment_tiles[tile], segment);
+                            if (state.flow_id != pool_id) {
+                                continue;
+                            }
+                            const auto band = static_cast<int>(row) * 3 + segment;
+                            if (band < top_band) {
+                                top_band = band;
+                                right = column;
+                            } else if (band == top_band) {
+                                right = std::max(right, static_cast<int>(column));
+                            }
+                        }
+                    }
+                }
+                // Reflow begins at the actual surface, including partial
+                // tiles, rather than always beginning at segment 2.
+                pool.pool_y = static_cast<std::uint16_t>(top_band / 3);
+                pool.fill_segment = static_cast<std::uint8_t>(top_band % 3);
+                pool.pool_right_x = static_cast<std::uint16_t>(right);
+                pool.x = pool.pool_right_x;
+                pool.y = pool.pool_y;
+                pool.segment = pool.fill_segment;
+                int width = 0;
+                while (right - width >= 0 && width < 31 &&
+                       water_segment_state(level_.environment_tiles[index(
+                           static_cast<std::uint16_t>(right - width), pool.pool_y)],
+                           pool.fill_segment).flow_id == pool_id) {
+                    ++width;
+                }
+                pool.run_width = static_cast<std::uint8_t>(width);
             }
             return volume;
         };
@@ -467,47 +557,40 @@ bool GameplaySession::step_water() {
             }
 
             int offset = 0;
+            int moved_tiles = 0;
             while (in_bounds(x + offset, y) &&
                    can_flow_into(index(
                        static_cast<std::uint16_t>(x + offset),
                        static_cast<std::uint16_t>(y)))) {
-                if (pool_id == 0) {
-                    pool_id = allocate_flow();
-                    if (pool_id == 0) {
-                        return total;
-                    }
-                    auto& pool = water_flows_[pool_id];
-                    pool.mode = 5;
-                    pool.x = static_cast<std::uint16_t>(x);
-                    pool.y = static_cast<std::uint16_t>(y);
-                    pool.segment = 2;
-                    pool.direction = -1;
-                    pool.pool_right_x = static_cast<std::uint16_t>(x);
-                    pool.pool_y = static_cast<std::uint16_t>(y);
-                    pool.fill_segment = 2;
-                    // method_398() calls method_395(..., sourceSlot=0), then
-                    // changes the new pool to mode 5. Its accumulated width
-                    // is written to field 7..13 when the scan completes.
-                    pool.source_slot = 0;
-                    water_flow_directions_[pool_id] = -1;
-                    auto initial = water_segment_state(
-                        level_.environment_tiles[index(pool.x, pool.y)], 2);
-                    initial.flow_id = pool_id;
-                    initial.visual_state = 8;
-                    // i.java:16719-16743 writes flow-id then visual=8;
-                    // neither writer touches the phase bits.
-                    set_segment(index(pool.x, pool.y), 2, initial);
-                }
                 const auto tile = index(
                     static_cast<std::uint16_t>(x + offset),
                     static_cast<std::uint16_t>(y));
-                auto state = water_segment_state(
-                    level_.environment_tiles[tile], 2);
-                state.flow_id = pool_id;
-                // Main source i.java:16577 calls the six-argument writer,
-                // whose i.java:15890-15897 bit update replaces only the
-                // segment-2 flow-id field. Preserve visual and phase bits.
-                set_segment(tile, 2, state);
+                bool moved_tile = false;
+                for (std::uint8_t segment = 0; segment < 3; ++segment) {
+                    auto state = water_segment_state(
+                        level_.environment_tiles[tile], segment);
+                    if (state.flow_id != old_flow_id ||
+                        (state.visual_state != 7 && state.visual_state != 8)) {
+                        continue;
+                    }
+                    if (pool_id == 0) {
+                        pool_id = allocate_flow();
+                        if (pool_id == 0) {
+                            return finish(total);
+                        }
+                        auto& pool = water_flows_[pool_id];
+                        pool.mode = 5;
+                        pool.direction = water_flows_[old_flow_id].direction;
+                        pool.source_slot = 0;
+                        water_flow_directions_[pool_id] =
+                            water_flow_directions_[old_flow_id];
+                        water_controller_.retained_pool_flow = pool_id;
+                    }
+                    state.flow_id = pool_id;
+                    set_segment(tile, segment, state);
+                    moved_tile = true;
+                }
+                moved_tiles += moved_tile ? 1 : 0;
                 offset += direction;
             }
 
@@ -515,7 +598,8 @@ bool GameplaySession::step_water() {
             if (width == 0) {
                 return finish(total);
             }
-            total += width;
+            // Source volume uses tile units, even for a partially filled tile.
+            total += moved_tiles;
             ++y;
             while (in_bounds(x, y) &&
                    level_.environment_tiles[index(
@@ -538,6 +622,7 @@ bool GameplaySession::step_water() {
     // the settled pool volume next to a newly empty tile into a temporary
     // source and emits the mode-6 head that enters that opening.
     const auto start_water_reflow = [&]() -> bool {
+        water_controller_.retained_pool_flow = 0;
         const auto touch_x = static_cast<int>(water_controller_.touch_x);
         const auto touch_y = static_cast<int>(water_controller_.touch_y);
         const auto detected_direction = water_controller_.touch_direction;
@@ -585,7 +670,7 @@ bool GameplaySession::step_water() {
             source_y = touch_y;
             target_y = touch_y + 1;
             moved_volume = transfer_lower_reflow_water(
-                source_x, target_y, detected_direction);
+                source_x, target_y, detected_direction, old_flow_id);
             source_direction = detected_direction < 0 ? 1u : 2u;
         }
         old_flow.direction = old_direction;
@@ -595,6 +680,7 @@ bool GameplaySession::step_water() {
         if (source_slot >= water_sources_.size()) {
             water_controller_.dispatcher_mode = 3;
             water_controller_.touch_direction = 0;
+            water_controller_.retained_pool_flow = 0;
             return false;
         }
         const auto amount = static_cast<std::uint8_t>(std::clamp(
@@ -612,6 +698,7 @@ bool GameplaySession::step_water() {
             water_sources_[source_slot] = WaterSourceState{};
             water_controller_.dispatcher_mode = 3;
             water_controller_.touch_direction = 0;
+            water_controller_.retained_pool_flow = 0;
             return false;
         }
 
@@ -664,11 +751,13 @@ bool GameplaySession::step_water() {
         const auto flow_id = water_controller_.reflow_flow;
         if (flow_id == 0 || flow_id >= water_flows_.size()) {
             water_controller_.pool_tick = -1;
+            water_controller_.retained_pool_flow = 0;
             return false;
         }
         auto& flow = water_flows_[flow_id];
         if (!flow.active || flow.pool_y >= level_.height) {
             water_controller_.pool_tick = -1;
+            water_controller_.retained_pool_flow = 0;
             return false;
         }
 
@@ -734,6 +823,9 @@ bool GameplaySession::step_water() {
         if (flow.pool_y == water_controller_.pool_target_y) {
             water_controller_.pool_tick = -1;
             water_controller_.fill_tick = -1;
+            clear_segments_for_flow(flow_id);
+            settle_retained_pool();
+            water_controller_.retained_pool_flow = 0;
             flow = WaterFlowState{};
             water_flow_directions_[flow_id] = 0;
             water_controller_.reflow_flow = 0;
@@ -748,6 +840,12 @@ bool GameplaySession::step_water() {
         }
         water_controller_.pool_tick = 0;
         const auto segment = flow.fill_segment;
+        const auto belongs_to_retained_pool = [&](WaterSegmentState state) {
+            const auto retained_id = water_controller_.retained_pool_flow;
+            return retained_id != 0 && state.flow_id == retained_id &&
+                retained_id < water_flows_.size() &&
+                water_flows_[retained_id].active;
+        };
         for (auto offset = 0; offset < width; ++offset) {
             const auto x = static_cast<int>(flow.pool_right_x) - offset;
             if (!in_bounds(x, flow.pool_y)) {
@@ -755,7 +853,12 @@ bool GameplaySession::step_water() {
             }
             const auto tile = index(
                 static_cast<std::uint16_t>(x), flow.pool_y);
-            clear_segment(tile, segment);
+            // The scan follows the old basin geometry. A lower segment may
+            // already belong to the stable pool detached at the opening.
+            if (!belongs_to_retained_pool(water_segment_state(
+                    level_.environment_tiles[tile], segment))) {
+                clear_segment(tile, segment);
+            }
 
             auto next_segment = static_cast<std::uint8_t>(segment + 1u);
             auto next_y = static_cast<int>(flow.pool_y);
@@ -771,6 +874,9 @@ bool GameplaySession::step_water() {
                 static_cast<std::uint16_t>(next_y));
             auto next = water_segment_state(
                 level_.environment_tiles[next_tile], next_segment);
+            if (belongs_to_retained_pool(next)) {
+                continue;
+            }
             const auto keep_existing =
                 (next_y == water_controller_.pool_target_y && segment == 2)
                     ? next.visual_state == 0 || next.visual_state == 3
@@ -1118,7 +1224,14 @@ bool GameplaySession::step_water() {
                 pool.source_slot = source_slot;
                 pool.overflow = false;
                 if (source_slot < water_sources_.size()) {
-                    water_sources_[source_slot].mode = 2;
+                    auto& source = water_sources_[source_slot];
+                    source.mode = 2;
+                    pool.volume_capacity = static_cast<std::uint8_t>(
+                        std::clamp(
+                            static_cast<int>(pool.volume_filled) +
+                                static_cast<int>(source.remaining),
+                            0,
+                            127));
                 }
                 water_controller_.filled_rows = 1;
                 water_controller_.partial_segment = 0;
@@ -1391,9 +1504,9 @@ void GameplaySession::initialize_water() {
     water_controller_.dispatcher_mode = 3;
     water_controller_.activate_sources = water_controller_.source_count > 0;
 
-    // Preserve synthetic/progressed water supplied by a save or a probe. The
-    // old port encoded it as kind 7/8 in bits 3..6; normalize that one-cell
-    // form into a real segment so renderer and physics use the same storage.
+    // Preserve legacy water state in loaded levels. The old port encoded it
+    // as kind 7/8 in bits 3..6; normalize that one-cell form into a real
+    // segment so renderer and physics use the same storage.
     for (std::uint16_t y = 0; y < level_.height; ++y) {
         for (std::uint16_t x = 0; x < level_.width; ++x) {
             const auto tile = index(x, y);
