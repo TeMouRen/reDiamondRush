@@ -502,10 +502,9 @@ void GameplaySession::contact_hook_target(std::size_t target) {
     hook_progress_ = 0;
     hook_distance_ = static_cast<std::int8_t>(
         static_cast<int>(player_x_) - static_cast<int>(hook_target_x_));
+    // Bit 31 is a valid movement marker; preserve the complete signed state,
+    // including the frozen object's appearance bits.
     auto state = level_.state_tiles[target];
-    if (state < 0) {
-        state = 0;
-    }
     const auto base = level_.base_tiles[target];
     if (base == 1 || base == 2 || base == 4 || base == 5 ||
         base == 6 || base == 7) {

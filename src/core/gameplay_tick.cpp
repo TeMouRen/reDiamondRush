@@ -1,4 +1,5 @@
 #include "core/gameplay_session.hpp"
+#include "core/gameplay_session_detail.hpp"
 #include "core/player_animation_rules.hpp"
 
 namespace dr {
@@ -77,6 +78,39 @@ std::optional<MoveResult> GameplaySession::step_status_phase() {
 }
 
 void GameplaySession::advance_player_motion_after_world_step() noexcept {
+    if (player_frozen_) {
+        // method_304() moves the shell first; UVoid() follows it only after
+        // the world scan, then copies its interpolation without a second step.
+        auto tile = index(player_x_, player_y_);
+        if (level_.base_tiles[tile] == detail::kEmpty) {
+            for (const int dx : {0, -1, 1}) {
+                const auto x = static_cast<int>(player_x_) + dx;
+                const auto y = static_cast<int>(player_y_) + 1;
+                if (!in_bounds(x, y)) {
+                    continue;
+                }
+                const auto candidate = index(
+                    static_cast<std::uint16_t>(x),
+                    static_cast<std::uint16_t>(y));
+                const auto state = static_cast<std::uint32_t>(
+                    level_.state_tiles[candidate]);
+                if (level_.base_tiles[candidate] == 9 && (state & 7u) == 3u &&
+                    (state & detail::kFrozenAppearanceMask) ==
+                        (static_cast<std::uint32_t>(
+                             detail::kFrozenPlayerAppearance) << 22u)) {
+                    player_x_ = static_cast<std::uint16_t>(x);
+                    player_y_ = static_cast<std::uint16_t>(y);
+                    player_motion_direction_ = MoveDirection::Down;
+                    tile = candidate;
+                    break;
+                }
+            }
+        }
+        player_motion_ticks_ = object_motions_[tile].progress;
+        player_motion_started_tick_.reset();
+        player_turning_ = false;
+        return;
+    }
     if (player_motion_ticks_ == 0) {
         player_motion_started_tick_.reset();
         player_turning_ = false;

@@ -292,6 +292,11 @@ void GameplaySession::set_combat_gate_targets(std::uint8_t group, bool open) {
 }
 
 void GameplaySession::advance_combat_gate() {
+    // i.alVoid()/cGame.method_327() keeps the encounter group locked until
+    // the special boss is dead, even if ordinary enemies are removed.
+    if (bavaria_boss_.active && bavaria_boss_.health > 0) {
+        return;
+    }
     if (active_combat_gate_ < 0 || active_combat_gate_ > 255) {
         return;
     }

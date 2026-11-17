@@ -210,12 +210,22 @@ bool GameplaySession::settle_world() {
             }
             auto& activity_ticks = object_activity_ticks_[source];
             const auto hook_target = is_hook_target(source);
+            const bool frozen_player_shell = level_.base_tiles[source] == 9 &&
+                (static_cast<std::uint32_t>(level_.state_tiles[source]) &
+                 kFrozenAppearanceMask) ==
+                    (static_cast<std::uint32_t>(kFrozenPlayerAppearance) << 22u);
+            if (frozen_player_shell) {
+                // Java's base-9 dispatch keeps the hero's shell awake and
+                // then runs the ordinary falling-object handler.
+                activity_ticks = kObjectActivityTicks;
+                freeze_offset_x_ += freeze_offset_x_ < 0 ? 1 :
+                    freeze_offset_x_ > 0 ? -1 : 0;
+                freeze_offset_y_ += freeze_offset_y_ < 0 ? 1 :
+                    freeze_offset_y_ > 0 ? -1 : 0;
+            }
             if (activity_ticks == 0) {
                 // The original map pass only visits tiles whose field_336
                 // timer was woken by a nearby interaction or object move.
-                continue;
-            }
-            if (player_frozen_ && x == player_x_ && y == player_y_) {
                 continue;
             }
             // Java ahVoid() resolves the hook-target branch before its
@@ -443,6 +453,15 @@ bool GameplaySession::settle_world() {
                             const auto landing_base =
                                 level_.base_tiles[landing_tile];
                             pending_events_.push_back(GameplayEvent::Boulder);
+                            if (frozen_player_shell && player_frozen_ &&
+                                is_player_tile(x, y) && health_ > 0) {
+                                // method_61(1, 0, 0) bypasses the ordinary
+                                // damage gates while frozen. The shell stays
+                                // intact, including when this hit is fatal.
+                                --health_;
+                                hurt_ticks_ = kHurtAnimationSteps;
+                                pending_events_.push_back(GameplayEvent::HeroHurt);
+                            }
                             if (!is_rock_support(landing_base)) {
                                 falling_state |= 64;
                             }

@@ -168,7 +168,7 @@ struct WaterSegmentDrawPlan final {
 
 // Target i.f(byte) clears exactly one 1-based a:[J] flow slot. Returning the
 // updated fixed table keeps the mutation pure and makes neighboring slots
-// observable in tests; valid Java callers provide slot values 1..15.
+// observable; valid Java callers provide slot values 1..15.
 [[nodiscard]] constexpr std::array<std::uint64_t, 15>
 water_clear_flow_record_slot(
     std::array<std::uint64_t, 15> records,
@@ -253,23 +253,6 @@ water_clear_flow_record_slot(
         static_cast<std::uint32_t>(cell) & ~mask);
 }
 
-[[nodiscard]] constexpr int water_segment_composition(
-    std::int32_t cell,
-    std::uint8_t segment,
-    std::uint64_t visual_tick) noexcept {
-    const auto state = water_segment_state(cell, segment);
-    if (state.flow_id == 0) {
-        return -1;
-    }
-    // method_396() remaps visual states 4/5 to the short lateral frames.
-    const auto base_state = state.visual_state == 4 ? 1u :
-        state.visual_state == 5 ? 2u : state.visual_state;
-    const auto parity = state.visual_state == 7
-        ? static_cast<unsigned>((visual_tick >> 3u) & 1u)
-        : static_cast<unsigned>(visual_tick & 1u);
-    return static_cast<int>(base_state * 2u + parity);
-}
-
 // cGame.method_163() has several placement rules that cannot be represented
 // by a composition index alone. direction uses the C++ runtime encoding
 // (-1 left, 0 down, 1 right), rather than Java field_501 bits 45..46.
@@ -332,22 +315,6 @@ water_clear_flow_record_slot(
         ? 0
         : static_cast<int>(segment) * 8;
     return plan;
-}
-
-// Compatibility helper for callers that still pass the old one-state probe
-// cell. New rendering and gameplay code must use the segment overload above.
-[[nodiscard]] constexpr int water_segment_composition(
-    std::int32_t legacy_cell,
-    std::uint64_t visual_tick) noexcept {
-    const auto state = static_cast<std::uint8_t>(
-        (static_cast<std::uint32_t>(legacy_cell) >> 3u) & 0x0fu);
-    if (state != 7 && state != 8) {
-        return -1;
-    }
-    const auto parity = state == 7
-        ? static_cast<unsigned>((visual_tick >> 3u) & 1u)
-        : static_cast<unsigned>(visual_tick & 1u);
-    return static_cast<int>(state * 2u + parity);
 }
 
 }  // namespace dr

@@ -1247,6 +1247,23 @@ bool GameplaySession::enemy_hit_by_dynamic_hazard(
         return false;
     }
 
+    if (y > 0) {
+        const auto above = index(x, static_cast<std::uint16_t>(y - 1));
+        // i.hBoolean() accepts the impact at <=6 remaining pixels. Even a
+        // stationary frozen shell can crush a base-49 enemy underneath it.
+        if (object_motions_[above].progress <= 6) {
+            const auto above_base = level_.base_tiles[above];
+            const bool above_is_falling_object = above_base == 0 ||
+                above_base == 1 || above_base == 8 || above_base == 9;
+            if ((above_is_falling_object &&
+                 ((level_.state_tiles[above] & 7) == 3 ||
+                  (level_.base_tiles[index(x, y)] != 16 && above_base != 1))) ||
+                above_base == 46 || above_base == 14 || above_base == 48) {
+                return true;
+            }
+        }
+    }
+
     const auto side_is_active_blade = [this, y](int side_x, bool right_side) {
         if (!in_bounds(side_x, y)) {
             return false;

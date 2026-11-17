@@ -81,6 +81,7 @@ struct MenuFrame final {
     std::uint8_t angkor_level5_fire_animation = 2;
     std::uint16_t angkor_level5_flash_ticks = 0;
     AngkorBossState angkor_boss;
+    BavariaBossState bavaria_boss;
     std::uint64_t player_animation_started_at = 0;
     std::uint8_t player_animation = 0;
     std::uint8_t player_facing = 1;
@@ -118,6 +119,9 @@ struct MenuFrame final {
     std::int8_t compass_dx = 0;
     std::int8_t compass_dy = 0;
     bool last_move_blocked = false;
+#ifdef _DEBUG
+    bool debug_teleport_enabled = false;
+#endif
     bool combat_gate_cutscene_active = false;
     std::int32_t combat_camera_focus_x = 0;
     std::int32_t combat_camera_focus_y = 0;

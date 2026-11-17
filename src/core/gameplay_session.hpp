@@ -174,6 +174,22 @@ struct AngkorBossState final {
     bool attack_active = false;
 };
 
+// i.java UVoid() case 5 / cGame.method_269(), backed by the b1.f animator.
+struct BavariaBossState final {
+    bool active = false;
+    std::int8_t phase = 13;
+    std::int16_t health = 4;
+    std::int32_t phase_ticks = 0;
+    std::int32_t anchor_x = 408;
+    std::uint8_t animation = 0;
+    std::uint16_t animation_frame = 0;
+    std::uint16_t animation_time = 0;
+    bool attack_pending = false;
+    bool waking = false;
+    std::int32_t attack_offset = 0;
+    std::uint8_t shake_ticks = 0;
+};
+
 [[nodiscard]] constexpr AngkorFlameState angkor_flame_state(
     std::uint64_t gameplay_tick) noexcept {
     constexpr std::uint64_t kIdleTicks = 20;
@@ -267,7 +283,9 @@ public:
         std::uint8_t max_health = kMaxHealth,
         std::uint8_t tool_state = 0,
         std::uint8_t player_lives = 5,
-        bool diving_gear = false);
+        bool diving_gear = false,
+        std::vector<std::vector<std::uint8_t>> bavaria_animation_durations = {},
+        std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets = {});
 
     [[nodiscard]] MoveResult move(MoveDirection direction);
     [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
@@ -276,6 +294,9 @@ public:
     [[nodiscard]] bool suicide();
     void restore_checkpoint();
     void restore_checkpoint_with_effect();
+#ifdef _DEBUG
+    [[nodiscard]] bool debug_teleport_player(int x, int y);
+#endif
     [[nodiscard]] const WorldLevel& level() const noexcept;
     [[nodiscard]] std::uint16_t player_x() const noexcept;
     [[nodiscard]] std::uint16_t player_y() const noexcept;
@@ -356,6 +377,9 @@ public:
     [[nodiscard]] std::uint8_t combat_gate_message_ticks() const noexcept;
     [[nodiscard]] AngkorLevel5State angkor_level5_state() const noexcept;
     [[nodiscard]] AngkorBossState angkor_boss_state() const noexcept;
+    [[nodiscard]] BavariaBossState bavaria_boss_state() const noexcept;
+    // Runtime calls once after this tick's input, before publishing the frame.
+    void finish_bavaria_boss_frame();
 private:
     // Tick orchestration is kept separate from the state and rules sections so
     // later J2ME parity work can replace one phase without changing callers.
@@ -406,6 +430,9 @@ private:
     [[nodiscard]] bool step_angkor_level5();
     [[nodiscard]] bool is_angkor_boss() const noexcept;
     [[nodiscard]] bool step_angkor_boss();
+    [[nodiscard]] bool is_bavaria_boss() const noexcept;
+    void reset_bavaria_boss();
+    [[nodiscard]] bool step_bavaria_boss();
     [[nodiscard]] bool boss_hits_player() const noexcept;
     void trigger_angkor_level5_line(std::size_t tile);
     void clear_connected_trigger_group(
@@ -678,6 +705,9 @@ private:
     std::uint16_t checkpoint_angkor_level5_fire_line_ = 816;
     AngkorBossState angkor_boss_;
     AngkorBossState checkpoint_angkor_boss_;
+    BavariaBossState bavaria_boss_;
+    std::vector<std::vector<std::uint8_t>> bavaria_animation_durations_;
+    std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets_;
     std::optional<std::uint64_t> world_settle_tick_;
     std::optional<std::uint64_t> rock_physics_tick_;
     std::uint8_t color_switch_progress_ = 0;

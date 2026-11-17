@@ -21,15 +21,15 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     if (dead_) {
         return MoveResult::Died;
     }
+    if (player_frozen_) {
+        consume_freeze_input(direction);
+        return MoveResult::Moved;
+    }
     if (hurt_ticks_ > 0 || burn_ticks_ > 0 || death_ticks_ > 0 || suicide_ticks_ > 0 ||
         health_ == 0) {
         return MoveResult::Blocked;
     }
     push_attempted_ = false;
-    if (player_frozen_) {
-        consume_freeze_input(direction);
-        return MoveResult::Moved;
-    }
     if (entering_ || exiting_ || combat_gate_cutscene_phase_ != 0 ||
         chest_tile_ || treasure_completion_ticks_ || action_active_) {
         return MoveResult::Moved;
@@ -421,7 +421,8 @@ bool GameplaySession::try_push_two_cell_ice_object(
     const bool target_is_upper = (level_.state_tiles[target] & 8) != 0;
     const int first_offset = target_is_upper ? 0 : -1;
     const int second_offset = target_is_upper ? 1 : 0;
-    const int destination_x = x + dx * 2;
+    // x is already the adjacent object, whereas Java uses heroX + 2*dx.
+    const int destination_x = x + dx;
     if (!in_bounds(destination_x, y + first_offset) ||
         !in_bounds(destination_x, y + second_offset) ||
         !in_bounds(x, y + second_offset + 1)) {

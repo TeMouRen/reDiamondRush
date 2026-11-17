@@ -7,8 +7,7 @@
 
 namespace dr {
 
-// Keep the JAR-derived event-to-snd.f table separate from Runtime's queueing
-// code so it is directly testable without depending on a Windows audio backend.
+// Keep the JAR-derived event-to-snd.f table independent of the Windows backend.
 [[nodiscard]] constexpr SoundId sound_for_gameplay_event(
     GameplayEvent event) noexcept {
     switch (event) {

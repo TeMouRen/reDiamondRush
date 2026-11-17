@@ -630,6 +630,8 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
     if (const auto* wheel_sprite = cached_composition(wheel, 0, 0)) {
         surface.blit(wheel_sprite->image, 60, 76);
     }
+    const auto* shop_icon = find_sprite_blob(frame, "ms.f", 0);
+    blit_anchored(surface, cached_composition(shop_icon, 11, 0), 144, 159);
     constexpr std::array<std::pair<int, int>, 3> item_positions{{
         {96, 113}, {144, 113}, {120, 159}}};
     constexpr std::array<std::size_t, 3> world_icon_entries{3, 2, 1};

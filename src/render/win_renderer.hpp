@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 #include <windows.h>
@@ -8,6 +9,24 @@
 #include "render/frame_state.hpp"
 
 namespace dr::win::render {
+
+struct GameBoardView final {
+    static constexpr int kTileSize = 24;
+    RECT board{};
+    int visible_columns = 0;
+    int visible_rows = 0;
+    int player_world_x = 0;
+    int player_world_y = 0;
+    int camera_pixel_x = 0;
+    int camera_pixel_y = 0;
+};
+
+[[nodiscard]] std::optional<GameBoardView> game_board_view(
+    const RECT& client, const FrameState& frame);
+
+#ifdef _DEBUG
+[[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client);
+#endif
 
 struct AssetBrowserView final {
     bool active = false;

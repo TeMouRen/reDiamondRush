@@ -124,10 +124,10 @@ Runtime::Runtime(
         }
     }
 
-    constexpr std::array<std::string_view, 15> kGameSpritePacks{
+    constexpr std::array<std::string_view, 16> kGameSpritePacks{
         "ui.f", "0.f", "1.f", "2.f", "cm.f",
         "gen0.f", "gen1.f", "gen2.f", "gen3.f", "gen4.f", "o.f",
-        "ms.f", "mmv.f", "mm0.f", "b0.f"};
+        "ms.f", "mmv.f", "mm0.f", "b0.f", "b1.f"};
     for (const auto pack_name : kGameSpritePacks) {
         std::string pack_error;
         auto pack = load_sprite_pack(
@@ -245,6 +245,10 @@ void Runtime::tick(double dt_seconds) {
             if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 break;
             }
+            // Java's Bavaria death explosion applies damage during repaint,
+            // after this frame's player input has committed. Keep that side
+            // effect on the fixed simulation tick, never the host paint rate.
+            gameplay_->finish_bavaria_boss_frame();
             if (!no_keys_pressed_ && frame_.menu.player_facing != 0) {
                 input_turn_cooldown_ticks_ = 10;
             }
@@ -278,6 +282,36 @@ void Runtime::tick(double dt_seconds) {
     }
     update_clear_color();
 }
+
+#ifdef _DEBUG
+void Runtime::debug_set_teleport_enabled(bool enabled) {
+    frame_.menu.debug_teleport_enabled = enabled;
+    input_ = {};
+    no_keys_pressed_ = true;
+    gameplay_action_pending_ = false;
+    gameplay_suicide_pending_ = false;
+    input_turn_cooldown_ticks_ = 0;
+}
+
+bool Runtime::debug_teleport_player(int x, int y) {
+    if (!frame_.menu.debug_teleport_enabled ||
+        frame_.menu.screen != ScreenState::Game || !gameplay_ ||
+        !gameplay_->debug_teleport_player(x, y)) {
+        return false;
+    }
+    debug_set_teleport_enabled(true);
+    gameplay_step_accumulator_ = 0.0;
+    frame_.menu.last_move_blocked = false;
+    player_has_support_ = true;
+    refresh_player_support();
+    set_player_animation(static_cast<std::uint8_t>(
+        frame_.menu.player_facing == 0 ? 0 : frame_.menu.player_facing - 1));
+    frame_.menu.player_animation_started_at = frame_.menu.visual_tick;
+    sync_gameplay_frame();
+    post_update_player_animation();
+    return true;
+}
+#endif
 
 void Runtime::on_key_down(int vk_code) {
     switch (vk_code) {
@@ -650,8 +684,8 @@ void Runtime::navigate_world_map(int direction) {
     }
     const auto& map = *frame_.active_map;
     const auto& current = map.nodes[frame_.menu.level_index];
-    std::optional<std::size_t> best_index;
-    int best_score = std::numeric_limits<int>::max();
+    std::optional<std::size_t> first_candidate;
+    std::optional<std::size_t> last_candidate;
     for (const auto& link : current.links) {
         const auto found = std::find_if(
             map.nodes.begin(), map.nodes.end(), [&](const WorldMapNode& node) {
@@ -667,16 +701,32 @@ void Runtime::navigate_world_map(int direction) {
         if (!matches) {
             continue;
         }
-        const int primary = std::abs(direction == -1 || direction == 1 ? dx : dy);
-        const int secondary = std::abs(direction == -1 || direction == 1 ? dy : dx);
-        const int score = primary * 32 + secondary;
-        if (score < best_score) {
-            best_score = score;
-            best_index = static_cast<std::size_t>(std::distance(map.nodes.begin(), found));
+        const auto index = static_cast<std::size_t>(std::distance(map.nodes.begin(), found));
+        // i.java:1574-1632 keeps the first matching link and the last
+        // additional matching link, in the resource's original order.
+        if (!first_candidate) {
+            first_candidate = index;
+        } else {
+            last_candidate = index;
         }
     }
-    if (best_index) {
-        frame_.menu.level_index = *best_index;
+    auto selected = first_candidate;
+    if (first_candidate && last_candidate) {
+        const auto& first = map.nodes[*first_candidate];
+        const auto& last = map.nodes[*last_candidate];
+        // i.java:1651-1675 prefers a straight link. Its fallback differs
+        // by axis: wider horizontal displacement, or greater target x.
+        const bool prefer_first = direction == -1 || direction == 1
+            ? first.y == current.y ||
+                (last.y != current.y &&
+                 std::abs(static_cast<int>(first.x) - current.x) >
+                     std::abs(static_cast<int>(last.x) - current.x))
+            : first.x == current.x ||
+                (last.x != current.x && first.x > last.x);
+        selected = prefer_first ? first_candidate : last_candidate;
+    }
+    if (selected) {
+        frame_.menu.level_index = *selected;
         frame_.menu.archive_level_index = selected_archive_level().value_or(0);
     }
 }
@@ -975,6 +1025,43 @@ void Runtime::load_active_level() {
     if (!archive_level || frame_.menu.world_index >= worlds_.size()) {
         return;
     }
+    std::vector<std::vector<std::uint8_t>> bavaria_animation_durations;
+    std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets;
+    if (frame_.menu.world_index == 1 && *archive_level == 9) {
+        const auto pack = std::find_if(
+            frame_.sprite_packs.begin(),
+            frame_.sprite_packs.end(),
+            [](const SpritePack& candidate) { return candidate.file_name == "b1.f"; });
+        const auto* boss = pack != frame_.sprite_packs.end() &&
+                !pack->entries.empty() && pack->entries.front().blob
+            ? &*pack->entries.front().blob
+            : nullptr;
+        if (boss == nullptr || boss->animations.size() < 14 ||
+            std::any_of(
+                boss->animations.begin(),
+                boss->animations.begin() + 14,
+                [](const SpriteAnimation& animation) { return animation.frames.empty(); })) {
+            const std::string error =
+                "Bavaria Boss requires b1.f[0] animations 0-13; level was not loaded.";
+            if (std::find(asset_report_.errors.begin(), asset_report_.errors.end(), error) ==
+                asset_report_.errors.end()) {
+                asset_report_.errors.push_back(error);
+            }
+            return;
+        }
+        bavaria_animation_durations.reserve(boss->animations.size());
+        bavaria_animation_y_offsets.reserve(boss->animations.size());
+        for (const auto& animation : boss->animations) {
+            auto& durations = bavaria_animation_durations.emplace_back();
+            auto& y_offsets = bavaria_animation_y_offsets.emplace_back();
+            durations.reserve(animation.frames.size());
+            y_offsets.reserve(animation.frames.size());
+            for (const auto& animation_frame : animation.frames) {
+                durations.push_back(animation_frame.duration);
+                y_offsets.push_back(animation_frame.y);
+            }
+        }
+    }
     auto level = worlds_[frame_.menu.world_index].levels[*archive_level];
     if (save_record_ && frame_.menu.world_index < save_record_->worlds.size() &&
         *archive_level < save_record_->worlds[frame_.menu.world_index].levels.size()) {
@@ -1003,7 +1090,9 @@ void Runtime::load_active_level() {
         saved_max_health,
         saved_tool_state,
         saved_player_lives,
-        saved_diving_gear);
+        saved_diving_gear,
+        std::move(bavaria_animation_durations),
+        std::move(bavaria_animation_y_offsets));
     gameplay_->reset_push_hold_counter();
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;
@@ -1033,6 +1122,26 @@ void Runtime::process_gameplay_input(bool gated_before_step) {
     }
     const bool action_pressed = gameplay_action_pending_;
     const bool suicide_pressed = gameplay_suicide_pending_;
+    if (gameplay_->player_frozen()) {
+        const auto struggle_direction = held_move_direction();
+        if (struggle_direction || action_pressed) {
+            // Frozen input precedes the ordinary walking/turning gates in
+            // handleKeyPresses(), including during the shell's fall.
+            if (struggle_direction) {
+                static_cast<void>(gameplay_->move(*struggle_direction));
+            } else {
+                static_cast<void>(gameplay_->activate(MoveDirection::Down));
+            }
+            // Java consumes all key bits here. The Windows shell filters
+            // repeated WM_KEYDOWN messages, so a held key cannot count again
+            // or turn into a walking input after the fifth struggle.
+            input_ = {};
+            gameplay_action_pending_ = false;
+            gameplay_suicide_pending_ = false;
+            sync_gameplay_frame();
+        }
+        return;
+    }
     const auto next_move = held_move_direction();
     if (gated_before_step) {
         // handleKeyPresses() consumes KEY_OK as soon as no direction bit is
@@ -1291,6 +1400,7 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.angkor_level5_fire_animation = angkor_level5.fire_animation;
     frame_.menu.angkor_level5_flash_ticks = angkor_level5.flash_ticks;
     frame_.menu.angkor_boss = gameplay_->angkor_boss_state();
+    frame_.menu.bavaria_boss = gameplay_->bavaria_boss_state();
     frame_.menu.player_health = gameplay_->health();
     frame_.menu.player_max_health = gameplay_->max_health();
     frame_.menu.player_lives = gameplay_->lives();

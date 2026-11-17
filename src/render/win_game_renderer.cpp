@@ -18,13 +18,14 @@
 
 namespace dr::win {
 
-void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    draw_brand(hdc, client, L"GAMEPLAY");
-    if (!frame.active_level) {
-        return;
+std::optional<render::GameBoardView> render::game_board_view(
+    const RECT& client, const dr::FrameState& frame) {
+    if (!frame.active_level || frame.active_level->width == 0 ||
+        frame.active_level->height == 0) {
+        return std::nullopt;
     }
     const auto& level = *frame.active_level;
-    constexpr int tile_size = 24;
+    constexpr int tile_size = GameBoardView::kTileSize;
     const int board_area_width = std::max(1, static_cast<int>(client.right - 360));
     const int board_area_height = std::max(1, static_cast<int>(client.bottom - 170));
     const int visible_columns = std::max(1, std::min(
@@ -49,6 +50,64 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     const int player_world_x = static_cast<int>(frame.menu.player_x) * tile_size + player_offset_x;
     const int player_world_y = static_cast<int>(frame.menu.player_y) * tile_size + player_offset_y;
+    const int maximum_camera_x = std::max(
+        0,
+        static_cast<int>(level.width) * tile_size - board_width);
+    const int maximum_camera_y = std::max(
+        0,
+        static_cast<int>(level.height) * tile_size - board_height);
+    const int camera_pixel_x = std::clamp(
+        frame.menu.combat_gate_cutscene_active
+            ? static_cast<int>(frame.menu.combat_camera_focus_x) -
+                (visible_columns / 2) * tile_size
+            : player_world_x - (visible_columns / 2) * tile_size,
+        0,
+        maximum_camera_x);
+    int camera_pixel_y = std::clamp(
+        frame.menu.combat_gate_cutscene_active
+            ? static_cast<int>(frame.menu.combat_camera_focus_y) -
+                (visible_rows / 2) * tile_size
+            : player_world_y - (visible_rows / 2) * tile_size,
+        0,
+        maximum_camera_y);
+    if (frame.menu.bavaria_boss.active && frame.menu.bavaria_boss.shake_ticks > 0) {
+        // cGame.method_153(): shake the world camera, leaving the HUD fixed.
+        const auto shake_ticks = static_cast<std::uint64_t>(
+            frame.menu.bavaria_boss.shake_ticks);
+        const auto shake_y = static_cast<int>(
+            (shake_ticks * (frame.menu.gameplay_tick + 1u)) % ((shake_ticks >> 1u) + 1u) % 12u);
+        camera_pixel_y -= std::min(camera_pixel_y, shake_y);
+    }
+    return GameBoardView{
+        RECT{left, top, left + board_width, top + board_height},
+        visible_columns, visible_rows, player_world_x, player_world_y,
+        camera_pixel_x, camera_pixel_y};
+}
+
+#ifdef _DEBUG
+RECT render::debug_teleport_toggle_bounds(const RECT& client) {
+    return RECT{client.right - 258, 404, client.right - 58, 440};
+}
+#endif
+
+void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
+    draw_brand(hdc, client, L"GAMEPLAY");
+    const auto view = render::game_board_view(client, frame);
+    if (!view) {
+        return;
+    }
+    const auto& level = *frame.active_level;
+    constexpr int tile_size = render::GameBoardView::kTileSize;
+    const int left = view->board.left;
+    const int top = view->board.top;
+    const int board_width = view->board.right - left;
+    const int board_height = view->board.bottom - top;
+    const int visible_columns = view->visible_columns;
+    const int visible_rows = view->visible_rows;
+    const int player_world_x = view->player_world_x;
+    const int player_world_y = view->player_world_y;
+    const int camera_pixel_x = view->camera_pixel_x;
+    const int camera_pixel_y = view->camera_pixel_y;
     int player_water_bob_y = 0;
     const auto player_below_y = static_cast<std::size_t>(frame.menu.player_y) + 1u;
     if (frame.menu.player_x < level.width && player_below_y < level.height &&
@@ -65,26 +124,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             level.environment_tiles[below] != 0,
             level.base_tiles[below]);
     }
-    const int maximum_camera_x = std::max(
-        0,
-        static_cast<int>(level.width) * tile_size - board_width);
-    const int maximum_camera_y = std::max(
-        0,
-        static_cast<int>(level.height) * tile_size - board_height);
-    const int camera_pixel_x = std::clamp(
-        frame.menu.combat_gate_cutscene_active
-            ? static_cast<int>(frame.menu.combat_camera_focus_x) -
-                (visible_columns / 2) * tile_size
-            : player_world_x - (visible_columns / 2) * tile_size,
-        0,
-        maximum_camera_x);
-    const int camera_pixel_y = std::clamp(
-        frame.menu.combat_gate_cutscene_active
-            ? static_cast<int>(frame.menu.combat_camera_focus_y) -
-                (visible_rows / 2) * tile_size
-            : player_world_y - (visible_rows / 2) * tile_size,
-        0,
-        maximum_camera_y);
     const int camera_x = camera_pixel_x / tile_size;
     const int camera_y = camera_pixel_y / tile_size;
     const int camera_shift_x = -(camera_pixel_x % tile_size);
@@ -159,6 +198,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     const auto* angkor_level5_flash = find_sprite_blob(frame, "mm0.f", 2);
     const auto* angkor_boss = find_sprite_blob(frame, "b0.f", 0);
     const auto* angkor_boss_background = find_sprite_blob(frame, "b0.f", 1);
+    const auto* bavaria_boss = find_sprite_blob(frame, "b1.f", 0);
     const auto* secret_item_51 = find_sprite_blob(frame, "mmv.f", 2);
     const auto* secret_item_52 = find_sprite_blob(frame, "mmv.f", 1);
     const auto* secret_item_53 = find_sprite_blob(frame, "mmv.f", 3);
@@ -673,9 +713,16 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 return;
             }
             const auto lower = upper + level.width;
-            if ((level.state_tiles[lower] & 7) == 3 &&
-                lower < frame.object_motions.size()) {
-                beam_offset_y = -static_cast<int>(frame.object_motions[lower].progress);
+            if (lower < frame.object_motions.size()) {
+                const auto progress = static_cast<int>(
+                    frame.object_motions[lower].progress);
+                if ((level.state_tiles[lower] & 7) == 3) {
+                    beam_offset_y = -progress;
+                } else if (left_side) {
+                    start_x += progress;
+                } else {
+                    end_x -= progress;
+                }
             }
         };
         inspect_emitter(static_cast<int>(beam.left_x) - 1, true);
@@ -704,7 +751,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     };
 
-    for (int view_y = 0; view_y <= visible_rows; ++view_y) {
+    // A two-cell ice emitter can still overlap the bottom edge while its
+    // lower cell is below the ordinary pass, including its falling offset.
+    for (int view_y = 0; view_y <= visible_rows + 2; ++view_y) {
         for (int view_x = 0; view_x <= visible_columns; ++view_x) {
             const int map_x = camera_x + view_x;
             const int map_y = camera_y + view_y;
@@ -715,15 +764,21 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             const auto index = static_cast<std::size_t>(map_x) +
                 static_cast<std::size_t>(map_y) * level.width;
             const auto base = level.base_tiles[index];
+            const bool below_object_pass = view_y > visible_rows;
+            if (below_object_pass && base != 48) {
+                continue;
+            }
             const int tile_x = view_x * tile_size + camera_shift_x;
             const int tile_y = view_y * tile_size + camera_shift_y;
-            draw_trigger_at(
-                dr::GameplayTriggerLayer::BeforeObjects,
-                index,
-                map_x,
-                map_y,
-                tile_x,
-                tile_y);
+            if (!below_object_pass) {
+                draw_trigger_at(
+                    dr::GameplayTriggerLayer::BeforeObjects,
+                    index,
+                    map_x,
+                    map_y,
+                    tile_x,
+                    tile_y);
+            }
             int object_offset_x = 0;
             int object_offset_y = 0;
             int sprite_anchor_offset_x = 0;
@@ -1081,8 +1136,8 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 if ((state & 8) == 0) {
                     const auto direction = state & 7;
                     const bool faces_right = (state & 16) == 0;
-                    const auto turning = (faces_right && direction == 4) ||
-                        (!faces_right && direction == 2);
+                    const auto turning = (faces_right && direction == 2) ||
+                        (!faces_right && direction == 4);
                     const auto composition = turning ? 2u : faces_right ? 1u : 0u;
                     sprite = cached_composition(ice_laser_body, composition, 0);
                 }
@@ -1639,10 +1694,46 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     };
 
-    // cGame.method_153(): water/ice beams are painted after method_191()
-    // (the player) and before the second foreground pass.
+    // cGame.method_153(): player, water, ice beams, Boss, then foreground.
     draw_water();
     draw_ice_beams();
+
+    // i.LVoid() case 5 / cGame.method_182(), including the phase-15 corpse.
+    const auto& bavaria = frame.menu.bavaria_boss;
+    if (bavaria.active && bavaria.phase != -1 && bavaria_boss != nullptr &&
+        bavaria.animation < bavaria_boss->animations.size()) {
+        const auto& animation = bavaria_boss->animations[bavaria.animation];
+        if (bavaria.animation_frame < animation.frames.size()) {
+            const auto& mapping = animation.frames[bavaria.animation_frame];
+            const int boss_x = bavaria.anchor_x - camera_pixel_x;
+            const int boss_y = 504 - camera_pixel_y + mapping.y;
+            // ASpriteInstance.ApplyAnimOff() explicitly consumes these offsets.
+            blit_anchored(
+                surface,
+                cached_animation_frame(
+                    bavaria_boss, bavaria.animation, bavaria.animation_frame, 0),
+                boss_x + mapping.x,
+                boss_y);
+            if (bavaria.phase == 12 && mine != nullptr && mine->animations.size() > 1 &&
+                !mine->animations[1].frames.empty()) {
+                // The source paints animation 0 but takes its index modulo
+                // animation 1's frame count. PaintAFrame adds no x/y offset.
+                const auto explosion_frame = static_cast<std::size_t>(
+                    (frame.menu.gameplay_tick + 1u) % mine->animations[1].frames.size());
+                if (explosion_frame < mine->animations[0].frames.size()) {
+                    const auto sweep = static_cast<int>(
+                        ((frame.menu.gameplay_tick + 1u) * static_cast<std::uint64_t>(
+                            std::max<std::int32_t>(0, bavaria.phase_ticks))) % 48u);
+                    blit_anchored(
+                        surface,
+                        cached_animation_frame(mine, 0, explosion_frame, 0),
+                        boss_x + sweep,
+                        boss_y + 24);
+                }
+            }
+        }
+    }
+
     draw_trigger_layer(dr::GameplayTriggerLayer::AbovePlayer);
 
     // cGame.method_153() paints base-54 mine explosions in the second object
@@ -1805,6 +1896,17 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
+    if (bavaria.active && bavaria.health > 0 && bavaria.phase != -1 &&
+        bavaria.phase != 15 && bavaria.phase != 13 && bavaria.phase != 12) {
+        // method_185(..., 4) keeps the bar's capacity fixed as health falls.
+        constexpr int boss_bar_width = 4 * 14 + 2;
+        const int boss_bar_left = (board_width - boss_bar_width) / 2;
+        surface.fill(boss_bar_left, 5, boss_bar_width, 12, 0xFF000000u);
+        for (int segment = 0; segment < std::min<int>(bavaria.health, 4); ++segment) {
+            surface.fill(boss_bar_left + 2 + segment * 14, 7, 12, 8, 0xFF3BB78Fu);
+        }
+    }
+
     surface.draw(hdc, left, top);
     stroke_rect(hdc, RECT{left - 1, top - 1, left + board_width + 1, top + board_height + 1},
                 kPanelEdgeColor);
@@ -1816,7 +1918,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     }
     RECT hud{client.right - 280, 128, client.right - 36,
 #ifdef _DEBUG
-             408
+             488
 #else
              348
 #endif
@@ -1920,6 +2022,14 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         L"X=" + std::to_wstring(frame.menu.player_x) +
             L"  Y=" + std::to_wstring(frame.menu.player_y),
         RGB(141, 162, 181));
+    const auto teleport_toggle = render::debug_teleport_toggle_bounds(client);
+    fill_rect(hdc, teleport_toggle, frame.menu.debug_teleport_enabled
+        ? RGB(38, 89, 68) : RGB(34, 47, 59));
+    stroke_rect(hdc, teleport_toggle, frame.menu.debug_teleport_enabled
+        ? RGB(104, 208, 155) : kPanelEdgeColor);
+    text_centered(hdc, teleport_toggle,
+        frame.menu.debug_teleport_enabled ? L"Teleport  ON" : L"Teleport  OFF");
+    text_at(hdc, hud.left + 22, 450, L"ON: double-click a tile", kMutedTextColor);
 #endif
     draw_footer(hdc, client, frame.menu.last_move_blocked
         ? L"Blocked    Arrows turn/move    Space/Z action    Backspace self-destruct    Esc pauses"

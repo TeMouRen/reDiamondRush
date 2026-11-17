@@ -20,13 +20,17 @@ GameplaySession::GameplaySession(
     std::uint8_t max_health,
     std::uint8_t tool_state,
     std::uint8_t player_lives,
-    bool diving_gear)
+    bool diving_gear,
+    std::vector<std::vector<std::uint8_t>> bavaria_animation_durations,
+    std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets)
     : level_(std::move(level)),
       max_health_(std::max<std::uint8_t>(1, max_health)),
       tool_state_(tool_state),
       diving_gear_(diving_gear),
       lives_(player_lives),
       play_door_transitions_(play_door_transitions) {
+    bavaria_animation_durations_ = std::move(bavaria_animation_durations);
+    bavaria_animation_y_offsets_ = std::move(bavaria_animation_y_offsets);
     if (level_.environment_tiles.size() != level_.tile_count()) {
         level_.environment_tiles.assign(level_.tile_count(), 0);
     }
@@ -49,6 +53,12 @@ GameplaySession::GameplaySession(
         // method_186() uses var4=-1000 in phases 0 and 6, so the b0.f
         // sprite begins 1000 pixels below its arena anchor.
         angkor_boss_.anchor_y = 1256;
+    }
+    if (is_bavaria_boss()) {
+        // The b1.f loading branch selects animation 10 before yVoid()'s
+        // phase 13 is first processed. Checkpoint restore does not reload it.
+        bavaria_boss_.animation = 10;
+        reset_bavaria_boss();
     }
     // cGame.method_296() starts field_336 at zero and enables it per object
     // type. Keep the initialization table explicit instead of waking every
@@ -123,6 +133,11 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
         return MoveResult::Died;
     }
     begin_tick(now_ms);
+    // i.UVoid()/cGame.method_266() precedes the hero update, including the
+    // automatic entrance walk and hurt-status handling.
+    if (is_bavaria_boss()) {
+        static_cast<void>(step_bavaria_boss());
+    }
     if (const auto status_result = step_status_phase()) {
         return *status_result;
     }
@@ -132,6 +147,95 @@ MoveResult GameplaySession::step(std::uint64_t now_ms) {
 const WorldLevel& GameplaySession::level() const noexcept {
     return level_;
 }
+
+#ifdef _DEBUG
+bool GameplaySession::debug_teleport_player(int x, int y) {
+    if (!in_bounds(x, y) || dead_ || completed_ || health_ == 0 ||
+        death_ticks_ > 0 || suicide_ticks_ > 0) {
+        return false;
+    }
+    // Finish the hook at its current logical cell before changing the hero's
+    // row: its chain cleanup is relative to the old hero position.
+    if (action_kind_ == ActionKind::Hook) {
+        if (hook_phase_ == HookPhase::Pulling &&
+            in_bounds(hook_target_x_, hook_target_y_)) {
+            const auto target = index(hook_target_x_, hook_target_y_);
+            level_.state_tiles[target] = hook_target_original_state_;
+            object_motions_[target] = {};
+            if (level_.base_tiles[target] == 48) {
+                const int companion_y = static_cast<int>(hook_target_y_) +
+                    ((hook_target_original_state_ & 8) == 0 ? -1 : 1);
+                if (in_bounds(hook_target_x_, companion_y)) {
+                    object_motions_[index(hook_target_x_,
+                        static_cast<std::uint16_t>(companion_y))] = {};
+                }
+            }
+            wake_object_physics_near(hook_target_x_, hook_target_y_);
+        }
+        cancel_hook();
+    }
+    action_active_ = false;
+    action_kind_ = ActionKind::None;
+    action_hit_applied_ = false;
+    action_ticks_ = 0;
+    action_animation_ = 0;
+    unlock_tile_.reset();
+    if (chest_tile_ && !chest_reward_collected_ &&
+        *chest_tile_ < level_.trigger_tiles.size()) {
+        auto& trigger = level_.trigger_tiles[*chest_tile_];
+        const auto code = trigger & 0xff;
+        const auto animation_frame = trigger >> 8;
+        if ((code == 14 || code == 33) &&
+            animation_frame >= 1 && animation_frame <= 3) {
+            // An interrupted search must remain available when revisited.
+            trigger = code;
+        }
+    }
+    chest_tile_.reset();
+    chest_ticks_ = 0;
+    chest_search_animation_ = 40;
+    chest_search_started_ = false;
+    chest_open_sound_played_ = false;
+    chest_reward_collected_ = false;
+    chest_displaying_reward_ = false;
+    chest_reward_base_.reset();
+    chest_reward_amount_ = 0;
+    if (player_frozen_) {
+        const auto old_tile = index(player_x_, player_y_);
+        const auto appearance = static_cast<std::uint32_t>(level_.state_tiles[old_tile]) &
+            kFrozenAppearanceMask;
+        if (level_.base_tiles[old_tile] == 9 &&
+            appearance == (static_cast<std::uint32_t>(kFrozenPlayerAppearance) << 22u)) {
+            level_.base_tiles[old_tile] = kEmpty;
+            level_.state_tiles[old_tile] = -1;
+            object_motions_[old_tile] = {};
+        }
+    }
+    player_x_ = static_cast<std::uint16_t>(x);
+    player_y_ = static_cast<std::uint16_t>(y);
+    player_motion_ticks_ = 0;
+    player_motion_started_tick_.reset();
+    player_turning_ = false;
+    player_frozen_ = false;
+    freeze_inputs_remaining_ = 0;
+    freeze_offset_x_ = 0;
+    freeze_offset_y_ = 0;
+    crush_ticks_ = 0;
+    crush_timeout_ticks_ = kCrushTimeoutSteps;
+    crush_pressure_active_ = false;
+    player_animation_gated_this_step_ = false;
+    enemy_attack_locked_this_step_ = false;
+    push_attempted_ = false;
+    reset_push_hold_counter();
+    entering_ = false;
+    exiting_ = false;
+    entrance_steps_remaining_ = 0;
+    transition_ticks_ = 0;
+    // Keep tiles, rewards, checkpoints, world ticks and boss scripts intact.
+    // Normal simulation handles the destination on its next tick.
+    return true;
+}
+#endif
 
 std::uint16_t GameplaySession::player_x() const noexcept {
     return player_x_;
@@ -415,6 +519,10 @@ AngkorLevel5State GameplaySession::angkor_level5_state() const noexcept {
 
 AngkorBossState GameplaySession::angkor_boss_state() const noexcept {
     return angkor_boss_;
+}
+
+BavariaBossState GameplaySession::bavaria_boss_state() const noexcept {
+    return bavaria_boss_;
 }
 
 std::size_t GameplaySession::index(std::uint16_t x, std::uint16_t y) const noexcept {

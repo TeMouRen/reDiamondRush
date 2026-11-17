@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include <windowsx.h>
+
 namespace dr::win {
 
 namespace {
@@ -115,6 +117,41 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         return 0;
     case WM_ERASEBKGND:
         return 1;
+#ifdef _DEBUG
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK: {
+        const auto& frame = runtime_.frame();
+        if (asset_browser_active_ || frame.menu.screen != ScreenState::Game) {
+            return 0;
+        }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        const POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        const auto toggle = render::debug_teleport_toggle_bounds(client);
+        if (PtInRect(&toggle, mouse)) {
+            // A double-click's second down is WM_LBUTTONDBLCLK. Treat a
+            // double-click on the switch as one toggle, not two.
+            if (message == WM_LBUTTONDOWN) {
+                runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (message == WM_LBUTTONDBLCLK && frame.menu.debug_teleport_enabled) {
+            const auto view = render::game_board_view(client, frame);
+            if (view && PtInRect(&view->board, mouse)) {
+                const int x = (mouse.x - view->board.left + view->camera_pixel_x) /
+                    render::GameBoardView::kTileSize;
+                const int y = (mouse.y - view->board.top + view->camera_pixel_y) /
+                    render::GameBoardView::kTileSize;
+                if (runtime_.debug_teleport_player(x, y)) {
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+        }
+        return 0;
+    }
+#endif
     case WM_KEYDOWN:
         if ((lparam & (1LL << 30)) == 0) {
             if (!handle_asset_browser_key(wparam)) {
@@ -194,6 +231,9 @@ void WinShell::register_class() const {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
+#ifdef _DEBUG
+    wc.style |= CS_DBLCLKS;
+#endif
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = instance_;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);

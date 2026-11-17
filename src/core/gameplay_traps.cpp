@@ -603,19 +603,12 @@ bool GameplaySession::step_ice_lasers() {
             (level_.state_tiles[lower] & 8) != 0) {
             continue;
         }
-        auto& state = level_.state_tiles[lower];
-        if ((state & 7) == 2) {
-            state |= 16;
-            if (is_hook_target(lower)) {
-                hook_target_original_state_ |= 16;
-            }
-        } else if ((state & 7) == 4) {
-            state &= ~16;
-            if (is_hook_target(lower)) {
-                hook_target_original_state_ &= ~16;
-            }
+        // The hook advances its target's interpolation before this pass.
+        // Leave that motion and the eventual fall to the hook until release.
+        if (is_hook_target(lower)) {
+            continue;
         }
-
+        auto& state = level_.state_tiles[lower];
         auto& motion = object_motions_[lower];
         if (motion.progress > 0) {
             motion.progress = static_cast<std::uint8_t>(
@@ -625,6 +618,14 @@ bool GameplaySession::step_ice_lasers() {
             }
             changed = true;
             continue;
+        }
+
+        // dVoid() commits the new facing only after the horizontal motion
+        // has finished. The old facing selects the turning pose in transit.
+        if ((state & 7) == 2) {
+            state |= 16;
+        } else if ((state & 7) == 4) {
+            state &= ~16;
         }
 
         if (y + 1 >= level_.height) {
@@ -725,6 +726,7 @@ bool GameplaySession::freeze_player() {
     level_.state_tiles[tile] = static_cast<std::int32_t>(
         static_cast<std::uint32_t>(kFrozenPlayerAppearance) << 22u);
     object_motions_[tile] = {};
+    object_activity_ticks_[tile] = kObjectActivityTicks;
     pending_events_.push_back(GameplayEvent::HeroHurt);
     return true;
 }
@@ -734,8 +736,6 @@ void GameplaySession::consume_freeze_input(
     if (!player_frozen_ || freeze_inputs_remaining_ == 0) {
         return;
     }
-    freeze_offset_x_ = 0;
-    freeze_offset_y_ = 0;
     if (direction) {
         switch (*direction) {
         case MoveDirection::Left: freeze_offset_x_ = -5; break;
@@ -750,6 +750,9 @@ void GameplaySession::consume_freeze_input(
     }
 
     const auto tile = index(player_x_, player_y_);
+    if (static_cast<std::int8_t>(level_.trigger_tiles[tile] & 0xff) < 0) {
+        level_.trigger_tiles[tile] = 32;
+    }
     const auto appearance = static_cast<std::uint32_t>(level_.state_tiles[tile]) &
         kFrozenAppearanceMask;
     if (level_.base_tiles[tile] == 9 &&
@@ -761,6 +764,15 @@ void GameplaySession::consume_freeze_input(
     player_frozen_ = false;
     freeze_offset_x_ = 0;
     freeze_offset_y_ = 0;
+    player_motion_ticks_ = 0;
+    player_motion_started_tick_.reset();
+    player_turning_ = false;
+    hurt_ticks_ = 0;
+    burn_ticks_ = 0;
+    if (health_ == 0) {
+        death_ticks_ = kDeathTransitionSteps;
+        pending_events_.push_back(GameplayEvent::HeroDeath);
+    }
     invulnerability_ticks_ = kDamageInvulnerabilitySteps;
 }
 
@@ -969,6 +981,21 @@ bool GameplaySession::step_falling_icicles() {
                         case 21:
                             shatter = false;
                             break;
+                        case 18: {
+                            // i.bVoid() delegates this impact to dBoolean();
+                            // the switch is driven by the active water mode,
+                            // even though the icicle still shatters below.
+                            const auto player_trigger =
+                                level_.trigger_tiles[index(player_x_, player_y_)] & 0xff;
+                            if (water_controller_.dispatcher_mode == 3 &&
+                                color_switch_direction_ == 0 &&
+                                player_trigger != 15 && player_trigger != 16) {
+                                color_switch_direction_ =
+                                    color_switch_progress_ == 0 ? 1 : -1;
+                                pending_events_.push_back(GameplayEvent::Switch);
+                            }
+                            break;
+                        }
                         case 30:
                             level_.state_tiles[below] = 1;
                             pending_events_.push_back(GameplayEvent::Break);

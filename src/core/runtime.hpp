@@ -18,8 +18,6 @@
 
 namespace dr {
 
-class RuntimeTestAccess;
-
 class Runtime {
 public:
     explicit Runtime(std::filesystem::path resource_root);
@@ -37,14 +35,16 @@ public:
     void tick(double dt_seconds);
     void on_key_down(int vk_code);
     void on_key_up(int vk_code);
+#ifdef _DEBUG
+    void debug_set_teleport_enabled(bool enabled);
+    [[nodiscard]] bool debug_teleport_player(int x, int y);
+#endif
 
     [[nodiscard]] const FrameState& frame() const;
     [[nodiscard]] std::wstring window_title() const;
     [[nodiscard]] std::wstring status_text() const;
 
 private:
-    friend class RuntimeTestAccess;
-
     void handle_press(int vk_code);
     void handle_navigation(int direction);
     void navigate_world_map(int direction);

@@ -61,6 +61,11 @@ void GameplaySession::restore_checkpoint() {
     angkor_level5_fire_animation_ = 2;
     angkor_level5_fire_animation_tick_ = 0;
     angkor_boss_ = checkpoint_angkor_boss_;
+    if (is_bavaria_boss()) {
+        // i.restoreCheckpoint() case 5 calls yVoid(), not a boss snapshot.
+        reset_bavaria_boss();
+        bavaria_boss_.shake_ticks = 0;
+    }
     if (is_angkor_level5() && in_bounds(18, 63)) {
         // cGame.method_347() removes the pressure boulder when restoring a
         // checkpoint, so the trigger cannot immediately restart the chase.
