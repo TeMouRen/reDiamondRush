@@ -1627,8 +1627,11 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
-    const auto draw_gameplay_effects = [&]() {
+    const auto draw_gameplay_effects = [&](SoftwareSurface& target, bool common_only) {
         for (const auto& effect : frame.gameplay_effects) {
+        if (common_only && effect.kind != dr::GameplayEffectKind::Common) {
+            continue;
+        }
         const auto effect_x = static_cast<int>(effect.x) * tile_size - camera_pixel_x;
         const auto effect_y = static_cast<int>(effect.y) * tile_size - camera_pixel_y;
         const dr::SpriteBlob* blob = nullptr;
@@ -1661,13 +1664,14 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             : std::min<std::size_t>(source_tick, animation.frames.size() - 1);
         const auto& mapping = animation.frames[effect_frame];
         blit_anchored(
-            surface,
+            target,
             cached_animation_frame(blob, animation_index, effect_frame, 0),
             effect_x + mapping.x,
             effect_y + mapping.y);
         }
     };
 
+    std::optional<SoftwareSurface> raised_reward_scene;
     const bool player_visible = frame.menu.player_invulnerability_ticks == 0 ||
         ((frame.menu.visual_tick >> 1u) & 1u) == 0;
     const bool player_burning = frame.menu.player_burn_ticks > 0 &&
@@ -1692,6 +1696,12 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 frame.menu.player_action_ticks,
                 frame.menu.chest_action_ticks,
                 player_burning);
+            // i.NVoid()/DVoid(): frame 0 of animation 47 redraws the hero,
+            // reward and common effects on a black board, with the HUD intact.
+            if (frame.menu.player_displaying_chest_reward && !player_burning &&
+                requested_animation == 47 && frame_index == 0) {
+                raised_reward_scene.emplace(board_width, board_height, 0xFF000000u);
+            }
             const auto& mapping = animation.frames[frame_index];
             const auto palette = player_burning
                 ? std::size_t{0}
@@ -1701,7 +1711,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             const int player_tile_x = player_world_x - camera_pixel_x;
             const int player_tile_y = player_world_y - camera_pixel_y;
             blit_anchored(
-                surface,
+                raised_reward_scene ? *raised_reward_scene : surface,
                 player,
                 player_tile_x + mapping.x,
                 player_tile_y + mapping.y + player_water_bob_y);
@@ -1874,12 +1884,15 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     // cGame.method_153() emits transient gameplay effects after the second
     // foreground/object pass, so they must also stay above the player.
-    draw_gameplay_effects();
+    if (!raised_reward_scene) {
+        draw_gameplay_effects(surface, false);
+    }
 
     if (dr::chest_reward_visible(
             frame.menu.player_searching_chest,
             frame.menu.player_displaying_chest_reward,
             frame.menu.chest_reward_base.has_value())) {
+        auto& reward_surface = raised_reward_scene ? *raised_reward_scene : surface;
         const int reward_x = player_world_x - camera_pixel_x;
         const int reward_y = player_world_y - camera_pixel_y - tile_size +
             player_water_bob_y;
@@ -1923,24 +1936,27 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             reward_sprite = cached_composition(secret_item_53, 0, 0);
         }
         if (reward_module != nullptr) {
-            surface.blit(
+            reward_surface.blit(
                 *reward_module,
                 reward_x + (tile_size - reward_module->width) / 2,
                 reward_y);
         } else if (reward_sprite != nullptr) {
-            blit_anchored(surface, reward_sprite, reward_x, reward_y);
+            blit_anchored(reward_surface, reward_sprite, reward_x, reward_y);
         }
         if (reward == 41 && frame.menu.chest_reward_amount > 0 &&
             gameplay_ui != nullptr &&
             !gameplay_ui->modules_by_palette.empty() &&
             gameplay_ui->modules_by_palette.front().size() >= 10) {
             blit_ui_number_right(
-                surface,
+                reward_surface,
                 reward_x + tile_size,
                 player_world_y - camera_pixel_y - 10 + player_water_bob_y,
                 frame.menu.chest_reward_amount,
                 gameplay_ui->modules_by_palette.front());
         }
+    }
+    if (raised_reward_scene) {
+        draw_gameplay_effects(*raised_reward_scene, true);
     }
 
     // cGame's boss counter is field_182. Keep the original compact bar shape:
@@ -2016,8 +2032,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     }
 
     SoftwareSurface canvas(240, 320, 0xFF000000u);
-    canvas.blit(surface, 0, 40);
-    if (gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
+    canvas.blit(raised_reward_scene ? *raised_reward_scene : surface, 0, 40);
+    if ((raised_reward_scene || !frame.story.active) &&
+        gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
         !gameplay_ui->modules_by_palette.empty() &&
         gameplay_ui->modules_by_palette.front().size() > 18) {
         const auto& modules = gameplay_ui->modules_by_palette.front();
@@ -2090,8 +2107,13 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         blit_ui_number_right(
             canvas, 227, 308, frame.menu.special_collected, modules);
     }
-    draw_story_surface(hdc, canvas, frame);
+    if (!raised_reward_scene) {
+        draw_story_surface(hdc, canvas, frame);
+    }
     canvas.draw(hdc, 0, 0);
+    if (raised_reward_scene) {
+        return;
+    }
     if (frame.menu.combat_gate_message_ticks > 0) {
         draw_combat_gate_message(hdc, frame,
             RECT{left, top, left + board_width, top + board_height},

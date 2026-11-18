@@ -26,6 +26,7 @@ struct StoryAction final {
         SetForeground,
         SetState,
         HeroDirection,
+        ReleaseHeroDirection,
     };
 
     Kind kind = Kind::SetPlayerLayer;

@@ -1445,6 +1445,15 @@ void Runtime::step_story(std::uint64_t now_ms) {
                 }
             }
             break;
+        case StoryAction::Kind::ReleaseHeroDirection: {
+            const auto animation = frame_.menu.player_animation;
+            if ((animation >= 4 && animation <= 9) ||
+                (animation >= 24 && animation <= 27)) {
+                set_player_animation(static_cast<std::uint8_t>(
+                    frame_.menu.player_facing - 1u));
+            }
+            break;
+        }
         }
     }
     frame_.story = story_.frame();
@@ -1849,7 +1858,8 @@ void Runtime::sync_gameplay_frame() {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     } else if (frame_.menu.player_animation == 10 ||
                frame_.menu.player_animation == 12 ||
-               frame_.menu.player_animation == 19) {
+               frame_.menu.player_animation == 19 ||
+               frame_.menu.player_animation == 47) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     }
 

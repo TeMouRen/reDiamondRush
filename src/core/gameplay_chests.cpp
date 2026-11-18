@@ -14,6 +14,16 @@
 namespace dr {
 using namespace detail;
 
+namespace {
+
+[[nodiscard]] constexpr bool raises_chest_reward(std::uint8_t base) noexcept {
+    // i.UVoid() enters animation 47 for tools, world items and world treasures.
+    return base == 24 || base == 26 || base == 27 || base == 40 || base == 42 ||
+        (base >= 51 && base <= 53);
+}
+
+}  // namespace
+
 void GameplaySession::collect_falling_diamond(std::size_t source) {
     const auto x = static_cast<std::uint16_t>(source % level_.width);
     const auto y = static_cast<std::uint16_t>(source / level_.width);
@@ -126,12 +136,14 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         }
     }
     level_.state_tiles[tile] = -1;
-    spawn_effect(
-        GameplayEffectKind::Common,
-        x,
-        y,
-        static_cast<std::uint8_t>(effect_animation),
-        kCommonEffectSteps);
+    if (!from_chest || !raises_chest_reward(effective_base) || effective_base >= 51) {
+        spawn_effect(
+            GameplayEffectKind::Common,
+            x,
+            y,
+            static_cast<std::uint8_t>(effect_animation),
+            kCommonEffectSteps);
+    }
     return true;
 }
 
@@ -215,14 +227,7 @@ bool GameplaySession::step_chest() {
                     level_.state_tiles[tile] > 0
                 ? static_cast<std::uint16_t>(level_.state_tiles[tile])
                 : 0;
-            // cGame.method_321() enters the separate animation 47 only for
-            // tools, world items and the three saved special items. Keys,
-            // diamonds, health and lives are shown by the 40/48 chest
-            // animation itself and must not extend into animation 47.
-            const auto displays_reward = *chest_reward_base_ == 24 ||
-                *chest_reward_base_ == 26 || *chest_reward_base_ == 27 ||
-                *chest_reward_base_ == 40 || *chest_reward_base_ == 42 ||
-                (*chest_reward_base_ >= 51 && *chest_reward_base_ <= 53);
+            const auto displays_reward = raises_chest_reward(*chest_reward_base_);
             const auto collected = collect_reward(tile, true);
             if (!collected) {
                 chest_tile_.reset();
@@ -261,6 +266,23 @@ bool GameplaySession::step_chest() {
         chest_reward_base_.reset();
         chest_reward_amount_ = 0;
         return false;
+    }
+    // i.UVoid(), animation 47: scatter common effects around the pose on
+    // even world ticks, keeping the hero and the raised item unobstructed.
+    if ((world_ticks_ & 1u) == 0) {
+        const auto hero_x = static_cast<int>(player_x_);
+        const auto hero_y = static_cast<int>(player_y_);
+        auto x = hero_x - 2 + static_cast<int>(world_ticks_ % 5u);
+        const auto y = hero_y - 2 + static_cast<int>(world_ticks_ % 3u);
+        if (x == hero_x && (y == hero_y || y == hero_y - 1)) {
+            x += ((world_ticks_ >> 1u) & 1u) == 0 ? 1 : -1;
+        }
+        if (in_bounds(x, y)) {
+            const auto animation = static_cast<std::uint8_t>((world_ticks_ % 5u) * 3u % 5u);
+            spawn_effect(GameplayEffectKind::Common,
+                static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y),
+                animation, animation == 4 ? 9u : kCommonEffectSteps);
+        }
     }
     ++chest_ticks_;
     if (chest_ticks_ < kChestDisplaySteps) {

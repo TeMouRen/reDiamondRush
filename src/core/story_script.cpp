@@ -387,7 +387,9 @@ void StoryPlayer::update_command(Command& command, const StoryContext& context,
         if (!command.initialized) {
             actions.push_back({StoryAction::Kind::HeroDirection, 0, 0, command.a, 0});
             command.initialized = true;
-        } else if (skipping_ || context.player_motion_ticks <= 0) {
+        } else if (context.player_motion_ticks <= 0) {
+            // Java opcode 10 clears the direction once the step is complete.
+            actions.push_back({StoryAction::Kind::ReleaseHeroDirection});
             command.done = true;
         }
         break;
