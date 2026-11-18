@@ -482,6 +482,7 @@ void Runtime::on_key_down(int vk_code) {
         } else if (vk_code == 0x1B) {
             if (!input_.back) {
                 story_.skip();
+                frame_.story = story_.frame();
             }
             input_.back = true;
         }
@@ -1811,6 +1812,7 @@ void Runtime::sync_gameplay_frame() {
         gameplay_->combat_gate_cutscene_active();
     frame_.menu.prologue_crossing_active = gameplay_->prologue_crossing_active() &&
         !gameplay_->has_story_request() && !story_.active();
+    frame_.menu.prologue_player_hidden = gameplay_->prologue_player_hidden();
     frame_.menu.combat_camera_focus_x = gameplay_->combat_camera_focus_x();
     frame_.menu.combat_camera_focus_y = gameplay_->combat_camera_focus_y();
     frame_.menu.combat_gate_message_text = gameplay_->combat_gate_message_text();

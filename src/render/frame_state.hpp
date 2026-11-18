@@ -130,6 +130,7 @@ struct MenuFrame final {
     bool combat_gate_cutscene_active = false;
     bool story_prologue = false;
     bool prologue_crossing_active = false;
+    bool prologue_player_hidden = false;
     std::int32_t combat_camera_focus_x = 0;
     std::int32_t combat_camera_focus_y = 0;
     std::uint8_t combat_gate_message_text = 57;

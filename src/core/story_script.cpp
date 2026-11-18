@@ -385,12 +385,18 @@ void StoryPlayer::update_command(Command& command, const StoryContext& context,
         break;
     case 10:
         if (!command.initialized) {
+            if (context.player_motion_ticks > 0) {
+                break;
+            }
             actions.push_back({StoryAction::Kind::HeroDirection, 0, 0, command.a, 0});
             command.initialized = true;
         } else if (context.player_motion_ticks <= 0) {
             // Java opcode 10 clears the direction once the step is complete.
             actions.push_back({StoryAction::Kind::ReleaseHeroDirection});
             command.done = true;
+        }
+        if (skipping_) {
+            follow_hero_when_skipping_ = true;
         }
         break;
     case 11:
@@ -539,7 +545,7 @@ std::vector<StoryAction> StoryPlayer::tick(const StoryContext& context) {
     }
 
     frame_ = {};
-    frame_.active = !skipping_;
+    frame_.active = true;
     const auto& first = steps_[step_index_].front();
     frame_.letterbox = !skipping_ && (first.grouped ||
                        (first.opcode != 25 && first.opcode != 26));
@@ -555,7 +561,9 @@ std::vector<StoryAction> StoryPlayer::tick(const StoryContext& context) {
     frame_.portrait_frame = portrait_frame_;
     frame_.portrait_badge = portrait_badge_;
     frame_.portrait_tick = step_ticks_;
-    if (!skipping_) {
+    // Skip stops camera commands at the current view. A remaining hero move
+    // hands the camera back to gameplay tracking.
+    if (!skipping_ || !follow_hero_when_skipping_) {
         frame_.camera_x = effective_camera_x_;
         frame_.camera_y = effective_camera_y_;
     }
@@ -564,7 +572,7 @@ std::vector<StoryAction> StoryPlayer::tick(const StoryContext& context) {
 }
 
 void StoryPlayer::advance(std::uint64_t now_ms) {
-    if (!active() || now_ms < started_at_ms_ || now_ms - started_at_ms_ < 1000) {
+    if (!active() || skipping_ || now_ms < started_at_ms_ || now_ms - started_at_ms_ < 1000) {
         return;
     }
     for (auto& command : steps_[step_index_]) {
@@ -576,7 +584,19 @@ void StoryPlayer::advance(std::uint64_t now_ms) {
     }
 }
 
-void StoryPlayer::skip() { skipping_ = active(); }
+void StoryPlayer::skip() {
+    if (!active() || skipping_) {
+        return;
+    }
+    skipping_ = true;
+    follow_hero_when_skipping_ = false;
+    const auto camera_x = frame_.camera_x;
+    const auto camera_y = frame_.camera_y;
+    frame_ = {};
+    frame_.active = true;
+    frame_.camera_x = camera_x;
+    frame_.camera_y = camera_y;
+}
 
 void StoryPlayer::stop() {
     steps_.clear();

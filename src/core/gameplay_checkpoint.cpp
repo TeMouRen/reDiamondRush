@@ -19,6 +19,7 @@ void GameplaySession::restore_checkpoint() {
     story_active_ = false;
     pending_story_request_.reset();
     prologue_crossing_active_ = false;
+    prologue_player_hidden_ = false;
     if (level_.world_index == 0 && level_.archive_level_index == 13) {
         const auto remove_story_marker = [this](int x, int y) {
             if (!in_bounds(x, y)) {
@@ -160,7 +161,7 @@ void GameplaySession::restore_checkpoint_with_effect() {
         player_x_,
         player_y_,
         5,
-        kCheckpointEffectSteps);
+        kPlayerVanishEffectSteps);
 }
 
 void GameplaySession::capture_checkpoint(bool emit_event) {

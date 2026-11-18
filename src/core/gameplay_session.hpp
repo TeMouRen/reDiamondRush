@@ -314,6 +314,7 @@ public:
     [[nodiscard]] bool story_active() const noexcept;
     [[nodiscard]] bool has_story_request() const noexcept;
     [[nodiscard]] bool prologue_crossing_active() const noexcept;
+    [[nodiscard]] bool prologue_player_hidden() const noexcept;
     [[nodiscard]] bool queue_story_request(int script_id) noexcept;
     [[nodiscard]] std::optional<int> take_story_request() noexcept;
     [[nodiscard]] bool scripted_set_base(int x, int y, int base);
@@ -416,7 +417,7 @@ private:
     void begin_tick(std::uint64_t now_ms);
     [[nodiscard]] std::optional<MoveResult> step_status_phase();
     [[nodiscard]] MoveResult step_player_phase();
-    void advance_player_motion_after_world_step() noexcept;
+    void advance_player_motion_after_world_step();
 
     [[nodiscard]] std::size_t index(std::uint16_t x, std::uint16_t y) const noexcept;
     [[nodiscard]] bool in_bounds(int x, int y) const noexcept;
@@ -652,6 +653,7 @@ private:
     bool prologue_second_death_story_ = false;
     bool prologue_crossing_seen_ = false;
     bool prologue_crossing_active_ = false;
+    bool prologue_player_hidden_ = false;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
     WorldLevel checkpoint_level_;

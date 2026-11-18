@@ -77,7 +77,7 @@ std::optional<MoveResult> GameplaySession::step_status_phase() {
     return std::nullopt;
 }
 
-void GameplaySession::advance_player_motion_after_world_step() noexcept {
+void GameplaySession::advance_player_motion_after_world_step() {
     if (player_frozen_) {
         // method_304() moves the shell first; UVoid() follows it only after
         // the world scan, then copies its interpolation without a second step.
@@ -124,6 +124,15 @@ void GameplaySession::advance_player_motion_after_world_step() noexcept {
         *player_motion_started_tick_ >= world_ticks_) {
         player_motion_started_tick_.reset();
         return;
+    }
+    // cGame.method_267 hides the player as the last 6 pixels of the
+    // seal step are consumed. The particle stays anchored to the destination.
+    if (!prologue_player_hidden_ && !player_turning_ && player_motion_ticks_ == 6 &&
+        level_.world_index == 0 && level_.archive_level_index == 13 &&
+        player_x_ == 61 && player_y_ == 3) {
+        prologue_player_hidden_ = true;
+        spawn_effect(GameplayEffectKind::Common, player_x_, player_y_, 5,
+                     detail::kPlayerVanishEffectSteps);
     }
     player_motion_ticks_ = static_cast<std::uint8_t>(
         player_motion_ticks_ > 6 ? player_motion_ticks_ - 6 : 0);

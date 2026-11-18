@@ -68,6 +68,7 @@ struct StoryVisual final {
 };
 
 struct StoryFrame final {
+    // The script remains active while Skip runs its remaining gameplay commands.
     bool active = false;
     bool letterbox = false;
     bool skip_label = false;
@@ -137,6 +138,7 @@ private:
     int script_id_ = -1;
     std::uint64_t started_at_ms_ = 0;
     bool skipping_ = false;
+    bool follow_hero_when_skipping_ = false;
     bool portrait_visible_ = false;
     int portrait_x_ = 0;
     int portrait_y_ = 0;

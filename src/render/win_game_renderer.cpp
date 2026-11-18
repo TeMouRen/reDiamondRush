@@ -1671,9 +1671,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     };
 
+    // The seal's lit overlay belongs under the hero and the disappearance effect.
+    if (frame.menu.story_prologue && frame.menu.player_y == 3 &&
+        (frame.menu.player_x == 60 || frame.menu.player_x == 61)) {
+        blit_anchored(surface,
+            cached_composition(find_sprite_blob(frame, "mmv.f", 0), 1, 0),
+            1440 - camera_pixel_x, 48 - camera_pixel_y);
+    }
+
     std::optional<SoftwareSurface> raised_reward_scene;
-    const bool player_visible = frame.menu.player_invulnerability_ticks == 0 ||
-        ((frame.menu.visual_tick >> 1u) & 1u) == 0;
+    const bool player_visible = !frame.menu.prologue_player_hidden &&
+        (frame.menu.player_invulnerability_ticks == 0 ||
+         ((frame.menu.visual_tick >> 1u) & 1u) == 0);
     const bool player_burning = frame.menu.player_burn_ticks > 0 &&
         burnt_player_blob != nullptr && !burnt_player_blob->animations.empty();
     const auto* active_player_blob = player_burning ? burnt_player_blob : player_blob;
@@ -2014,14 +2023,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         }
     }
 
-    // i.LVoid(): the prologue exit seal is visible only when the hero reaches
-    // its two adjacent tiles. It is a separate mmv.f frame, not a map tile.
-    if (frame.menu.story_prologue && frame.menu.player_y == 3 &&
-        (frame.menu.player_x == 60 || frame.menu.player_x == 61)) {
-        blit_anchored(surface,
-            cached_composition(find_sprite_blob(frame, "mmv.f", 0), 1, 0),
-            1440 - camera_pixel_x, 48 - camera_pixel_y);
-    }
     if (frame.menu.story_prologue && frame.menu.prologue_crossing_active &&
         !frame.story.active) {
         blit_anchored(surface,

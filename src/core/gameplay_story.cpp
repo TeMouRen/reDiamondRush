@@ -18,6 +18,10 @@ bool GameplaySession::prologue_crossing_active() const noexcept {
     return prologue_crossing_active_;
 }
 
+bool GameplaySession::prologue_player_hidden() const noexcept {
+    return prologue_player_hidden_;
+}
+
 bool GameplaySession::queue_story_request(int script_id) noexcept {
     if (script_id < 0 || story_active_ || pending_story_request_) {
         return false;
