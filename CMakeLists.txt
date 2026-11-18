@@ -43,6 +43,7 @@ add_executable(diamond_rush_win WIN32
   src/core/gameplay_mechanisms.cpp
   src/core/gameplay_objects.cpp
   src/core/gameplay_physics.cpp
+  src/core/gameplay_tibet_boss.cpp
   src/core/gameplay_player.cpp
   src/core/gameplay_session.cpp
   src/core/gameplay_tick.cpp
@@ -52,12 +53,16 @@ add_executable(diamond_rush_win WIN32
   src/core/resource_locator.cpp
   src/core/runtime.cpp
   src/core/sprite_decoder.cpp
+  src/core/story_script.cpp
+  src/core/gameplay_story.cpp
   src/core/text_catalog.cpp
   src/core/world_archive.cpp
   src/core/world_map.cpp
   src/input/input_state.cpp
+  src/render/bitmap_font.cpp
   src/render/frame_state.cpp
   src/render/win_game_renderer.cpp
+  src/render/win_story_renderer.cpp
   src/render/win_renderer.cpp
   src/save/save_system.cpp
   src/skel/win/win_main.cpp

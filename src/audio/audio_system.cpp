@@ -37,6 +37,24 @@ std::size_t sound_index(SoundId sound) {
     return static_cast<std::size_t>(sound);
 }
 
+bool is_reusable_short_effect(SoundId sound) {
+    switch (sound) {
+    case SoundId::Switch:
+    case SoundId::HeroHurt:
+    case SoundId::HammerBlocked:
+    case SoundId::Mine:
+    case SoundId::Working:
+    case SoundId::EnemyHurt:
+    case SoundId::Break:
+    case SoundId::Hooking:
+    case SoundId::Water:
+    case SoundId::Boulder:
+        return true;
+    default:
+        return false;
+    }
+}
+
 }  // namespace
 
 AudioSystem::AudioSystem(
@@ -115,6 +133,12 @@ bool AudioSystem::play(SoundId sound, std::uint64_t now_ms) {
         if (current_priority_ >= requested_priority &&
             (current_priority_ != requested_priority || elapsed <= 50)) {
             return false;
+        }
+        if (*current_sound_ == sound && is_reusable_short_effect(sound) &&
+            backend_->is_playing()) {
+            // The original reuses the running MIDI player for repeated short effects.
+            current_started_at_ms_ = now_ms;
+            return true;
         }
         stop();
     }

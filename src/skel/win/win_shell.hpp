@@ -28,6 +28,7 @@ private:
 
     LRESULT handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
     void create_window();
+    void recreate_ui_font();
     void register_class() const;
     [[nodiscard]] bool update_frame();
     void paint();

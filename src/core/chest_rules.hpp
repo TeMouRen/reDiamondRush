@@ -4,6 +4,9 @@
 
 namespace dr {
 
+// Fully open blue chest frame; the renderer clamps shorter red animations.
+inline constexpr std::uint8_t kChestOpenFrame = 3;
+
 enum class ChestRewardPersistence : std::uint8_t {
     ReopensOnLevelEntry,
     RemovedOnLevelComplete,

@@ -11,6 +11,14 @@ namespace {
 
 using ByteBuffer = std::vector<std::uint8_t>;
 
+bool valid_locale(std::string_view locale) {
+    return !locale.empty() && std::all_of(locale.begin(), locale.end(), [](char character) {
+        return (character >= 'a' && character <= 'z') ||
+            (character >= 'A' && character <= 'Z') ||
+            (character >= '0' && character <= '9') || character == '-' || character == '_';
+    });
+}
+
 std::uint16_t read_u16_be(const ByteBuffer& bytes, std::size_t offset) {
     return static_cast<std::uint16_t>(
         (static_cast<std::uint16_t>(bytes[offset]) << 8) |
@@ -184,6 +192,46 @@ std::optional<TextCatalog> parse_catalog(
 
 TextCatalog::TextCatalog(std::string file_name, std::vector<std::string> entries)
     : file_name_(std::move(file_name)), entries_(std::move(entries)) {}
+
+std::optional<TextCatalog> TextCatalog::load_exact(
+    const std::filesystem::path& resource_root,
+    std::string_view locale,
+    std::string& error) {
+    error.clear();
+    if (!valid_locale(locale)) {
+        error = "invalid language locale";
+        return std::nullopt;
+    }
+    return parse_catalog(resource_root / ("lang." + std::string(locale)), error);
+}
+
+std::vector<std::string> TextCatalog::available_locales(
+    const std::filesystem::path& resource_root) {
+    std::vector<std::string> locales;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(resource_root, error), end;
+         !error && entry != end; entry.increment(error)) {
+        if (!entry->is_regular_file(error)) {
+            continue;
+        }
+        const auto file_name = entry->path().filename().string();
+        if (file_name.rfind("lang.", 0) != 0) {
+            continue;
+        }
+        const auto locale = file_name.substr(5);
+        std::string parse_error;
+        if (load_exact(resource_root, locale, parse_error)) {
+            locales.push_back(locale);
+        }
+    }
+    std::sort(locales.begin(), locales.end(), [](const std::string& left, const std::string& right) {
+        if (left == "xx" || right == "xx") {
+            return left == "xx" && right != "xx";
+        }
+        return left < right;
+    });
+    return locales;
+}
 
 std::optional<TextCatalog> TextCatalog::load(
     const std::filesystem::path& resource_root,

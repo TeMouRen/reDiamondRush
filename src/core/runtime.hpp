@@ -11,6 +11,7 @@
 #include "audio/audio_system.hpp"
 #include "core/asset_report.hpp"
 #include "core/gameplay_session.hpp"
+#include "core/story_script.hpp"
 #include "core/text_catalog.hpp"
 #include "input/input_state.hpp"
 #include "render/frame_state.hpp"
@@ -57,6 +58,10 @@ private:
     void enter_world(std::size_t world_index);
     void enter_level(std::size_t level_index);
     void load_active_level();
+    void start_prologue();
+    void finish_prologue();
+    void step_story(std::uint64_t now_ms);
+    void reset_story();
     void process_gameplay_input(bool gated_before_step);
     [[nodiscard]] bool gameplay_input_gated() const noexcept;
     [[nodiscard]] bool move_player(MoveDirection direction, bool turn_requested);
@@ -74,6 +79,8 @@ private:
     void store_save_record();
     void load_preferences();
     void store_preferences();
+    [[nodiscard]] bool select_language(std::size_t index, bool persist);
+    void cycle_language(int direction);
     void rebuild_new_game();
     void return_to_menu();
     [[nodiscard]] std::size_t level_count_for_current_world() const;
@@ -86,7 +93,9 @@ private:
 
     AudioSystem audio_;
     AssetReport asset_report_;
+    StoryPlayer story_;
     std::optional<TextCatalog> text_catalog_;
+    std::string language_locale_;
     SaveSystem save_;
     InputState input_;
     FrameState frame_;

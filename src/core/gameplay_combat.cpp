@@ -81,7 +81,8 @@ void GameplaySession::initialize_combat_gates() {
                         (static_cast<std::int32_t>(group) << 8) | 0x30;
                     target_trigger = (state << 8) | kDoorTrigger;
                 }
-            } else if (target_code == 14 || target_code == 33) {
+            } else if ((target_code == 14 || target_code == 33) &&
+                       (target_trigger >> 8) == 0) {
                 target_trigger = (0xff << 8) | target_code;
             }
         }
@@ -272,10 +273,10 @@ void GameplaySession::set_combat_gate_targets(std::uint8_t group, bool open) {
                 }
                 open_door(target);
             } else if (code == 14 || code == 33) {
-                const auto state = target_trigger >> 8;
-                const auto next_state = open ? 0 : 0xff;
-                if (state != next_state) {
-                    target_trigger = (next_state << 8) | code;
+                // A gate only changes closed chests. An already opened chest
+                // (including one restored from the save) keeps its frame.
+                if (open ? chest_is_locked(target_trigger) : (target_trigger >> 8) == 0) {
+                    target_trigger = open ? code : (0xff << 8) | code;
                     opened_target = opened_target || open;
                 }
             }

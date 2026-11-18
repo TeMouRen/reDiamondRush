@@ -342,26 +342,45 @@ bool GameplaySession::step_bavaria_boss() {
     return true;
 }
 
-void GameplaySession::finish_bavaria_boss_frame() {
-    const auto& boss = bavaria_boss_;
-    if (!boss.active || boss.phase != 12 ||
-        boss.animation >= bavaria_animation_y_offsets_.size() ||
-        boss.animation_frame >= bavaria_animation_y_offsets_[boss.animation].size()) {
-        return;
-    }
-    // method_182() calls method_268() after the game update while drawing.
-    // Keep that once-per-50ms side effect at the simulation tail so Windows
-    // redraw frequency cannot change damage. Camera offsets cancel out.
-    // The Java outer loop increments aSInt/frameCounter between update and
-    // draw. Absolute entry phase still follows the port's gameplay clock.
+void GameplaySession::finish_boss_death_effect_frame() {
     const auto draw_tick = world_ticks_ + 1;
-    const auto explosion_x = boss.anchor_x + static_cast<int>(
-        (draw_tick % 48) * (static_cast<std::uint32_t>(boss.phase_ticks) % 48) % 48);
-    const auto explosion_y = 504 +
-        bavaria_animation_y_offsets_[boss.animation][boss.animation_frame] + 24;
-    if (std::abs(static_cast<int>(player_x_) - explosion_x / kTileSize) <= 1 &&
-        std::abs(static_cast<int>(player_y_) - explosion_y / kTileSize) <= 1) {
-        static_cast<void>(apply_damage(1));
+    const auto sweep = [draw_tick](std::int32_t phase_ticks) {
+        const auto positive_ticks = static_cast<std::uint64_t>(
+            std::max<std::int32_t>(0, phase_ticks));
+        return static_cast<int>((draw_tick % 48) * (positive_ticks % 48) % 48);
+    };
+    const auto damage_if_near = [this](int explosion_x, int explosion_y) {
+        // cGame.method_268() checks the 3x3 tile neighborhood around each
+        // explosion and routes contact through the regular player damage path.
+        if (std::abs(static_cast<int>(player_x_) - explosion_x / kTileSize) <= 1 &&
+            std::abs(static_cast<int>(player_y_) - explosion_y / kTileSize) <= 1) {
+            static_cast<void>(apply_damage(1));
+        }
+    };
+
+    const auto& angkor = angkor_boss_;
+    if (angkor.active && angkor.phase == 7) {
+        damage_if_near(
+            angkor.anchor_x + sweep(angkor.phase_ticks),
+            angkor.anchor_y - (angkor.damage_phase == 10 ? 144 : 0));
+    }
+
+    const auto& bavaria = bavaria_boss_;
+    if (bavaria.active && bavaria.phase == 12 &&
+        bavaria.animation < bavaria_animation_y_offsets_.size() &&
+        bavaria.animation_frame < bavaria_animation_y_offsets_[bavaria.animation].size()) {
+        damage_if_near(
+            bavaria.anchor_x + sweep(bavaria.phase_ticks),
+            504 + bavaria_animation_y_offsets_[bavaria.animation][bavaria.animation_frame] + 24);
+    }
+
+    const auto& tibet = tibet_boss_;
+    if (tibet.active && tibet.phase == 12 &&
+        tibet.animation < tibet_animation_y_offsets_.size() &&
+        tibet.animation_frame < tibet_animation_y_offsets_[tibet.animation].size()) {
+        damage_if_near(
+            tibet.anchor_x + sweep(tibet.phase_ticks),
+            504 + tibet_animation_y_offsets_[tibet.animation][tibet.animation_frame] + 24);
     }
 }
 

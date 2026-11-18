@@ -138,14 +138,19 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             return 0;
         }
         if (message == WM_LBUTTONDBLCLK && frame.menu.debug_teleport_enabled) {
+            const auto canvas_mouse = render::canvas_point(client, mouse);
             const auto view = render::game_board_view(client, frame);
-            if (view && PtInRect(&view->board, mouse)) {
-                const int x = (mouse.x - view->board.left + view->camera_pixel_x) /
-                    render::GameBoardView::kTileSize;
-                const int y = (mouse.y - view->board.top + view->camera_pixel_y) /
-                    render::GameBoardView::kTileSize;
-                if (runtime_.debug_teleport_player(x, y)) {
-                    InvalidateRect(hwnd, nullptr, FALSE);
+            if (canvas_mouse && view && PtInRect(&view->board, *canvas_mouse)) {
+                const int world_pixel_x =
+                    canvas_mouse->x - view->board.left + view->camera_pixel_x;
+                const int world_pixel_y =
+                    canvas_mouse->y - view->board.top + view->camera_pixel_y;
+                if (world_pixel_x >= 0 && world_pixel_y >= 0) {
+                    const int x = world_pixel_x / render::GameBoardView::kTileSize;
+                    const int y = world_pixel_y / render::GameBoardView::kTileSize;
+                    if (runtime_.debug_teleport_player(x, y)) {
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
                 }
             }
         }
@@ -179,11 +184,30 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
     case WM_GETMINMAXINFO: {
         auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
         const UINT dpi = GetDpiForWindow(hwnd);
-        RECT minimum_client{0, 0, 960, 640};
+        RECT minimum_client{0, 0, 240,
+#ifdef _DEBUG
+            384
+#else
+            320
+#endif
+        };
         AdjustWindowRectExForDpi(
             &minimum_client, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
         limits->ptMinTrackSize.x = minimum_client.right - minimum_client.left;
         limits->ptMinTrackSize.y = minimum_client.bottom - minimum_client.top;
+        return 0;
+    }
+    case WM_SIZE:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_DPICHANGED: {
+        const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                     suggested->right - suggested->left,
+                     suggested->bottom - suggested->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        recreate_ui_font();
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case WM_PAINT:
@@ -217,14 +241,24 @@ void WinShell::create_window() {
         throw std::runtime_error(format_last_error("CreateWindowExW failed"));
     }
 
-    ui_font_ = CreateFontW(
+    recreate_ui_font();
+
+    ShowWindow(window_, show_command_);
+    UpdateWindow(window_);
+}
+
+void WinShell::recreate_ui_font() {
+    HFONT font = CreateFontW(
         -MulDiv(18, static_cast<int>(GetDpiForWindow(window_)), 96),
         0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
-
-    ShowWindow(window_, show_command_);
-    UpdateWindow(window_);
+    if (font != nullptr) {
+        if (ui_font_ != nullptr) {
+            DeleteObject(ui_font_);
+        }
+        ui_font_ = font;
+    }
 }
 
 void WinShell::register_class() const {

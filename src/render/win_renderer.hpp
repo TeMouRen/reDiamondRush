@@ -10,6 +10,15 @@
 
 namespace dr::win::render {
 
+struct CanvasViewport final {
+    static constexpr int kWidth = 240;
+    static constexpr int kHeight = 320;
+    RECT bounds{};
+};
+
+[[nodiscard]] CanvasViewport game_canvas_viewport(const RECT& client);
+[[nodiscard]] std::optional<POINT> canvas_point(const RECT& client, POINT physical);
+
 struct GameBoardView final {
     static constexpr int kTileSize = 24;
     RECT board{};

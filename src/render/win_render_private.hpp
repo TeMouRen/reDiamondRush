@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "render/win_renderer.hpp"
+#include "render/bitmap_font.hpp"
 
 namespace dr::win {
 
@@ -22,6 +23,9 @@ public:
         : width_(width),
           height_(height),
           pixels_(static_cast<std::size_t>(width) * height, color | 0xFF000000u) {}
+
+    [[nodiscard]] int width() const noexcept { return width_; }
+    [[nodiscard]] int height() const noexcept { return height_; }
 
     void fill(int left, int top, int width, int height, std::uint32_t color) {
         const int clipped_left = std::clamp(left, 0, width_);
@@ -62,6 +66,24 @@ public:
 
     void blit(const dr::DecodedImage& image, int left, int top) {
         blit_impl(image, left, top, 0, 0, width_, height_);
+    }
+
+    void blit(const SoftwareSurface& source, int left, int top) {
+        const int x0 = std::max(0, left);
+        const int y0 = std::max(0, top);
+        const int x1 = std::min(width_, left + source.width_);
+        const int y1 = std::min(height_, top + source.height_);
+        if (x1 <= x0 || y1 <= y0) {
+            return;
+        }
+        for (int y = y0; y < y1; ++y) {
+            const auto source_offset = static_cast<std::size_t>(y - top) * source.width_ +
+                static_cast<std::size_t>(x0 - left);
+            const auto target_offset = static_cast<std::size_t>(y) * width_ +
+                static_cast<std::size_t>(x0);
+            std::copy_n(source.pixels_.begin() + source_offset, x1 - x0,
+                pixels_.begin() + target_offset);
+        }
     }
 
     void blit_clipped(
@@ -167,10 +189,13 @@ void text_centered(
     HDC hdc, const RECT& rect, const std::wstring& text, COLORREF color = kTextColor);
 std::wstring localized(
     const FrameState& frame, std::size_t index, std::wstring_view fallback);
+std::wstring localized_ui(
+    const FrameState& frame, std::wstring_view english, std::wstring_view albanian,
+    std::wstring_view simplified_chinese, std::wstring_view traditional_chinese);
 void draw_combat_gate_message(
-    HDC hdc, const RECT& viewport, const std::wstring& message);
-void draw_brand(HDC hdc, const RECT& client, const std::wstring& section);
-void draw_footer(HDC hdc, const RECT& client, const std::wstring& text);
+    HDC hdc, const FrameState& frame, const RECT& viewport, const std::wstring& message);
+void draw_brand(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& section);
+void draw_footer(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& text);
 const SpriteBlob* find_sprite_blob(
     const FrameState& frame, const std::string& file_name, std::size_t entry_index);
 const RenderedSprite* cached_composition(
@@ -192,6 +217,9 @@ void blit_ui_number_right(
     int top,
     std::size_t value,
     const std::vector<DecodedImage>& modules);
+void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& frame);
+void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport);
 void draw_game_screen(HDC hdc, const RECT& client, const FrameState& frame);
+void draw_game_debug_panel(HDC hdc, const RECT& client, const FrameState& frame);
 
 }  // namespace dr::win

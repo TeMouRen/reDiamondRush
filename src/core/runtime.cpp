@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string_view>
@@ -23,11 +25,40 @@ namespace {
 
 constexpr std::string_view kSaveFileName = "diamond_rush.sav";
 constexpr std::string_view kPreferencesFileName = "preferences.bin";
-constexpr std::array<std::uint8_t, 4> kPreferencesMagic{'D', 'R', 'P', 1};
+constexpr std::array<std::uint8_t, 4> kPreferencesMagic{'D', 'R', 'P', 2};
 constexpr double kGameplayStepSeconds = 1.0 / 20.0;
 constexpr std::uint8_t kShopOwnedText = 0;
 constexpr std::uint8_t kShopBuyText = 6;
 constexpr std::uint8_t kShopInsufficientDiamondsText = 41;
+
+std::string normalized_locale(std::string_view locale) {
+    std::string normalized(locale);
+    for (auto& character : normalized) {
+        if (character >= 'A' && character <= 'Z') {
+            character = static_cast<char>(character - 'A' + 'a');
+        } else if (character == '_') {
+            character = '-';
+        }
+    }
+    return normalized;
+}
+
+std::string language_display_name(std::string_view locale) {
+    const auto normalized = normalized_locale(locale);
+    if (normalized == "xx") {
+        return "English";
+    }
+    if (normalized == "sq") {
+        return "Shqip";
+    }
+    if (normalized == "zh-cn") {
+        return "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87";
+    }
+    if (normalized == "zh-tw") {
+        return "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87";
+    }
+    return std::string(locale);
+}
 
 std::filesystem::path default_save_root() {
 #if defined(_MSC_VER)
@@ -66,6 +97,77 @@ bool is_treasure_level(std::size_t world_index, std::size_t level_index) noexcep
         (world_index == 2 && level_index == 10);
 }
 
+bool prologue_completed(const GameSaveRecord& save) {
+    if (save.bytes.size() > 13 && save.bytes[13] != 0) {
+        return true;
+    }
+    // Older port saves never wrote the demo flag.
+    return std::any_of(save.worlds.begin(), save.worlds.end(), [](const SavedWorld& world) {
+        return std::any_of(world.levels.begin(), world.levels.end(),
+            [](const SavedLevel& level) { return (level.flags & 2u) != 0; });
+    });
+}
+
+std::optional<SpritePack> load_story_sprites(
+    const std::filesystem::path& resource_root, std::string& error) {
+    std::ifstream stream(resource_root / "demoSpr.bin", std::ios::binary);
+    const std::vector<std::uint8_t> bytes{
+        std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    const auto read_u16 = [&](std::size_t offset) {
+        return static_cast<std::uint16_t>(bytes[offset] |
+            (static_cast<std::uint16_t>(bytes[offset + 1]) << 8));
+    };
+    if (bytes.size() < 2) {
+        error = "demoSpr.bin is missing or truncated";
+        return std::nullopt;
+    }
+    const auto count = read_u16(0);
+    SpritePack pack;
+    pack.file_name = "demoSpr.bin";
+    pack.entries.resize(count);
+    std::vector<bool> seen(count, false);
+    std::size_t cursor = 2;
+    for (std::size_t index = 0; index < count; ++index) {
+        if (bytes.size() - cursor < 6) {
+            error = "demoSpr.bin has a truncated sprite record";
+            return std::nullopt;
+        }
+        const auto id = read_u16(cursor);
+        const auto size = static_cast<std::uint32_t>(read_u16(cursor + 2)) |
+            (static_cast<std::uint32_t>(read_u16(cursor + 4)) << 16);
+        cursor += 6;
+        if (id >= count || size > bytes.size() - cursor || seen[id]) {
+            error = "demoSpr.bin has an invalid sprite record";
+            return std::nullopt;
+        }
+        seen[id] = true;
+        auto& entry = pack.entries[id];
+        entry.byte_size = size;
+        const std::vector<std::uint8_t> sprite_bytes(
+            bytes.begin() + static_cast<std::ptrdiff_t>(cursor),
+            bytes.begin() + static_cast<std::ptrdiff_t>(cursor + size));
+        entry.blob = decode_sprite_blob(sprite_bytes, entry.error);
+        if (!entry.blob && id == 0) {
+            const auto strict_error = entry.error;
+            std::string compatible_error;
+            entry.blob = decode_sprite_blob_for_export(sprite_bytes, compatible_error);
+            if (entry.blob) {
+                entry.error = "static portrait frame compatibility: " + strict_error;
+            } else if (!compatible_error.empty()) {
+                entry.error += "; compatible decode: " + compatible_error;
+            }
+        }
+        if (!entry.blob) {
+            if (!error.empty()) {
+                error += "; ";
+            }
+            error += "demoSpr.bin[" + std::to_string(id) + "]: " + entry.error;
+        }
+        cursor += size;
+    }
+    return pack;
+}
+
 } // namespace
 
 Runtime::Runtime(std::filesystem::path resource_root)
@@ -91,6 +193,7 @@ Runtime::Runtime(
     std::string locale)
     : audio_(resource_root, std::move(audio_backend)),
       asset_report_(inspect_assets(resource_root)),
+      story_(resource_root),
       save_(std::move(save_root)),
       maps_(3),
       worlds_(3) {
@@ -101,12 +204,45 @@ Runtime::Runtime(
         return;
     }
 
-    std::string language_error;
-    text_catalog_ = TextCatalog::load(resource_root, locale, language_error);
-    if (text_catalog_) {
-        frame_.localized_text = text_catalog_->entries();
-    } else if (!language_error.empty()) {
-        asset_report_.errors.push_back("language: " + language_error);
+    for (const auto& available_locale : TextCatalog::available_locales(resource_root)) {
+        frame_.available_languages.push_back({
+            available_locale, language_display_name(available_locale)});
+    }
+    const auto find_language = [&](std::string_view requested_locale) {
+        const auto requested = normalized_locale(requested_locale);
+        return std::find_if(
+            frame_.available_languages.begin(), frame_.available_languages.end(),
+            [&](const LanguageOption& option) {
+                return normalized_locale(option.locale) == requested;
+            });
+    };
+    auto language = find_language(language_locale_);
+    if (language == frame_.available_languages.end()) {
+        language = find_language(locale);
+    }
+    if (language == frame_.available_languages.end()) {
+        language = find_language(std::string_view(locale).substr(0, locale.find_first_of("-_")));
+    }
+    if (language == frame_.available_languages.end()) {
+        language = find_language("xx");
+    }
+    if (language != frame_.available_languages.end()) {
+        static_cast<void>(select_language(static_cast<std::size_t>(
+            std::distance(frame_.available_languages.begin(), language)), false));
+    } else {
+        asset_report_.errors.push_back("language: no valid language catalogs are available");
+    }
+
+    std::ifstream character_map_stream(resource_root / "mc", std::ios::binary);
+    std::array<std::uint8_t, 256> character_map{};
+    if (character_map_stream.read(
+            reinterpret_cast<char*>(character_map.data()),
+            static_cast<std::streamsize>(character_map.size())) &&
+        character_map_stream.peek() == std::char_traits<char>::eof()) {
+        frame_.font_character_map = character_map;
+        frame_.font_character_map_ready = true;
+    } else {
+        asset_report_.errors.push_back("mc: expected a 256-byte font character map");
     }
 
     std::string decode_error;
@@ -124,10 +260,10 @@ Runtime::Runtime(
         }
     }
 
-    constexpr std::array<std::string_view, 16> kGameSpritePacks{
+    constexpr std::array<std::string_view, 18> kGameSpritePacks{
         "ui.f", "0.f", "1.f", "2.f", "cm.f",
         "gen0.f", "gen1.f", "gen2.f", "gen3.f", "gen4.f", "o.f",
-        "ms.f", "mmv.f", "mm0.f", "b0.f", "b1.f"};
+        "ms.f", "mmv.f", "mm0.f", "b0.f", "b1.f", "mm1.f", "demoui.f"};
     for (const auto pack_name : kGameSpritePacks) {
         std::string pack_error;
         auto pack = load_sprite_pack(
@@ -139,6 +275,17 @@ Runtime::Runtime(
         } else if (!pack_error.empty()) {
             asset_report_.errors.push_back(pack_error);
         }
+    }
+
+    std::string story_sprite_error;
+    if (auto sprites = load_story_sprites(asset_report_.root, story_sprite_error)) {
+        frame_.sprite_packs.push_back(std::move(*sprites));
+    }
+    if (!story_sprite_error.empty()) {
+        asset_report_.errors.push_back(story_sprite_error);
+    }
+    if (!story_.ready()) {
+        asset_report_.errors.push_back("story: " + story_.error());
     }
 
     for (std::size_t world = 0; world < 3; ++world) {
@@ -237,6 +384,17 @@ void Runtime::tick(double dt_seconds) {
             // not immediately start a second move or tool action.
             const auto gated_before_step = gameplay_input_gated();
             const auto result = gameplay_->step(now_ms);
+            if (result != MoveResult::Restored && result != MoveResult::Died &&
+                result != MoveResult::Completed) {
+                step_story(now_ms);
+                if (frame_.menu.story_prologue && !story_.active() &&
+                    !gameplay_->has_story_request() &&
+                    gameplay_->player_y() == 3 &&
+                    (gameplay_->player_x() == 60 || gameplay_->player_x() == 61)) {
+                    finish_prologue();
+                    break;
+                }
+            }
             if (result != MoveResult::Completed &&
                 result != MoveResult::Restored &&
                 result != MoveResult::Died) {
@@ -245,10 +403,10 @@ void Runtime::tick(double dt_seconds) {
             if (frame_.menu.screen != ScreenState::Game || !gameplay_) {
                 break;
             }
-            // Java's Bavaria death explosion applies damage during repaint,
-            // after this frame's player input has committed. Keep that side
-            // effect on the fixed simulation tick, never the host paint rate.
-            gameplay_->finish_bavaria_boss_frame();
+            // Java applies Boss death-explosion damage during repaint, after
+            // player input commits. Keep it on the simulation tick, not the
+            // host paint rate, using the simulation frame counter.
+            gameplay_->finish_boss_death_effect_frame();
             if (!no_keys_pressed_ && frame_.menu.player_facing != 0) {
                 input_turn_cooldown_ticks_ = 10;
             }
@@ -274,6 +432,7 @@ void Runtime::tick(double dt_seconds) {
                 break;
             }
             if (result == MoveResult::Died) {
+                reset_story();
                 frame_.menu.screen = ScreenState::GameOver;
                 frame_.menu.selected_item = 0;
                 break;
@@ -314,6 +473,20 @@ bool Runtime::debug_teleport_player(int x, int y) {
 #endif
 
 void Runtime::on_key_down(int vk_code) {
+    if (frame_.menu.screen == ScreenState::Game && story_.active()) {
+        if (vk_code == 0x20 || vk_code == 0x0D || vk_code == 0x58 || vk_code == 0x5A) {
+            if (!input_.action) {
+                story_.advance(static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0));
+            }
+            input_.action = true;
+        } else if (vk_code == 0x1B) {
+            if (!input_.back) {
+                story_.skip();
+            }
+            input_.back = true;
+        }
+        return;
+    }
     switch (vk_code) {
     case 0x25:
     case 0x27:
@@ -669,9 +842,13 @@ void Runtime::handle_navigation(int direction) {
             (static_cast<int>(menu.selected_item) + direction + 2) % 2);
         break;
     case ScreenState::Options:
+        if (menu.selected_item == 2 && (direction == -1 || direction == 1)) {
+            cycle_language(direction);
+            break;
+        }
         direction = direction < 0 ? -1 : 1;
         menu.selected_item = static_cast<std::size_t>(
-            (static_cast<int>(menu.selected_item) + direction + 3) % 3);
+            (static_cast<int>(menu.selected_item) + direction + 4) % 4);
         break;
     case ScreenState::Game:
         break;
@@ -726,6 +903,7 @@ void Runtime::navigate_world_map(int direction) {
         selected = prefer_first ? first_candidate : last_candidate;
     }
     if (selected) {
+        frame_.menu.world_map_facing_left = map.nodes[*selected].x < current.x;
         frame_.menu.level_index = *selected;
         frame_.menu.archive_level_index = selected_archive_level().value_or(0);
     }
@@ -743,6 +921,10 @@ void Runtime::handle_action() {
             if (!menu.save_ready) {
                 return;
             }
+            if (save_record_ && !prologue_completed(*save_record_)) {
+                start_prologue();
+                break;
+            }
             audio_.stop();
             menu.screen = ScreenState::WorldSelect;
             menu.selected_item = menu.world_index;
@@ -752,9 +934,7 @@ void Runtime::handle_action() {
             } else {
                 rebuild_new_game();
                 if (menu.save_ready) {
-                    audio_.stop();
-                    menu.screen = ScreenState::WorldSelect;
-                    menu.selected_item = 0;
+                    start_prologue();
                 }
             }
         } else if (menu.selected_item == 2) {
@@ -862,6 +1042,8 @@ void Runtime::handle_action() {
                     SoundId::Switch,
                     static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
             }
+        } else if (menu.selected_item == 2) {
+            cycle_language(1);
         } else {
             menu.screen = ScreenState::MainMenu;
             menu.selected_item = 3;
@@ -886,15 +1068,15 @@ void Runtime::execute_confirmation() {
     case ConfirmationAction::NewGame:
         rebuild_new_game();
         if (menu.save_ready) {
-            audio_.stop();
-            menu.screen = ScreenState::WorldSelect;
-            menu.selected_item = 0;
+            start_prologue();
         }
         break;
     case ConfirmationAction::RestartLevel:
         restore_checkpoint();
         break;
     case ConfirmationAction::ReturnToMap:
+        reset_story();
+        menu.story_prologue = false;
         gameplay_.reset();
         frame_.active_level.reset();
         menu.screen = ScreenState::LevelSelect;
@@ -989,6 +1171,8 @@ void Runtime::enter_world(std::size_t world_index) {
         !world_ready_[world_index] || !map_ready_[world_index]) {
         return;
     }
+    reset_story();
+    frame_.menu.story_prologue = false;
     frame_.active_map = maps_[world_index];
     if (save_record_) {
         const auto minimum_tool_state = static_cast<std::uint8_t>(
@@ -1000,6 +1184,7 @@ void Runtime::enter_world(std::size_t world_index) {
     }
     frame_.menu.world_index = world_index;
     frame_.menu.level_index = 0;
+    frame_.menu.world_map_facing_left = false;
     frame_.menu.archive_level_index = selected_archive_level().value_or(0);
     frame_.menu.selected_item = 0;
     frame_.menu.screen = ScreenState::LevelSelect;
@@ -1010,6 +1195,8 @@ void Runtime::enter_level(std::size_t level_index) {
     if (level_index >= level_count_for_current_world()) {
         return;
     }
+    reset_story();
+    frame_.menu.story_prologue = false;
     frame_.menu.level_index = level_index;
     const auto archive_level = selected_archive_level();
     if (!archive_level) {
@@ -1025,8 +1212,11 @@ void Runtime::load_active_level() {
     if (!archive_level || frame_.menu.world_index >= worlds_.size()) {
         return;
     }
+    reset_story();
     std::vector<std::vector<std::uint8_t>> bavaria_animation_durations;
     std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets;
+    std::vector<std::vector<std::uint8_t>> tibet_animation_durations;
+    std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets;
     if (frame_.menu.world_index == 1 && *archive_level == 9) {
         const auto pack = std::find_if(
             frame_.sprite_packs.begin(),
@@ -1062,6 +1252,42 @@ void Runtime::load_active_level() {
             }
         }
     }
+    if (frame_.menu.world_index == 2 && *archive_level == 10) {
+        const auto pack = std::find_if(
+            frame_.sprite_packs.begin(),
+            frame_.sprite_packs.end(),
+            [](const SpritePack& candidate) { return candidate.file_name == "mm1.f"; });
+        const auto* boss = pack != frame_.sprite_packs.end() &&
+                !pack->entries.empty() && pack->entries.front().blob
+            ? &*pack->entries.front().blob
+            : nullptr;
+        if (boss == nullptr || boss->animations.size() < 15 ||
+            std::any_of(
+                boss->animations.begin(),
+                boss->animations.begin() + 15,
+                [](const SpriteAnimation& animation) { return animation.frames.empty(); })) {
+            const std::string error =
+                "Tibet Snowman requires mm1.f[0] animations 0-14; level was not loaded.";
+            if (std::find(asset_report_.errors.begin(), asset_report_.errors.end(), error) ==
+                asset_report_.errors.end()) {
+                asset_report_.errors.push_back(error);
+            }
+            return;
+        }
+        tibet_animation_durations.reserve(15);
+        tibet_animation_y_offsets.reserve(15);
+        for (std::size_t animation_index = 0; animation_index < 15; ++animation_index) {
+            auto& durations = tibet_animation_durations.emplace_back();
+            auto& y_offsets = tibet_animation_y_offsets.emplace_back();
+            const auto& animation = boss->animations[animation_index];
+            durations.reserve(animation.frames.size());
+            y_offsets.reserve(animation.frames.size());
+            for (const auto& animation_frame : animation.frames) {
+                durations.push_back(animation_frame.duration);
+                y_offsets.push_back(animation_frame.y);
+            }
+        }
+    }
     auto level = worlds_[frame_.menu.world_index].levels[*archive_level];
     if (save_record_ && frame_.menu.world_index < save_record_->worlds.size() &&
         *archive_level < save_record_->worlds[frame_.menu.world_index].levels.size()) {
@@ -1084,6 +1310,8 @@ void Runtime::load_active_level() {
     const auto saved_diving_gear = save_record_
         ? save_record_->diving_gear
         : false;
+    const bool saved_compass = !frame_.menu.story_prologue && save_record_ &&
+        prologue_completed(*save_record_);
     gameplay_.emplace(
         std::move(level),
         true,
@@ -1091,8 +1319,11 @@ void Runtime::load_active_level() {
         saved_tool_state,
         saved_player_lives,
         saved_diving_gear,
+        saved_compass,
         std::move(bavaria_animation_durations),
-        std::move(bavaria_animation_y_offsets));
+        std::move(bavaria_animation_y_offsets),
+        std::move(tibet_animation_durations),
+        std::move(tibet_animation_y_offsets));
     gameplay_->reset_push_hold_counter();
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;
@@ -1104,11 +1335,133 @@ void Runtime::load_active_level() {
     frame_.menu.screen = ScreenState::Game;
 }
 
+void Runtime::start_prologue() {
+    if (!story_.ready() || !world_ready_[0] || worlds_[0].levels.size() <= 13) {
+        return;
+    }
+    reset_story();
+    frame_.menu.world_index = 0;
+    frame_.menu.level_index = 0;
+    frame_.menu.archive_level_index = 13;
+    frame_.menu.story_prologue = true;
+    frame_.active_map = maps_[0];
+    frame_.menu.selected_item = 0;
+    audio_.stop();
+    load_active_level();
+}
+
+void Runtime::reset_story() {
+    story_.stop();
+    frame_.story = {};
+    if (gameplay_) {
+        gameplay_->set_story_active(false);
+    }
+    input_ = {};
+    gameplay_action_pending_ = false;
+    gameplay_suicide_pending_ = false;
+    no_keys_pressed_ = true;
+    input_turn_cooldown_ticks_ = 0;
+}
+
+void Runtime::finish_prologue() {
+    // i.bVoid(true) saves the tutorial flag before replacing the demo stage.
+    // The demo is not a completed node in the world map.
+    persist_immediate_level_progress();
+    if (gameplay_ && save_record_ && save_record_->bytes.size() > 13) {
+        save_record_->player_lives = gameplay_->lives();
+        save_record_->max_health = gameplay_->max_health();
+        save_record_->tool_state = gameplay_->tool_state();
+        save_record_->diving_gear = gameplay_->diving_gear();
+        save_record_->bytes[3] = save_record_->player_lives;
+        save_record_->bytes[8] = save_record_->max_health;
+        save_record_->bytes[9] = save_record_->tool_state;
+        save_record_->bytes[10] = save_record_->diving_gear ? 1 : 0;
+        save_record_->bytes[13] = 1;
+        store_save_record();
+    }
+    enter_world(0);
+    enter_level(0);
+}
+
+void Runtime::step_story(std::uint64_t now_ms) {
+    if (!gameplay_) {
+        return;
+    }
+    const bool was_active = story_.active();
+    if (!was_active) {
+        if (const auto request = gameplay_->take_story_request()) {
+            std::string error;
+            if (!story_.start(*request, now_ms, error)) {
+                const auto message = "story: " + error;
+                if (std::find(asset_report_.errors.begin(), asset_report_.errors.end(), message) ==
+                    asset_report_.errors.end()) {
+                    asset_report_.errors.push_back(message);
+                }
+            }
+            input_ = {};
+            gameplay_action_pending_ = false;
+            gameplay_suicide_pending_ = false;
+        }
+    }
+    const auto& level = gameplay_->level();
+    const StoryContext context{
+        now_ms,
+        gameplay_->player_x(), gameplay_->player_y(),
+        gameplay_->player_motion_ticks(),
+        frame_.story.camera_x.value_or(std::clamp(
+            static_cast<int>(gameplay_->player_x()) * 24 - 108,
+            0, std::max(0, static_cast<int>(level.width) * 24 - 240))),
+        frame_.story.camera_y.value_or(std::clamp(
+            static_cast<int>(gameplay_->player_y()) * 24 - 108,
+            0, std::max(0, static_cast<int>(level.height) * 24 - 240))),
+        level.width, level.height};
+    for (const auto& action : story_.tick(context)) {
+        switch (action.kind) {
+        case StoryAction::Kind::SetPlayerLayer:
+            if (gameplay_->scripted_set_base(action.x, action.y, action.value)) {
+                static_cast<void>(gameplay_->scripted_set_state(action.x, action.y, action.aux));
+            }
+            break;
+        case StoryAction::Kind::SetForeground:
+            static_cast<void>(gameplay_->scripted_set_trigger(action.x, action.y, action.value));
+            break;
+        case StoryAction::Kind::SetState:
+            static_cast<void>(gameplay_->scripted_set_state(action.x, action.y, action.value));
+            break;
+        case StoryAction::Kind::HeroDirection:
+            if (action.value >= 1 && action.value <= 4) {
+                const auto direction = action.value == 1 ? MoveDirection::Up :
+                    action.value == 2 ? MoveDirection::Right :
+                    action.value == 3 ? MoveDirection::Down : MoveDirection::Left;
+                const auto result = gameplay_->scripted_move(direction);
+                frame_.menu.player_facing = static_cast<std::uint8_t>(action.value);
+                frame_.menu.last_move_blocked = result == MoveResult::Blocked;
+                if (result == MoveResult::Pushed ||
+                    (result == MoveResult::Blocked && gameplay_->push_attempted())) {
+                    set_player_animation(direction == MoveDirection::Right ? 8u : 9u);
+                } else {
+                    set_player_animation(static_cast<std::uint8_t>(
+                        result == MoveResult::Blocked ? action.value - 1 : action.value + 3));
+                }
+            }
+            break;
+        }
+    }
+    frame_.story = story_.frame();
+    gameplay_->set_story_active(story_.active());
+    if (was_active && !story_.active()) {
+        input_ = {};
+        gameplay_action_pending_ = false;
+        gameplay_suicide_pending_ = false;
+        no_keys_pressed_ = true;
+    }
+}
+
 bool Runtime::gameplay_input_gated() const noexcept {
     if (!gameplay_) {
         return true;
     }
-    return gameplay_->player_motion_ticks() > 0 ||
+    return story_.active() || gameplay_->player_motion_ticks() > 0 ||
         gameplay_->hurt_ticks() > 0 || gameplay_->burn_ticks() > 0 ||
         gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
         gameplay_->health() == 0 || gameplay_->entering() ||
@@ -1118,6 +1471,11 @@ bool Runtime::gameplay_input_gated() const noexcept {
 
 void Runtime::process_gameplay_input(bool gated_before_step) {
     if (!gameplay_ || frame_.menu.screen != ScreenState::Game) {
+        return;
+    }
+    if (story_.active()) {
+        gameplay_action_pending_ = false;
+        gameplay_suicide_pending_ = false;
         return;
     }
     const bool action_pressed = gameplay_action_pending_;
@@ -1348,6 +1706,7 @@ void Runtime::restore_checkpoint() {
         return;
     }
     gameplay_->restore_checkpoint();
+    reset_story();
     gameplay_step_accumulator_ = 0.0;
     frame_.menu.last_move_blocked = false;
     sync_gameplay_frame();
@@ -1357,6 +1716,7 @@ void Runtime::restore_checkpoint() {
 }
 
 void Runtime::finish_checkpoint_restore() {
+    reset_story();
     gameplay_step_accumulator_ = 0.0;
     frame_.menu.last_move_blocked = false;
     // cGame.method_347() displays animation 2 during the restore effect but
@@ -1401,6 +1761,7 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.angkor_level5_flash_ticks = angkor_level5.flash_ticks;
     frame_.menu.angkor_boss = gameplay_->angkor_boss_state();
     frame_.menu.bavaria_boss = gameplay_->bavaria_boss_state();
+    frame_.menu.tibet_boss = gameplay_->tibet_boss_state();
     frame_.menu.player_health = gameplay_->health();
     frame_.menu.player_max_health = gameplay_->max_health();
     frame_.menu.player_lives = gameplay_->lives();
@@ -1439,6 +1800,8 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.player_action_direction = gameplay_->action_direction();
     frame_.menu.combat_gate_cutscene_active =
         gameplay_->combat_gate_cutscene_active();
+    frame_.menu.prologue_crossing_active = gameplay_->prologue_crossing_active() &&
+        !gameplay_->has_story_request() && !story_.active();
     frame_.menu.combat_camera_focus_x = gameplay_->combat_camera_focus_x();
     frame_.menu.combat_camera_focus_y = gameplay_->combat_camera_focus_y();
     frame_.menu.combat_gate_message_text = gameplay_->combat_gate_message_text();
@@ -1490,8 +1853,12 @@ void Runtime::sync_gameplay_frame() {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     }
 
+    frame_.menu.has_compass = gameplay_->has_compass();
     frame_.menu.compass_dx = 0;
     frame_.menu.compass_dy = 0;
+    if (!frame_.menu.has_compass) {
+        return;
+    }
     const auto& level = gameplay_->level();
     const auto find_target = [&](int wanted_trigger) {
         int best_distance = std::numeric_limits<int>::max();
@@ -1584,6 +1951,7 @@ void Runtime::post_update_player_animation() {
 }
 
 void Runtime::complete_active_level() {
+    reset_story();
     audio_.stop();
     static_cast<void>(audio_.play(
         SoundId::LevelClear,
@@ -1646,8 +2014,14 @@ void Runtime::store_save_record() {
 void Runtime::load_preferences() {
     std::string error;
     const auto bytes = save_.load(kPreferencesFileName, error);
-    if (!bytes || bytes->size() != 6 ||
-        !std::equal(kPreferencesMagic.begin(), kPreferencesMagic.end(), bytes->begin())) {
+    if (!bytes || bytes->size() < 6 ||
+        !std::equal(kPreferencesMagic.begin(), kPreferencesMagic.begin() + 3, bytes->begin())) {
+        return;
+    }
+    const auto version = (*bytes)[3];
+    if ((version == 1 && bytes->size() != 6) ||
+        (version == 2 && (bytes->size() < 7 || bytes->size() != 7u + (*bytes)[6])) ||
+        (version != 1 && version != 2)) {
         return;
     }
     frame_.menu.sound_enabled = (*bytes)[4] != 0;
@@ -1658,17 +2032,58 @@ void Runtime::load_preferences() {
     if (audio_.set_midi_voice(voice)) {
         frame_.menu.midi_voice = static_cast<std::uint8_t>(voice);
     }
+    if (version == 2) {
+        language_locale_.assign(bytes->begin() + 7, bytes->end());
+    }
 }
 
 void Runtime::store_preferences() {
-    const std::array<std::uint8_t, 6> bytes{
+    std::vector<std::uint8_t> bytes{
         kPreferencesMagic[0], kPreferencesMagic[1],
         kPreferencesMagic[2], kPreferencesMagic[3],
         static_cast<std::uint8_t>(frame_.menu.sound_enabled),
         frame_.menu.midi_voice,
+        static_cast<std::uint8_t>(language_locale_.size()),
     };
+    bytes.insert(bytes.end(), language_locale_.begin(), language_locale_.end());
     std::string error;
     static_cast<void>(save_.store_bytes(kPreferencesFileName, bytes, error));
+}
+
+bool Runtime::select_language(std::size_t index, bool persist) {
+    if (index >= frame_.available_languages.size()) {
+        return false;
+    }
+    const auto& locale = frame_.available_languages[index].locale;
+    std::string error;
+    auto catalog = TextCatalog::load_exact(asset_report_.root, locale, error);
+    if (!catalog) {
+        const auto message = "language: " + error;
+        if (std::find(asset_report_.errors.begin(), asset_report_.errors.end(), message) ==
+            asset_report_.errors.end()) {
+            asset_report_.errors.push_back(message);
+        }
+        return false;
+    }
+    auto localized_text = catalog->entries();
+    text_catalog_ = std::move(catalog);
+    frame_.localized_text = std::move(localized_text);
+    language_locale_ = locale;
+    frame_.menu.language_index = index;
+    if (persist) {
+        store_preferences();
+    }
+    return true;
+}
+
+void Runtime::cycle_language(int direction) {
+    const auto count = frame_.available_languages.size();
+    if (count == 0) {
+        return;
+    }
+    const auto current = std::min(frame_.menu.language_index, count - 1);
+    const auto next = direction < 0 ? (current + count - 1) % count : (current + 1) % count;
+    static_cast<void>(select_language(next, true));
 }
 
 void Runtime::rebuild_new_game() {
@@ -1676,6 +2091,8 @@ void Runtime::rebuild_new_game() {
         !std::all_of(world_ready_.begin(), world_ready_.end(), [](bool ready) { return ready; })) {
         return;
     }
+    reset_story();
+    frame_.menu.story_prologue = false;
     std::string error;
     save_record_ = build_new_game_save(worlds_, maps_, error);
     frame_.menu.save_ready = save_record_.has_value();
@@ -1695,13 +2112,19 @@ void Runtime::rebuild_new_game() {
 
 void Runtime::sync_world_map_progress() {
     frame_.world_level_flags.clear();
+    frame_.world_level_special_collected_counts.clear();
+    frame_.world_level_special_collectible_totals.clear();
     if (!save_record_ || frame_.menu.world_index >= save_record_->worlds.size()) {
         return;
     }
     const auto& levels = save_record_->worlds[frame_.menu.world_index].levels;
     frame_.world_level_flags.reserve(levels.size());
+    frame_.world_level_special_collected_counts.reserve(levels.size());
+    frame_.world_level_special_collectible_totals.reserve(levels.size());
     for (const auto& level : levels) {
         frame_.world_level_flags.push_back(level.flags);
+        frame_.world_level_special_collected_counts.push_back(level.special_collected_count);
+        frame_.world_level_special_collectible_totals.push_back(level.special_collectible_total);
     }
     frame_.menu.total_collected = save_record_->diamonds_collected;
     frame_.menu.total_special_collected = save_record_->special_collectibles_collected;
@@ -1709,6 +2132,8 @@ void Runtime::sync_world_map_progress() {
 }
 
 void Runtime::return_to_menu() {
+    reset_story();
+    frame_.menu.story_prologue = false;
     audio_.stop();
     static_cast<void>(audio_.play(
         SoundId::TitleTheme,
@@ -1731,6 +2156,10 @@ std::size_t Runtime::level_count_for_current_world() const {
 }
 
 std::optional<std::size_t> Runtime::selected_archive_level() const {
+    if (frame_.menu.story_prologue && world_ready_[0] &&
+        worlds_[0].levels.size() > 13) {
+        return 13;
+    }
     if (frame_.menu.world_index >= maps_.size() ||
         frame_.menu.world_index >= worlds_.size() ||
         !map_ready_[frame_.menu.world_index] || !world_ready_[frame_.menu.world_index] ||
@@ -1894,7 +2323,9 @@ std::wstring Runtime::status_text() const {
            << (frame_.menu.sound_enabled ? L"On" : L"Off") << L"\n"
            << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"MIDI voice: "
            << (frame_.menu.midi_voice == 0 ? L"3110c Firmware" : L"Lloyd Bank") << L"\n"
-           << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Back\n\n"
+           << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Language: "
+           << std::wstring(language_locale_.begin(), language_locale_.end()) << L"\n"
+           << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Back\n\n"
            << L"Enter changes the selected option";
         break;
     }

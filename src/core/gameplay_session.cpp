@@ -21,16 +21,22 @@ GameplaySession::GameplaySession(
     std::uint8_t tool_state,
     std::uint8_t player_lives,
     bool diving_gear,
+    bool has_compass,
     std::vector<std::vector<std::uint8_t>> bavaria_animation_durations,
-    std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets)
+    std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets,
+    std::vector<std::vector<std::uint8_t>> tibet_animation_durations,
+    std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets)
     : level_(std::move(level)),
       max_health_(std::max<std::uint8_t>(1, max_health)),
       tool_state_(tool_state),
       diving_gear_(diving_gear),
+      has_compass_(has_compass),
       lives_(player_lives),
       play_door_transitions_(play_door_transitions) {
     bavaria_animation_durations_ = std::move(bavaria_animation_durations);
     bavaria_animation_y_offsets_ = std::move(bavaria_animation_y_offsets);
+    tibet_animation_durations_ = std::move(tibet_animation_durations);
+    tibet_animation_y_offsets_ = std::move(tibet_animation_y_offsets);
     if (level_.environment_tiles.size() != level_.tile_count()) {
         level_.environment_tiles.assign(level_.tile_count(), 0);
     }
@@ -59,6 +65,13 @@ GameplaySession::GameplaySession(
         // phase 13 is first processed. Checkpoint restore does not reload it.
         bavaria_boss_.animation = 10;
         reset_bavaria_boss();
+    }
+    if (is_tibet_boss()) {
+        tibet_boss_.active = true;
+        tibet_boss_.phase = -1;
+        tibet_boss_.health = 5;
+        tibet_boss_.anchor_x = 360;
+        tibet_boss_.icicle_regen_deadline = 80;
     }
     // cGame.method_296() starts field_336 at zero and enables it per object
     // type. Keep the initialization table explicit instead of waking every
@@ -321,6 +334,10 @@ bool GameplaySession::diving_gear() const noexcept {
     return diving_gear_;
 }
 
+bool GameplaySession::has_compass() const noexcept {
+    return has_compass_;
+}
+
 std::uint8_t GameplaySession::invulnerability_ticks() const noexcept {
     return invulnerability_ticks_;
 }
@@ -523,6 +540,10 @@ AngkorBossState GameplaySession::angkor_boss_state() const noexcept {
 
 BavariaBossState GameplaySession::bavaria_boss_state() const noexcept {
     return bavaria_boss_;
+}
+
+TibetBossState GameplaySession::tibet_boss_state() const noexcept {
+    return tibet_boss_;
 }
 
 std::size_t GameplaySession::index(std::uint16_t x, std::uint16_t y) const noexcept {

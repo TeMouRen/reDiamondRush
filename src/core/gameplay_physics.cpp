@@ -114,6 +114,9 @@ bool GameplaySession::settle_world() {
         return false;
     }
     bool changed = false;
+    if (is_tibet_boss()) {
+        changed = step_tibet_boss() || changed;
+    }
     if (is_angkor_boss() && level_.width == 35 && level_.height == 14) {
         // Keep the special b0.f state machine in the same 20 Hz slot as the
         // source dispatcher. Door/foreground triggers still need the regular

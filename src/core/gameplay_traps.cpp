@@ -893,6 +893,28 @@ bool GameplaySession::step_falling_icicles() {
             auto& motion = object_motions_[tile];
             const auto phase = state & kPhaseMask;
             if (phase == 0) {
+                const bool tibet_boss_icicle = is_tibet_boss() &&
+                    y == 15 && x >= 14 && x <= 21;
+                if (tibet_boss_icicle) {
+                    const auto column_delay = static_cast<std::uint64_t>(21 - x);
+                    if (tibet_boss_.icicle_impact_tick == 0 ||
+                        world_ticks_ < tibet_boss_.icicle_impact_tick + column_delay) {
+                        continue;
+                    }
+                    for (auto scan_y = static_cast<std::uint16_t>(y + 1);
+                         scan_y < level_.height;
+                         ++scan_y) {
+                        const auto obstacle = level_.base_tiles[index(x, scan_y)];
+                        if (player_y_ == scan_y || obstacle >= 80 || obstacle == 30 ||
+                            obstacle == 34 || obstacle == 35 || obstacle == 0) {
+                            state = (state & ~kPhaseMask) | kWarningPhase;
+                            motion.progress = 10;
+                            changed = true;
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 if (player_x_ != x || y + 1 >= level_.height) {
                     continue;
                 }

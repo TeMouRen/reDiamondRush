@@ -123,8 +123,20 @@ std::wstring localized(
     return std::wstring(fallback);
 }
 
+std::wstring localized_ui(
+    const FrameState& frame, std::wstring_view english, std::wstring_view albanian,
+    std::wstring_view simplified_chinese, std::wstring_view traditional_chinese) {
+    const auto locale = frame.menu.language_index < frame.available_languages.size()
+        ? std::string_view(frame.available_languages[frame.menu.language_index].locale)
+        : std::string_view("xx");
+    return std::wstring(locale == "sq" ? albanian :
+        locale == "zh-CN" ? simplified_chinese :
+        locale == "zh-TW" ? traditional_chinese : english);
+}
+
 void draw_combat_gate_message(
     HDC hdc,
+    const FrameState& frame,
     const RECT& viewport,
     const std::wstring& message) {
     if (message.empty()) {
@@ -133,34 +145,10 @@ void draw_combat_gate_message(
 
     const int viewport_width = std::max(1L, viewport.right - viewport.left);
     const int max_text_width = std::max(1, std::min(220, viewport_width - 20));
-    HFONT message_font = CreateFontW(
-        -12,
-        0,
-        0,
-        0,
-        FW_BOLD,
-        FALSE,
-        FALSE,
-        FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        ANTIALIASED_QUALITY,
-        DEFAULT_PITCH | FF_DONTCARE,
-        L"Microsoft YaHei UI");
-    HGDIOBJ old_font = nullptr;
-    if (message_font != nullptr) {
-        old_font = SelectObject(hdc, message_font);
-    }
-    RECT measured{0, 0, max_text_width, 0};
-    DrawTextW(
-        hdc,
-        message.c_str(),
-        -1,
-        &measured,
-        DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-    const int text_width = std::max(1L, measured.right - measured.left);
-    const int text_height = std::max(1L, measured.bottom - measured.top);
+    const auto measured = measure_game_text(hdc, frame, message, max_text_width,
+        1, DT_CENTER | DT_WORDBREAK);
+    const int text_width = std::max(1L, measured.cx);
+    const int text_height = std::max(1L, measured.cy);
     const int box_width = std::min(viewport_width - 4, text_width + 10);
     const int box_height = text_height + 10;
     const int box_left = viewport.left + (viewport_width - box_width) / 2;
@@ -186,23 +174,9 @@ void draw_combat_gate_message(
     DeleteObject(border);
     DeleteObject(fill);
 
-    const auto old_background = SetBkMode(hdc, TRANSPARENT);
-    const auto old_color = SetTextColor(hdc, RGB(0xff, 0xff, 0xff));
     RECT text_rect{box.left + 5, box.top + 5, box.right - 5, box.bottom - 5};
-    DrawTextW(
-        hdc,
-        message.c_str(),
-        -1,
-        &text_rect,
-        DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-    SetTextColor(hdc, old_color);
-    SetBkMode(hdc, old_background);
-    if (old_font != nullptr) {
-        SelectObject(hdc, old_font);
-    }
-    if (message_font != nullptr) {
-        DeleteObject(message_font);
-    }
+    draw_game_text(hdc, frame, text_rect, message, RGB(255, 255, 255),
+        1, DT_CENTER | DT_WORDBREAK);
 }
 
 void draw_decoded_image(
@@ -405,28 +379,18 @@ void present_original_menu(
 
 void original_text(
     HDC hdc,
+    const FrameState& frame,
     const OriginalMenuViewport& viewport,
     const RECT& logical_rect,
     const std::wstring& value,
     COLORREF color,
-    int logical_height,
     UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE) {
     const RECT physical{
         viewport.left + logical_rect.left * viewport.scale,
         viewport.top + logical_rect.top * viewport.scale,
         viewport.left + logical_rect.right * viewport.scale,
         viewport.top + logical_rect.bottom * viewport.scale};
-    HFONT font = CreateFontW(
-        -std::max(8, logical_height * viewport.scale),
-        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
-    const auto old_font = SelectObject(hdc, font);
-    SetTextColor(hdc, color);
-    RECT text_rect = physical;
-    DrawTextW(hdc, value.c_str(), -1, &text_rect, format);
-    SelectObject(hdc, old_font);
-    DeleteObject(font);
+    draw_game_text(hdc, frame, physical, value, color, viewport.scale, format);
 }
 
 std::optional<dr::DecodedImage> decode_original_png(std::span<const std::uint8_t> bytes) {
@@ -531,34 +495,38 @@ void blit_centered(SoftwareSurface& surface, const dr::RenderedSprite* sprite, i
         center_y - static_cast<int>(sprite->image.height) / 2);
 }
 
-void draw_brand(HDC hdc, const RECT& client, const std::wstring& section) {
-    text_at(hdc, 36, 28, L"DIAMOND RUSH", kTextColor);
-    text_at(hdc, 38, 55, section, kAccentColor);
+void draw_brand(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& section) {
+    draw_game_text(hdc, frame, RECT{12, 10, client.right - 12, 28},
+        L"DIAMOND RUSH", kTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_game_text(hdc, frame, RECT{12, 32, client.right - 12, 50},
+        section, kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 89, 101));
     const auto old_pen = SelectObject(hdc, pen);
-    MoveToEx(hdc, 36, 78, nullptr);
-    LineTo(hdc, client.right - 36, 78);
+    MoveToEx(hdc, 12, 54, nullptr);
+    LineTo(hdc, client.right - 12, 54);
     SelectObject(hdc, old_pen);
     DeleteObject(pen);
 }
 
-void draw_footer(HDC hdc, const RECT& client, const std::wstring& text) {
-    RECT footer{36, client.bottom - 48, client.right - 36, client.bottom - 20};
-    text_centered(hdc, footer, text, kMutedTextColor);
+void draw_footer(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& text) {
+    RECT footer{8, client.bottom - 24, client.right - 8, client.bottom - 4};
+    draw_game_text(hdc, frame, footer, text, kMutedTextColor);
 }
 
 namespace {
 
-void draw_menu_item(HDC hdc, int x, int y, int width, const std::wstring& label, bool selected) {
-    RECT item{x, y, x + width, y + 44};
+void draw_menu_item(HDC hdc, const FrameState& frame, int x, int y, int width,
+                    const std::wstring& label, bool selected) {
+    RECT item{x, y, x + width, y + 26};
     if (selected) {
         fill_rect(hdc, item, RGB(53, 67, 76));
         stroke_rect(hdc, item, kAccentColor);
-        text_at(hdc, x + 16, y + 13, L">", kAccentColor);
-        text_at(hdc, x + 40, y + 13, label, kTextColor);
-    } else {
-        text_at(hdc, x + 40, y + 13, label, kMutedTextColor);
+        draw_game_text(hdc, frame, RECT{x + 6, y, x + 20, y + 26},
+            L">", kAccentColor, 1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
+    draw_game_text(hdc, frame, RECT{x + 24, y, x + width - 6, y + 26},
+        label, selected ? kTextColor : kMutedTextColor,
+        1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
 void draw_title_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
@@ -567,9 +535,8 @@ void draw_title_screen(HDC hdc, const RECT& client, const dr::FrameState& frame)
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
     if ((frame.menu.visual_tick / 10) % 2 == 0) {
-        original_text(
-            hdc, viewport, RECT{0, 245, 240, 268},
-            localized(frame, 46, L"Press any key"), RGB(255, 247, 205), 8);
+        original_text(hdc, frame, viewport, RECT{0, 245, 240, 268},
+            localized(frame, 46, L"Press any key"), RGB(255, 247, 205));
     }
 }
 
@@ -586,30 +553,36 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         lines.push_back({0, localized(frame, 16, L"Continue")});
     }
     lines.push_back({1, localized(frame, 40, L"New game")});
-    lines.push_back({3, L"Options"});
+    lines.push_back({3, localized_ui(frame, L"Options", L"Cil\u00EBsimet", L"\u8BBE\u7F6E", L"\u8A2D\u5B9A")});
     lines.push_back({2, localized(frame, 18, L"Help")});
     lines.push_back({4, localized(frame, 22, L"Exit")});
-    const int first_y = kOriginalMenuHeight - static_cast<int>(lines.size()) * 15 - 3;
+    const auto viewport = original_menu_viewport(client);
+    const int measured_height = lines.empty() ? 14 : static_cast<int>(
+        measure_game_text(hdc, frame, lines.front().label,
+            kOriginalMenuWidth * viewport.scale, viewport.scale).cy / viewport.scale);
+    const int text_height = lines.empty() ? 14 : std::max(1,
+        measured_height);
+    const int row_step = text_height + 1;
+    const int first_y = kOriginalMenuHeight - static_cast<int>(lines.size()) * row_step - 3;
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
     surface.fill(0, first_y - 3, kOriginalMenuWidth, 1, 0xFF000000u);
     surface.fill(0, first_y - 2, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
     surface.fill(0, 318, kOriginalMenuWidth, 1, 0xFF000000u);
     surface.fill(0, 319, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
     for (std::size_t index = 0; index < lines.size(); ++index) {
-        const int y = first_y + static_cast<int>(index) * 15;
+        const int y = first_y + static_cast<int>(index) * row_step;
         if (menu.selected_item == lines[index].id) {
-            surface.fill(0, y, kOriginalMenuWidth, 15, 0xFFCE9B00u);
-            blit_centered(surface, cached_composition(controls, 2, 0), 48, y + 8);
-            blit_centered(surface, cached_composition(controls, 2, 0, 1), 192, y + 8);
+            surface.fill(0, y, kOriginalMenuWidth, row_step, 0xFFCE9B00u);
+            const int center_y = y + (row_step + 1) / 2;
+            blit_centered(surface, cached_composition(controls, 2, 0), 48, center_y);
+            blit_centered(surface, cached_composition(controls, 2, 0, 1), 192, center_y);
         }
     }
-    const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
     for (std::size_t index = 0; index < lines.size(); ++index) {
-        const int y = first_y + static_cast<int>(index) * 15;
-        original_text(
-            hdc, viewport, RECT{20, y, 220, y + 15}, lines[index].label,
-            menu.selected_item == lines[index].id ? RGB(255, 255, 255) : RGB(242, 242, 230), 7);
+        const int y = first_y + static_cast<int>(index) * row_step;
+        original_text(hdc, frame, viewport, RECT{20, y, 220, y + row_step}, lines[index].label,
+            menu.selected_item == lines[index].id ? RGB(255, 255, 255) : RGB(242, 242, 230));
     }
 }
 
@@ -685,8 +658,8 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
         : unlocked
         ? localized(frame, 28, L"Go to map")
         : std::to_wstring(prices[selected]) + L" " + localized(frame, 27, L"diamonds");
-    original_text(hdc, viewport, RECT{24, 234, 216, 250}, prompt, RGB(255, 240, 190), 7);
-    original_text(hdc, viewport, RECT{24, 250, 216, 266}, names[selected], RGB(255, 255, 255), 8);
+    original_text(hdc, frame, viewport, RECT{24, 234, 216, 250}, prompt, RGB(255, 240, 190));
+    original_text(hdc, frame, viewport, RECT{24, 250, 216, 266}, names[selected], RGB(255, 255, 255));
 }
 
 void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
@@ -751,17 +724,14 @@ void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    original_text(
-        hdc, viewport, RECT{0, 1, 240, 15}, localized(frame, 63, L"Shop"),
-        RGB(255, 255, 255), 8);
+    original_text(hdc, frame, viewport, RECT{0, 1, 240, 15}, localized(frame, 63, L"Shop"),
+        RGB(255, 255, 255));
     for (std::size_t item = 0; item < 4; ++item) {
-        original_text(
-            hdc,
+        original_text(hdc, frame,
             viewport,
             RECT{53, 58 + static_cast<int>(item) * 20, 220, 76 + static_cast<int>(item) * 20},
             localized(frame, 120 + item, L"Armor " + std::to_wstring(item + 1)),
             item == selected ? RGB(255, 238, 176) : RGB(255, 255, 255),
-            7,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
@@ -774,17 +744,14 @@ void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         ? localized(frame, 47, L"Cost:") + L" " + std::to_wstring(menu.shop_price) +
             L" " + localized(frame, 19, L"diamonds")
         : message;
-    original_text(
-        hdc, viewport, RECT{16, 194, 224, 219}, purchase_text,
-        RGB(255, 244, 201), 7, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
-    original_text(
-        hdc, viewport, RECT{16, 232, 224, 250}, message,
-        RGB(255, 255, 255), 7, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    original_text(
-        hdc, viewport, RECT{16, 254, 224, 272},
+    original_text(hdc, frame, viewport, RECT{16, 194, 224, 219}, purchase_text,
+        RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+    original_text(hdc, frame, viewport, RECT{16, 232, 224, 250}, message,
+        RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    original_text(hdc, frame, viewport, RECT{16, 254, 224, 272},
         localized(frame, 125, L"You have") + L" " + std::to_wstring(menu.shop_balance) +
             L" " + localized(frame, 19, L"diamonds"),
-        RGB(255, 244, 201), 7, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 void draw_global_notice(
@@ -803,13 +770,11 @@ void draw_global_notice(
         viewport.top + logical_box.bottom * viewport.scale};
     fill_rect(hdc, physical_box, RGB(65, 52, 13));
     stroke_rect(hdc, physical_box, RGB(155, 130, 65));
-    original_text(
-        hdc,
+    original_text(hdc, frame,
         viewport,
         RECT{36, 144, 204, 176},
         localized(frame, 32, L"Item purchased"),
         RGB(255, 255, 255),
-        8,
         DT_CENTER | DT_VCENTER | DT_WORDBREAK);
 }
 
@@ -823,44 +788,126 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
     const auto* map_panel_blob = find_sprite_blob(frame, "ms.f", 1);
     const auto* map_icons = find_sprite_blob(frame, "ms.f", 0);
     blit_anchored(surface, cached_composition(banner_blob, 0, 0), 120, 0);
-    blit_anchored(surface, cached_composition(map_panel_blob, 0, 0), 120, 169);
+    // i.paint(): a 200x204 map buffer at (20,69), with the panel anchored
+    // at (100,102) inside it. Keep the same clip for its paths and nodes.
+    const auto draw_map_frame = [&](const dr::SpriteBlob* blob,
+                                    std::size_t composition,
+                                    int x,
+                                    int y) {
+        if (const auto* sprite = cached_composition(blob, composition, 0)) {
+            surface.blit_clipped(
+                sprite->image,
+                x - sprite->origin_x,
+                y - sprite->origin_y,
+                20, 69, 200, 204);
+        }
+    };
+    draw_map_frame(map_panel_blob, 0, 120, 171);
     const auto point_for = [](std::uint8_t x, std::uint8_t y) {
         return std::pair<int, int>{37 + static_cast<int>(x) * 13, 73 + static_cast<int>(y) * 13};
     };
+    const auto draw_path = [&](int x, int y, int target_x, int target_y,
+                               std::size_t composition) {
+        const int step_x = target_x < x ? -1 : 1;
+        const int step_y = target_y < y ? -1 : 1;
+        const int dx = std::abs(target_x - x);
+        const int dy = std::abs(target_y - y);
+        int error = 0;
+        int step = 1;
+        // i.axVoid(): Bresenham with a strict error comparison, drawing
+        // every eighth visited pixel starting from the source node centre.
+        for (;;) {
+            if (step % 8 == 0) {
+                draw_map_frame(map_icons, composition, x, y);
+            }
+            if (dx >= dy) {
+                if (x == target_x) {
+                    break;
+                }
+                x += step_x;
+                error += dy * 2;
+                if (error > dx) {
+                    y += step_y;
+                    error -= dx * 2;
+                }
+            } else {
+                if (y == target_y) {
+                    break;
+                }
+                y += step_y;
+                error += dx * 2;
+                if (error > dy) {
+                    x += step_x;
+                    error -= dy * 2;
+                }
+            }
+            ++step;
+        }
+    };
+    std::array<std::array<const dr::WorldMapNode*, 12>, 12> nodes_by_position{};
     for (const auto& node : map.nodes) {
-        const auto [from_x, from_y] = point_for(node.x, node.y);
-        for (const auto& link : node.links) {
-            if (link.x < node.x || (link.x == node.x && link.y < node.y)) {
+        if (node.x < 12 && node.y < 12) {
+            nodes_by_position[node.x][node.y] = &node;
+        }
+    }
+    std::array<bool, 256> visited_levels{};
+    for (const auto& column : nodes_by_position) {
+        for (const auto* node : column) {
+            if (node == nullptr) {
                 continue;
             }
-            const auto [to_x, to_y] = point_for(link.x, link.y);
-            const int distance = std::max(std::abs(to_x - from_x), std::abs(to_y - from_y));
-            const int steps = std::max(1, distance / 5);
-            for (int step = 1; step < steps; ++step) {
-                const int x = from_x + (to_x - from_x) * step / steps;
-                const int y = from_y + (to_y - from_y) * step / steps;
-                blit_anchored(surface, cached_composition(map_icons, 2, 0), x, y);
+            const auto [node_x, node_y] = point_for(node->x, node->y);
+            visited_levels[node->value] = true;
+            // Match Java's x-major/y-minor visitation and original link order;
+            // reversing an edge also reverses the dotted path's phase.
+            for (const auto& link : node->links) {
+                const auto* target = link.x < 12 && link.y < 12
+                    ? nodes_by_position[link.x][link.y]
+                    : nullptr;
+                if (target == nullptr || visited_levels[target->value]) {
+                    continue;
+                }
+                const bool secret_path = node->kind == 1 || target->kind == 1;
+                // Windows selection permits every linked level, so render
+                // every selectable node and its paths in the open state.
+                const std::size_t path_composition = secret_path ? 8u : 2u;
+                const auto [target_x, target_y] = point_for(target->x, target->y);
+                draw_path(node_x + 6, node_y + 6, target_x + 6, target_y + 6,
+                          path_composition);
+            }
+            if (node->kind > 1) {
+                continue;
+            }
+            const bool secret_level = node->kind == 1;
+            const int icon_offset = secret_level ? 2 : 0;
+            const auto archive_level = static_cast<std::size_t>(node->value);
+            const bool all_collected =
+                archive_level < frame.world_level_special_collected_counts.size() &&
+                archive_level < frame.world_level_special_collectible_totals.size() &&
+                frame.world_level_special_collected_counts[archive_level] ==
+                    frame.world_level_special_collectible_totals[archive_level];
+            if (all_collected) {
+                draw_map_frame(map_icons, secret_level ? 18u : 17u,
+                               node_x + icon_offset, node_y + icon_offset);
+            }
+            const std::size_t node_composition =
+                secret_level ? 9u : node->link_count > 2 ? 13u : 0u;
+            draw_map_frame(map_icons, node_composition,
+                           node_x + icon_offset, node_y + icon_offset);
+            constexpr std::array<std::uint8_t, 3> treasure_levels{8, 9, 10};
+            constexpr std::array<std::size_t, 3> treasure_entries{3, 2, 1};
+            if (node->value == treasure_levels[world]) {
+                draw_map_frame(find_sprite_blob(frame, "mmv.f", treasure_entries[world]),
+                               0, node_x - 8, node_y - 8);
             }
         }
     }
-    for (std::size_t index = 0; index < map.nodes.size(); ++index) {
-        const auto& node = map.nodes[index];
-        const auto [center_x, center_y] = point_for(node.x, node.y);
-        const bool selected = index == menu.level_index;
-        const auto base_composition = node.kind == 1 ? 13u : 0u;
-        blit_anchored(surface, cached_composition(map_icons, base_composition, 0), center_x, center_y);
-        const bool completed = node.value < frame.world_level_flags.size() &&
-            (frame.world_level_flags[node.value] & 2u) != 0;
-        if (completed) {
-            blit_anchored(surface, cached_composition(map_icons, 17, 0), center_x, center_y);
-        }
-        if (selected) {
-            blit_anchored(
-                surface,
-                cached_composition(map_icons, (menu.visual_tick / 8) % 2 == 0 ? 6 : 7, 0),
-                center_x,
-                center_y);
-        }
+    if (menu.level_index < map.nodes.size()) {
+        const auto& selected = map.nodes[menu.level_index];
+        const auto [node_x, node_y] = point_for(selected.x, selected.y);
+        blit_anchored(surface, cached_composition(
+                          map_icons, menu.world_map_facing_left ? 7u : 6u, 0),
+                      node_x + 6, node_y + 6);
     }
     surface.fill(0, 282, 240, 23, status_bars[world]);
     surface.fill(0, 282, 240, 2, 0xFF1C251Eu);
@@ -869,84 +916,128 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
     blit_anchored(surface, cached_composition(map_icons, 10, 0), 155, 285);
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    original_text(hdc, viewport, RECT{38, 285, 75, 304}, std::to_wstring(menu.player_lives), RGB(255, 251, 211), 7, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, viewport, RECT{99, 285, 151, 304}, std::to_wstring(menu.total_collected), RGB(255, 251, 211), 7, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, viewport, RECT{174, 285, 225, 304}, std::to_wstring(menu.total_special_collected), RGB(255, 251, 211), 7, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    const auto level_label = menu.level_index < map.nodes.size() && map.nodes[menu.level_index].kind == 1
-        ? L"Gate"
-        : L"Level " + std::to_wstring(menu.archive_level_index + 1);
-    original_text(hdc, viewport, RECT{12, 304, 228, 319}, level_label, RGB(255, 245, 204), 7);
+    original_text(hdc, frame, viewport, RECT{38, 285, 75, 304}, std::to_wstring(menu.player_lives), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    original_text(hdc, frame, viewport, RECT{99, 285, 151, 304}, std::to_wstring(menu.total_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    original_text(hdc, frame, viewport, RECT{174, 285, 225, 304}, std::to_wstring(menu.total_special_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    const bool secret_level = menu.level_index < map.nodes.size() && map.nodes[menu.level_index].kind == 1;
+    std::size_t display_level = menu.archive_level_index + 1;
+    if (secret_level) {
+        display_level = 0;
+        for (const auto& node : map.nodes) {
+            if (node.kind == 1 && node.value <= menu.archive_level_index) {
+                ++display_level;
+            }
+        }
+    }
+    auto level_label = localized(frame, secret_level ? 62 : 66,
+        secret_level ? L"Secret stage %U" : L"Stage %U");
+    if (const auto number = level_label.find(L"%U"); number != std::wstring::npos) {
+        level_label.replace(number, 2, std::to_wstring(display_level));
+    }
+    original_text(hdc, frame, viewport, RECT{12, 304, 228, 319}, level_label, RGB(255, 245, 204));
 }
 
-void draw_level_preview(HDC hdc, const RECT& client, const dr::MenuFrame& menu, const dr::WorldLevel& level) {
-    draw_brand(hdc, client, L"LEVEL PREVIEW");
+void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame, const dr::WorldLevel& level) {
+    const auto& menu = frame.menu;
+    draw_brand(hdc, client, frame,
+        localized_ui(frame, L"Level preview", L"Pamja e etap\u00EBs", L"\u5173\u5361\u9884\u89C8", L"\u95DC\u5361\u9810\u89BD"));
     const auto summary = dr::summarize_world_level(level);
-    RECT info{64, 126, 512, 468};
+    RECT info{8, 64, 232, 140};
     fill_rect(hdc, info, kPanelColor);
     stroke_rect(hdc, info, kPanelEdgeColor);
-    text_at(hdc, 94, 164, L"LEVEL " + std::to_wstring(menu.archive_level_index + 1), kAccentColor);
-    text_at(hdc, 94, 214, std::to_wstring(level.width) + L" x " + std::to_wstring(level.height) + L" tiles", kTextColor);
-    text_at(hdc, 94, 258, L"Collectibles  " + std::to_wstring(summary.collectible_tiles), kMutedTextColor);
-    text_at(hdc, 94, 292, L"World markers  " + std::to_wstring(summary.marker_tiles), kMutedTextColor);
-    text_at(hdc, 94, 350, L"Start with the original tile data", kMutedTextColor);
-    draw_menu_item(hdc, 86, 386, 350, L"Start level", menu.selected_item == 0);
-    draw_menu_item(hdc, 86, 435, 350, L"Back", menu.selected_item == 1);
+    auto stage = localized(frame, 66, L"Stage %U");
+    if (const auto number = stage.find(L"%U"); number != std::wstring::npos) {
+        stage.replace(number, 2, std::to_wstring(menu.archive_level_index + 1));
+    }
+    draw_game_text(hdc, frame, RECT{16, 68, 224, 86}, stage,
+        kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_game_text(hdc, frame, RECT{16, 88, 224, 104},
+        std::to_wstring(level.width) + L" x " + std::to_wstring(level.height),
+        kTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_game_text(hdc, frame, RECT{16, 104, 224, 120},
+        localized(frame, 19, L"Diamonds") + L"  " + std::to_wstring(summary.collectible_tiles),
+        kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_game_text(hdc, frame, RECT{16, 120, 224, 136},
+        localized_ui(frame, L"Markers", L"Shenjat", L"\u6807\u8BB0", L"\u6A19\u8A18") +
+            L"  " + std::to_wstring(summary.marker_tiles),
+        kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_menu_item(hdc, frame, 16, 248, 208, localized(frame, 16, L"Continue"), menu.selected_item == 0);
+    draw_menu_item(hdc, frame, 16, 276, 208, localized(frame, 3, L"Back"), menu.selected_item == 1);
 
-    RECT preview{570, 126, client.right - 64, 468};
+    RECT preview{8, 146, 232, 242};
     fill_rect(hdc, preview, RGB(12, 20, 28));
     stroke_rect(hdc, preview, kPanelEdgeColor);
-    text_centered(hdc, RECT{preview.left, preview.top + 18, preview.right, preview.top + 46}, L"ORIGINAL TILE LAYOUT", kMutedTextColor);
-    const int cell_width = (preview.right - preview.left - 40) / static_cast<int>(level.width);
-    const int cell_height = (preview.bottom - preview.top - 100) / static_cast<int>(level.height);
-    const int cell = std::max(1, std::min({12, cell_width, cell_height}));
-    const int board_width = cell * level.width;
-    const int board_height = cell * level.height;
+    draw_game_text(hdc, frame, RECT{preview.left, preview.top + 4, preview.right, preview.top + 20},
+        localized_ui(frame, L"Original map", L"Harta origjinale", L"\u539F\u7248\u5730\u56FE", L"\u539F\u7248\u5730\u5716"), kMutedTextColor);
+    const int map_width = preview.right - preview.left - 12;
+    const int map_height = preview.bottom - preview.top - 26;
+    const int cell_width = std::max(1, map_width / std::max(1, static_cast<int>(level.width)));
+    const int cell_height = std::max(1, map_height / std::max(1, static_cast<int>(level.height)));
+    const int cell = std::min({4, cell_width, cell_height});
+    const int board_width = std::min(map_width, cell * level.width);
+    const int board_height = std::min(map_height, cell * level.height);
     const int left = preview.left + (preview.right - preview.left - board_width) / 2;
-    const int top = preview.top + 70 + (preview.bottom - preview.top - 90 - board_height) / 2;
+    const int top = preview.top + 22 + (map_height - board_height) / 2;
+    // Resample large levels into the preview instead of drawing outside it.
+    const int saved_dc = SaveDC(hdc);
+    IntersectClipRect(hdc, left, top, left + board_width, top + board_height);
     for (std::uint16_t y = 0; y < level.height; ++y) {
         for (std::uint16_t x = 0; x < level.width; ++x) {
             const auto tile = level.base_tiles[static_cast<std::size_t>(x) + static_cast<std::size_t>(y) * level.width];
             const COLORREF color = tile == 255 ? RGB(16, 23, 31) : tile == 2 ? RGB(230, 180, 68) : tile == 10 ? RGB(88, 127, 128) : tile < 3 ? RGB(72, 113, 116) : RGB(47, 72, 83);
-            RECT tile_rect{left + x * cell, top + y * cell, left + (x + 1) * cell, top + (y + 1) * cell};
+            RECT tile_rect{
+                left + x * board_width / level.width,
+                top + y * board_height / level.height,
+                left + (x + 1) * board_width / level.width,
+                top + (y + 1) * board_height / level.height};
             fill_rect(hdc, tile_rect, color);
         }
     }
-    draw_footer(hdc, client, L"Enter starts the level    Esc returns");
+    if (saved_dc != 0) {
+        RestoreDC(hdc, saved_dc);
+    }
 }
 
-void draw_overlay_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    RECT overlay{client.right / 2 - 190, client.bottom / 2 - 178, client.right / 2 + 190, client.bottom / 2 + 178};
+void draw_overlay_menu(HDC hdc, const RECT&, const dr::FrameState& frame) {
+    RECT overlay{12, 52, 228, 268};
     fill_rect(hdc, overlay, RGB(23, 33, 42));
     stroke_rect(hdc, overlay, kAccentColor);
-    text_centered(hdc, RECT{overlay.left, overlay.top + 24, overlay.right, overlay.top + 62}, L"PAUSED", kAccentColor);
+    draw_game_text(hdc, frame, RECT{overlay.left, overlay.top + 8, overlay.right, overlay.top + 28},
+        localized_ui(frame, L"Paused", L"Pushim", L"\u5DF2\u6682\u505C", L"\u5DF2\u66AB\u505C"), kAccentColor);
     constexpr std::array<std::size_t, 6> indices{50, 49, 18, 28, 36, 22};
     constexpr std::array<std::wstring_view, 6> fallbacks{
         L"Resume", L"Restart", L"Help", L"Go to map", L"Main menu", L"Exit"};
     for (std::size_t index = 0; index < indices.size(); ++index) {
-        draw_menu_item(
-            hdc,
-            overlay.left + 24,
-            overlay.top + 70 + static_cast<int>(index) * 44,
-            330,
+        draw_menu_item(hdc, frame,
+            overlay.left + 8,
+            overlay.top + 36 + static_cast<int>(index) * 28,
+            200,
             localized(frame, indices[index], fallbacks[index]),
             frame.menu.selected_item == index);
     }
 }
 
 void draw_help_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    draw_brand(hdc, client, localized(frame, 18, L"Help"));
-    RECT panel{client.right / 2 - 330, 116, client.right / 2 + 330, client.bottom - 82};
+    draw_brand(hdc, client, frame, localized(frame, 18, L"Help"));
+    RECT panel{8, 64, 232, 286};
     fill_rect(hdc, panel, kPanelColor);
     stroke_rect(hdc, panel, kPanelEdgeColor);
     const std::array<std::size_t, 4> help_indices{29, 37, 38, 67};
-    int y = panel.top + 36;
-    for (const auto index : help_indices) {
-        RECT line{panel.left + 34, y, panel.right - 34, y + 64};
-        SetTextColor(hdc, kTextColor);
-        DrawTextW(hdc, localized(frame, index, L"").c_str(), -1, &line, DT_LEFT | DT_WORDBREAK);
-        y += 72;
+    constexpr std::array<std::wstring_view, 4> help_fallbacks{
+        L"How to move:", L"4, 6 to move left or right.",
+        L"2, 8 to climb up or down.", L"Press * to reset and lose a life."};
+    int y = panel.top + 12;
+    for (std::size_t line_index = 0; line_index < help_indices.size(); ++line_index) {
+        const auto index = help_indices[line_index];
+        const auto message = localized(frame, index, help_fallbacks[line_index]);
+        const int height = std::max(14L, measure_game_text(hdc, frame, message, 200,
+            1, DT_LEFT | DT_WORDBREAK).cy);
+        RECT line{panel.left + 12, y, panel.right - 12, std::min(y + height, 280)};
+        draw_game_text(hdc, frame, line, message,
+            kTextColor, 1, DT_LEFT | DT_WORDBREAK);
+        y += height + 12;
     }
-    draw_footer(hdc, client, localized(frame, 3, L"Back") + L"  Esc / Enter");
+    draw_footer(hdc, client, frame, localized(frame, 3, L"Back") + L"  Esc / Enter");
 }
 
 std::size_t confirmation_prompt_index(dr::ConfirmationAction action) {
@@ -960,41 +1051,114 @@ std::size_t confirmation_prompt_index(dr::ConfirmationAction action) {
     }
 }
 
-void draw_confirmation(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    RECT overlay{client.right / 2 - 260, client.bottom / 2 - 130,
-                 client.right / 2 + 260, client.bottom / 2 + 130};
+void draw_confirmation(HDC hdc, const RECT&, const dr::FrameState& frame) {
+    RECT overlay{12, 100, 228, 220};
     fill_rect(hdc, overlay, RGB(23, 33, 42));
     stroke_rect(hdc, overlay, kAccentColor);
-    RECT prompt{overlay.left + 32, overlay.top + 24, overlay.right - 32, overlay.top + 100};
-    SetTextColor(hdc, kTextColor);
-    DrawTextW(
-        hdc,
-        localized(frame, confirmation_prompt_index(frame.menu.confirmation_action), L"Are you sure?").c_str(),
-        -1,
-        &prompt,
-        DT_CENTER | DT_VCENTER | DT_WORDBREAK);
-    draw_menu_item(
-        hdc, overlay.left + 36, overlay.top + 132, 210,
+    RECT prompt{20, 112, 220, 176};
+    draw_game_text(hdc, frame, prompt,
+        localized(frame, confirmation_prompt_index(frame.menu.confirmation_action), L"Are you sure?"),
+        kTextColor, 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+    draw_menu_item(hdc, frame, 20, 184, 96,
         localized(frame, 24, L"No"), frame.menu.selected_item == 0);
-    draw_menu_item(
-        hdc, overlay.left + 274, overlay.top + 132, 210,
+    draw_menu_item(hdc, frame, 124, 184, 96,
         localized(frame, 25, L"Yes"), frame.menu.selected_item == 1);
 }
 
-void draw_result_overlay(HDC hdc, const RECT& client, const wchar_t* title, const wchar_t* prompt) {
-    RECT overlay{client.right / 2 - 210, client.bottom / 2 - 100,
-                 client.right / 2 + 210, client.bottom / 2 + 100};
+void draw_result_overlay(HDC hdc, const RECT&, const FrameState& frame,
+                         const std::wstring& title, const std::wstring& prompt) {
+    RECT overlay{12, 104, 228, 216};
     fill_rect(hdc, overlay, RGB(23, 33, 42));
     stroke_rect(hdc, overlay, kAccentColor);
-    text_centered(hdc, RECT{overlay.left, overlay.top + 28, overlay.right, overlay.top + 72},
+    draw_game_text(hdc, frame, RECT{20, 120, 220, 148},
                   title, kAccentColor);
-    text_centered(hdc, RECT{overlay.left + 16, overlay.top + 100, overlay.right - 16, overlay.top + 146},
-                  prompt, kTextColor);
+    draw_game_text(hdc, frame, RECT{20, 156, 220, 204},
+                  prompt, kTextColor, 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
 }
+
+class BufferedCanvas final {
+public:
+    BufferedCanvas(HDC reference, int width, int height)
+        : dc_(CreateCompatibleDC(reference)),
+          bitmap_(CreateCompatibleBitmap(reference, width, height)) {
+        if (dc_ != nullptr && bitmap_ != nullptr) {
+            previous_ = SelectObject(dc_, bitmap_);
+        }
+    }
+
+    ~BufferedCanvas() {
+        if (ready()) {
+            SelectObject(dc_, previous_);
+        }
+        if (bitmap_ != nullptr) {
+            DeleteObject(bitmap_);
+        }
+        if (dc_ != nullptr) {
+            DeleteDC(dc_);
+        }
+    }
+
+    BufferedCanvas(const BufferedCanvas&) = delete;
+    BufferedCanvas& operator=(const BufferedCanvas&) = delete;
+
+    [[nodiscard]] HDC get() const { return ready() ? dc_ : nullptr; }
+
+private:
+    [[nodiscard]] bool ready() const {
+        return previous_ != nullptr && previous_ != HGDI_ERROR;
+    }
+
+    HDC dc_ = nullptr;
+    HBITMAP bitmap_ = nullptr;
+    HGDIOBJ previous_ = nullptr;
+};
 
 }  // namespace
 
 namespace render {
+
+CanvasViewport game_canvas_viewport(const RECT& client) {
+    int width = std::max(1L, client.right - client.left);
+    int height = std::max(1L, client.bottom - client.top);
+#ifdef _DEBUG
+    // Tools occupy shell space, never pixels of the original game canvas.
+    if (width >= 480) {
+        width -= 220;
+    } else {
+        height = std::max(1, height - 64);
+    }
+#endif
+    const int integer_scale = std::min(width / CanvasViewport::kWidth,
+                                       height / CanvasViewport::kHeight);
+    int output_width = CanvasViewport::kWidth * integer_scale;
+    int output_height = CanvasViewport::kHeight * integer_scale;
+    if (integer_scale == 0) {
+        // Tiny work areas still show the whole logical frame at its aspect ratio.
+        if (static_cast<std::int64_t>(width) * CanvasViewport::kHeight <=
+            static_cast<std::int64_t>(height) * CanvasViewport::kWidth) {
+            output_width = width;
+            output_height = std::max(1, width * CanvasViewport::kHeight / CanvasViewport::kWidth);
+        } else {
+            output_height = height;
+            output_width = std::max(1, height * CanvasViewport::kWidth / CanvasViewport::kHeight);
+        }
+    }
+    const int left = client.left + (width - output_width) / 2;
+    const int top = client.top + (height - output_height) / 2;
+    return {RECT{left, top, left + output_width, top + output_height}};
+}
+
+std::optional<POINT> canvas_point(const RECT& client, POINT physical) {
+    const auto viewport = game_canvas_viewport(client);
+    if (!PtInRect(&viewport.bounds, physical)) {
+        return std::nullopt;
+    }
+    return POINT{
+        static_cast<LONG>(static_cast<std::int64_t>(physical.x - viewport.bounds.left) *
+            CanvasViewport::kWidth / (viewport.bounds.right - viewport.bounds.left)),
+        static_cast<LONG>(static_cast<std::int64_t>(physical.y - viewport.bounds.top) *
+            CanvasViewport::kHeight / (viewport.bounds.bottom - viewport.bounds.top))};
+}
 
 std::wstring asset_browser_title(const dr::FrameState& frame, const AssetBrowserView& browser) {
     const auto& packs = frame.sprite_packs;
@@ -1089,16 +1253,19 @@ void paint_asset_browser(HDC hdc, const RECT& client, const dr::FrameState& fram
 }
 
 void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameState& frame, const AssetBrowserView& browser) {
-    const RECT& rect = client;
-    const int width = std::max(1L, rect.right - rect.left);
-    const int height = std::max(1L, rect.bottom - rect.top);
-    HDC back_buffer = CreateCompatibleDC(hdc);
-    HBITMAP back_bitmap = CreateCompatibleBitmap(hdc, width, height);
-    HGDIOBJ previous_bitmap = nullptr;
-    if (back_buffer != nullptr && back_bitmap != nullptr) {
-        previous_bitmap = SelectObject(back_buffer, back_bitmap);
+    const int width = std::max(1L, client.right - client.left);
+    const int height = std::max(1L, client.bottom - client.top);
+    BufferedCanvas back_buffer(hdc, width, height);
+    const HDC output = back_buffer.get() != nullptr ? back_buffer.get() : hdc;
+    fill_rect(output, client, RGB(7, 9, 10));
+    BufferedCanvas logical_canvas(hdc, CanvasViewport::kWidth, CanvasViewport::kHeight);
+    const HDC target = browser.active ? output : logical_canvas.get();
+    if (target == nullptr) {
+        BitBlt(hdc, client.left, client.top, width, height, output, 0, 0, SRCCOPY);
+        return;
     }
-    HDC target = (back_buffer != nullptr && previous_bitmap != nullptr) ? back_buffer : hdc;
+    const RECT rect = browser.active ? client
+        : RECT{0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight};
     const auto previous_font = SelectObject(
         target,
         ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
@@ -1135,7 +1302,7 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
                 const auto& level = frame.active_level
                     ? *frame.active_level
                     : frame.first_level.value();
-                draw_level_preview(target, rect, frame.menu, level);
+                draw_level_preview(target, rect, frame, level);
             }
             break;
         case dr::ScreenState::Game:
@@ -1147,11 +1314,13 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             break;
         case dr::ScreenState::LevelComplete:
             draw_game_screen(target, rect, frame);
-            draw_result_overlay(target, rect, L"LEVEL COMPLETE", L"Enter returns to the world map");
+            draw_result_overlay(target, rect, frame, localized(frame, 14, L"Complete!"),
+                localized(frame, 28, L"Go to map") + L"  Enter");
             break;
         case dr::ScreenState::GameOver:
             draw_game_screen(target, rect, frame);
-            draw_result_overlay(target, rect, L"GAME OVER", L"Enter or Esc restarts the level");
+            draw_result_overlay(target, rect, frame, localized(frame, 26, L"Game over"),
+                localized(frame, 49, L"Restart") + L"  Enter / Esc");
             break;
         case dr::ScreenState::Help:
             draw_help_screen(target, rect, frame);
@@ -1160,27 +1329,47 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             if (frame.active_level) {
                 draw_game_screen(target, rect, frame);
             } else {
-                draw_brand(target, rect, localized(frame, 36, L"Main menu"));
+                draw_brand(target, rect, frame, localized(frame, 36, L"Main menu"));
             }
             draw_confirmation(target, rect, frame);
             break;
         case dr::ScreenState::Options:
-            draw_brand(target, rect, L"OPTIONS");
+            draw_brand(target, rect, frame,
+                localized_ui(frame, L"Options", L"Cil\u00EBsimet", L"\u8BBE\u7F6E", L"\u8A2D\u5B9A"));
             break;
         }
     }
 
     if (!browser.active && frame.menu.screen == dr::ScreenState::Options) {
-        RECT options{rect.right / 2 - 180, 124, rect.right / 2 + 180, 388};
+        RECT options{8, 68, 232, 280};
         fill_rect(target, options, RGB(23, 33, 42));
         stroke_rect(target, options, kAccentColor);
-        text_centered(target, RECT{options.left, options.top + 20, options.right, options.top + 58}, L"OPTIONS", kAccentColor);
-        draw_menu_item(target, options.left + 22, options.top + 76, 316, L"Sound", frame.menu.selected_item == 0);
-        text_at(target, options.left + 210, options.top + 89, frame.menu.sound_enabled ? L"On" : L"Off", kTextColor);
-        draw_menu_item(target, options.left + 22, options.top + 128, 316, L"MIDI voice", frame.menu.selected_item == 1);
-        text_at(target, options.left + 164, options.top + 141,
-                frame.menu.midi_voice == 0 ? L"3110c Firmware" : L"Lloyd Bank", kTextColor);
-        draw_menu_item(target, options.left + 22, options.top + 180, 316, L"Back", frame.menu.selected_item == 2);
+        draw_menu_item(target, frame, 16, 80, 208,
+            localized_ui(frame, L"Sound", L"Tingulli", L"\u58F0\u97F3", L"\u8072\u97F3"),
+            frame.menu.selected_item == 0);
+        draw_game_text(target, frame,
+            RECT{128, 80, 216, 106},
+            localized(frame, frame.menu.sound_enabled ? 43 : 42,
+                frame.menu.sound_enabled ? L"On" : L"Off"), kTextColor,
+            1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        draw_menu_item(target, frame, 16, 120, 208,
+            localized_ui(frame, L"MIDI voice", L"Z\u00EBri MIDI", L"MIDI \u97F3\u8272", L"MIDI \u97F3\u8272"),
+            frame.menu.selected_item == 1);
+        draw_game_text(target, frame,
+            RECT{40, 148, 216, 168},
+            frame.menu.midi_voice == 0 ? L"3110c Firmware" : L"Lloyd Bank", kTextColor,
+            1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        draw_menu_item(target, frame, 16, 180, 208,
+            localized_ui(frame, L"Language", L"Gjuha", L"\u8BED\u8A00", L"\u8A9E\u8A00"),
+            frame.menu.selected_item == 2);
+        const auto language_name = frame.menu.language_index < frame.available_languages.size()
+            ? widen_utf8(frame.available_languages[frame.menu.language_index].display_name)
+            : L"English";
+        draw_game_text(target, frame,
+            RECT{40, 208, 216, 228},
+            language_name, kTextColor, 1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        draw_menu_item(target, frame, 16, 240, 208,
+            localized(frame, 3, L"Back"), frame.menu.selected_item == 3);
     }
     if (!browser.active) {
         draw_global_notice(target, rect, frame);
@@ -1189,15 +1378,32 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
     if (previous_font != nullptr) {
         SelectObject(target, previous_font);
     }
-    if (target == back_buffer) {
-        BitBlt(hdc, 0, 0, width, height, back_buffer, 0, 0, SRCCOPY);
-        SelectObject(back_buffer, previous_bitmap);
+    if (!browser.active) {
+        const auto viewport = game_canvas_viewport(client);
+        const int previous_mode = SetStretchBltMode(output, COLORONCOLOR);
+        StretchBlt(output, viewport.bounds.left, viewport.bounds.top,
+            viewport.bounds.right - viewport.bounds.left,
+            viewport.bounds.bottom - viewport.bounds.top,
+            target, 0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight, SRCCOPY);
+        SetStretchBltMode(output, previous_mode);
+#ifdef _DEBUG
+        if (frame.active_level && (frame.menu.screen == ScreenState::Game ||
+            frame.menu.screen == ScreenState::Pause ||
+            frame.menu.screen == ScreenState::LevelComplete ||
+            frame.menu.screen == ScreenState::GameOver ||
+            frame.menu.screen == ScreenState::Confirm)) {
+            const auto old_debug_font = SelectObject(output,
+                ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
+            SetBkMode(output, TRANSPARENT);
+            draw_game_debug_panel(output, client, frame);
+            if (old_debug_font != nullptr) {
+                SelectObject(output, old_debug_font);
+            }
+        }
+#endif
     }
-    if (back_bitmap != nullptr) {
-        DeleteObject(back_bitmap);
-    }
-    if (back_buffer != nullptr) {
-        DeleteDC(back_buffer);
+    if (output != hdc) {
+        BitBlt(hdc, client.left, client.top, width, height, output, 0, 0, SRCCOPY);
     }
 
 }

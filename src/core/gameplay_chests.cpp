@@ -89,6 +89,9 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         tool_state_ = std::max<std::uint8_t>(tool_state_, 8);
     } else if (base == 40) {
         diving_gear_ = true;
+    } else if (base == 42) {
+        // Java retains the compass when restoring a checkpoint.
+        has_compass_ = true;
     } else if (effective_base == 6) {
         ++lives_;
     } else if (effective_base == 7) {
@@ -189,7 +192,7 @@ bool GameplaySession::step_chest() {
     if (!chest_displaying_reward_) {
         ++chest_ticks_;
         const auto frame = static_cast<std::int32_t>(
-            std::min<std::uint8_t>(3, 1 + chest_ticks_ / 5));
+            std::min<std::uint8_t>(kChestOpenFrame, 1 + chest_ticks_ / 5));
         level_.trigger_tiles[tile] = (frame << 8) | trigger_code;
 
         const auto quick_search = chest_search_animation_ == 48;
@@ -231,6 +234,14 @@ bool GameplaySession::step_chest() {
                 return false;
             }
             chest_reward_collected_ = true;
+            switch (*chest_reward_base_) {
+            case 24: static_cast<void>(queue_story_request(22)); break;
+            case 27: static_cast<void>(queue_story_request(23)); break;
+            case 40: static_cast<void>(queue_story_request(24)); break;
+            case 26: static_cast<void>(queue_story_request(25)); break;
+            case 42: static_cast<void>(queue_story_request(11)); break;
+            default: break;
+            }
             if (displays_reward) {
                 chest_displaying_reward_ = true;
                 chest_ticks_ = 0;

@@ -16,6 +16,31 @@ using namespace detail;
 
 void GameplaySession::restore_checkpoint() {
     level_ = checkpoint_level_;
+    story_active_ = false;
+    pending_story_request_.reset();
+    prologue_crossing_active_ = false;
+    if (level_.world_index == 0 && level_.archive_level_index == 13) {
+        const auto remove_story_marker = [this](int x, int y) {
+            if (!in_bounds(x, y)) {
+                return;
+            }
+            const auto tile = index(static_cast<std::uint16_t>(x),
+                                    static_cast<std::uint16_t>(y));
+            level_.trigger_tiles[tile] = -1;
+            checkpoint_level_.trigger_tiles[tile] = -1;
+        };
+        if (prologue_first_death_story_) {
+            pending_story_request_ = 15;
+            prologue_first_death_story_ = false;
+            remove_story_marker(37, 7);
+            remove_story_marker(39, 5);
+        } else if (prologue_second_death_story_) {
+            pending_story_request_ = 17;
+            prologue_second_death_story_ = false;
+            remove_story_marker(46, 7);
+            remove_story_marker(50, 7);
+        }
+    }
     player_x_ = checkpoint_player_x_;
     player_y_ = checkpoint_player_y_;
     next_checkpoint_order_ = checkpoint_next_checkpoint_order_;

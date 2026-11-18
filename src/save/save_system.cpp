@@ -313,7 +313,7 @@ void apply_saved_chest_markers(
 
         level.trigger_tiles[index] = marker_remaining
             ? 33
-            : (0xff << 8) | 33;
+            : (kChestOpenFrame << 8) | 33;
         if (!marker_remaining) {
             level.base_tiles[index] = 0xff;
             level.state_tiles[index] = -1;

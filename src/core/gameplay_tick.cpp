@@ -138,6 +138,7 @@ MoveResult GameplaySession::step_player_phase() {
         // Target i.aO() keeps scanning nearby map objects while i.aN()
         // advances the combat-gate camera later in the same frame.
         static_cast<void>(settle_world());
+        static_cast<void>(queue_story_trigger_at_player());
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
@@ -146,7 +147,7 @@ MoveResult GameplaySession::step_player_phase() {
             step_combat_gate_cutscene();
         return dead_ ? MoveResult::Died : result;
     }
-    if (player_motion_ticks_ <= 6) {
+    if (!story_active_ && player_motion_ticks_ <= 6) {
         static_cast<void>(try_unlock_adjacent_lock());
     }
     if (action_active_) {
@@ -155,6 +156,7 @@ MoveResult GameplaySession::step_player_phase() {
         // including the frame that finishes the hook pull. Do not defer the
         // freshly transferred boulder's falling scan to the next tick.
         static_cast<void>(settle_world());
+        static_cast<void>(queue_story_trigger_at_player());
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
@@ -168,13 +170,14 @@ MoveResult GameplaySession::step_player_phase() {
     }
     // method_342 checks the occupied chest every frame, including a combat
     // chest unlocked while the player is already standing on it.
-    if (!chest_tile_ && !player_animation_gated_this_step_ &&
+    if (!story_active_ && !chest_tile_ && !player_animation_gated_this_step_ &&
         !treasure_completion_ticks_ && health_ > 0 && player_motion_ticks_ == 0) {
         static_cast<void>(queue_closed_chest_at_player());
     }
     if (chest_tile_) {
         const auto collected = step_chest();
         static_cast<void>(settle_world());
+        static_cast<void>(queue_story_trigger_at_player());
         if (crush_timeout_returned_this_step_) {
             return dead_ ? MoveResult::Died : MoveResult::Moved;
         }
@@ -190,6 +193,7 @@ MoveResult GameplaySession::step_player_phase() {
         return collected ? MoveResult::Collected : MoveResult::Moved;
     }
     static_cast<void>(settle_world());
+    static_cast<void>(queue_story_trigger_at_player());
     if (crush_timeout_returned_this_step_) {
         return dead_ ? MoveResult::Died : MoveResult::Moved;
     }

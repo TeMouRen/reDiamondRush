@@ -190,6 +190,21 @@ struct BavariaBossState final {
     std::uint8_t shake_ticks = 0;
 };
 
+struct TibetBossState final {
+    bool active = false;
+    std::int16_t phase = -1;
+    std::uint8_t health = 5;
+    std::int32_t anchor_x = 360;
+    std::uint8_t animation = 0;
+    std::uint16_t animation_frame = 0;
+    std::uint16_t animation_time = 0;
+    std::int16_t phase_ticks = 0;
+    std::uint8_t shake_ticks = 0;
+    std::uint64_t attack_deadline = 0;
+    std::uint64_t icicle_impact_tick = 0;
+    std::uint64_t icicle_regen_deadline = 0;
+};
+
 [[nodiscard]] constexpr AngkorFlameState angkor_flame_state(
     std::uint64_t gameplay_tick) noexcept {
     constexpr std::uint64_t kIdleTicks = 20;
@@ -284,14 +299,27 @@ public:
         std::uint8_t tool_state = 0,
         std::uint8_t player_lives = 5,
         bool diving_gear = false,
+        bool has_compass = false,
         std::vector<std::vector<std::uint8_t>> bavaria_animation_durations = {},
-        std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets = {});
+        std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets = {},
+        std::vector<std::vector<std::uint8_t>> tibet_animation_durations = {},
+        std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets = {});
 
     [[nodiscard]] MoveResult move(MoveDirection direction);
     [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
     [[nodiscard]] MoveResult step();
     [[nodiscard]] MoveResult step(std::uint64_t now_ms);
     [[nodiscard]] bool suicide();
+    void set_story_active(bool active) noexcept;
+    [[nodiscard]] bool story_active() const noexcept;
+    [[nodiscard]] bool has_story_request() const noexcept;
+    [[nodiscard]] bool prologue_crossing_active() const noexcept;
+    [[nodiscard]] bool queue_story_request(int script_id) noexcept;
+    [[nodiscard]] std::optional<int> take_story_request() noexcept;
+    [[nodiscard]] bool scripted_set_base(int x, int y, int base);
+    [[nodiscard]] bool scripted_set_state(int x, int y, std::int32_t state);
+    [[nodiscard]] bool scripted_set_trigger(int x, int y, std::int32_t trigger);
+    [[nodiscard]] MoveResult scripted_move(MoveDirection direction);
     void restore_checkpoint();
     void restore_checkpoint_with_effect();
 #ifdef _DEBUG
@@ -322,6 +350,7 @@ public:
     [[nodiscard]] std::uint8_t max_health() const noexcept;
     [[nodiscard]] std::uint8_t tool_state() const noexcept;
     [[nodiscard]] bool diving_gear() const noexcept;
+    [[nodiscard]] bool has_compass() const noexcept;
     [[nodiscard]] std::uint8_t invulnerability_ticks() const noexcept;
     [[nodiscard]] std::uint8_t hurt_ticks() const noexcept;
     [[nodiscard]] std::uint8_t burn_ticks() const noexcept;
@@ -378,8 +407,9 @@ public:
     [[nodiscard]] AngkorLevel5State angkor_level5_state() const noexcept;
     [[nodiscard]] AngkorBossState angkor_boss_state() const noexcept;
     [[nodiscard]] BavariaBossState bavaria_boss_state() const noexcept;
+    [[nodiscard]] TibetBossState tibet_boss_state() const noexcept;
     // Runtime calls once after this tick's input, before publishing the frame.
-    void finish_bavaria_boss_frame();
+    void finish_boss_death_effect_frame();
 private:
     // Tick orchestration is kept separate from the state and rules sections so
     // later J2ME parity work can replace one phase without changing callers.
@@ -421,6 +451,7 @@ private:
         int dy);
     [[nodiscard]] MoveResult step_transition();
     [[nodiscard]] bool settle_world();
+    [[nodiscard]] bool queue_story_trigger_at_player();
     [[nodiscard]] bool step_actor_phase(
         std::uint16_t min_x,
         std::uint16_t max_x,
@@ -433,6 +464,8 @@ private:
     [[nodiscard]] bool is_bavaria_boss() const noexcept;
     void reset_bavaria_boss();
     [[nodiscard]] bool step_bavaria_boss();
+    [[nodiscard]] bool is_tibet_boss() const noexcept;
+    [[nodiscard]] bool step_tibet_boss();
     [[nodiscard]] bool boss_hits_player() const noexcept;
     void trigger_angkor_level5_line(std::size_t tile);
     void clear_connected_trigger_group(
@@ -613,6 +646,12 @@ private:
     std::array<std::int8_t, 16> water_flow_directions_{};
     std::vector<WaterReflowRequest> water_reflow_queue_;
     GameplayEventQueue pending_events_;
+    bool story_active_ = false;
+    std::optional<int> pending_story_request_;
+    bool prologue_first_death_story_ = false;
+    bool prologue_second_death_story_ = false;
+    bool prologue_crossing_seen_ = false;
+    bool prologue_crossing_active_ = false;
     std::optional<std::size_t> diamond_gate_tile_;
     std::size_t diamond_gate_remaining_ = 0;
     WorldLevel checkpoint_level_;
@@ -659,6 +698,7 @@ private:
     std::uint8_t max_health_ = kMaxHealth;
     std::uint8_t tool_state_ = 0;
     bool diving_gear_ = false;
+    bool has_compass_ = false;
     std::uint8_t lives_ = 5;
     std::uint8_t gold_keys_ = 0;
     std::uint8_t silver_keys_ = 0;
@@ -706,8 +746,11 @@ private:
     AngkorBossState angkor_boss_;
     AngkorBossState checkpoint_angkor_boss_;
     BavariaBossState bavaria_boss_;
+    TibetBossState tibet_boss_;
     std::vector<std::vector<std::uint8_t>> bavaria_animation_durations_;
     std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets_;
+    std::vector<std::vector<std::uint8_t>> tibet_animation_durations_;
+    std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets_;
     std::optional<std::uint64_t> world_settle_tick_;
     std::optional<std::uint64_t> rock_physics_tick_;
     std::uint8_t color_switch_progress_ = 0;

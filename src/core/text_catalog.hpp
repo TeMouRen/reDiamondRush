@@ -17,6 +17,12 @@ public:
         const std::filesystem::path& resource_root,
         std::string_view locale,
         std::string& error);
+    [[nodiscard]] static std::optional<TextCatalog> load_exact(
+        const std::filesystem::path& resource_root,
+        std::string_view locale,
+        std::string& error);
+    [[nodiscard]] static std::vector<std::string> available_locales(
+        const std::filesystem::path& resource_root);
 
     [[nodiscard]] const std::string& file_name() const noexcept;
     [[nodiscard]] const std::vector<std::string>& entries() const noexcept;

@@ -11,6 +11,7 @@
 #include "core/world_archive.hpp"
 #include "core/gameplay_session.hpp"
 #include "core/sprite_decoder.hpp"
+#include "core/story_script.hpp"
 #include "render/image.hpp"
 
 namespace dr {
@@ -50,9 +51,11 @@ struct MenuFrame final {
     std::size_t world_index = 0;
     std::size_t level_index = 0;
     std::size_t archive_level_index = 0;
+    bool world_map_facing_left = false;
     bool save_ready = false;
     bool sound_enabled = true;
     std::uint8_t midi_voice = 0;
+    std::size_t language_index = 0;
     bool exit_requested = false;
     std::uint16_t player_x = 0;
     std::uint16_t player_y = 0;
@@ -82,6 +85,7 @@ struct MenuFrame final {
     std::uint16_t angkor_level5_flash_ticks = 0;
     AngkorBossState angkor_boss;
     BavariaBossState bavaria_boss;
+    TibetBossState tibet_boss;
     std::uint64_t player_animation_started_at = 0;
     std::uint8_t player_animation = 0;
     std::uint8_t player_facing = 1;
@@ -116,6 +120,7 @@ struct MenuFrame final {
     std::uint8_t chest_search_animation = 40;
     std::optional<std::uint8_t> chest_reward_base;
     std::uint16_t chest_reward_amount = 0;
+    bool has_compass = false;
     std::int8_t compass_dx = 0;
     std::int8_t compass_dy = 0;
     bool last_move_blocked = false;
@@ -123,10 +128,17 @@ struct MenuFrame final {
     bool debug_teleport_enabled = false;
 #endif
     bool combat_gate_cutscene_active = false;
+    bool story_prologue = false;
+    bool prologue_crossing_active = false;
     std::int32_t combat_camera_focus_x = 0;
     std::int32_t combat_camera_focus_y = 0;
     std::uint8_t combat_gate_message_text = 57;
     std::uint8_t combat_gate_message_ticks = 0;
+};
+
+struct LanguageOption final {
+    std::string locale;
+    std::string display_name;
 };
 
 struct FrameState {
@@ -135,6 +147,8 @@ struct FrameState {
     std::array<std::vector<std::uint8_t>, 3> splash_images;
     std::vector<SpritePack> sprite_packs;
     std::vector<std::uint8_t> world_level_flags;
+    std::vector<std::uint8_t> world_level_special_collected_counts;
+    std::vector<std::uint8_t> world_level_special_collectible_totals;
     std::optional<WorldMap> world_map;
     std::optional<WorldLevel> first_level;
     std::optional<WorldMap> active_map;
@@ -144,8 +158,12 @@ struct FrameState {
     std::vector<IceBeamState> ice_beams;
     std::array<WaterFlowState, 16> water_flows{};
     std::array<std::int8_t, 16> water_flow_directions{};
+    std::vector<LanguageOption> available_languages;
     std::vector<std::string> localized_text;
+    std::array<std::uint8_t, 256> font_character_map{};
+    bool font_character_map_ready = false;
     MenuFrame menu;
+    StoryFrame story;
 };
 
 }  // namespace dr
