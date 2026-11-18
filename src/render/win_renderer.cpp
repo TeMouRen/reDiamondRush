@@ -553,7 +553,9 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         lines.push_back({0, localized(frame, 16, L"Continue")});
     }
     lines.push_back({1, localized(frame, 40, L"New game")});
-    lines.push_back({3, localized_ui(frame, L"Options", L"Cil\u00EBsimet", L"\u8BBE\u7F6E", L"\u8A2D\u5B9A")});
+    lines.push_back({3,
+        localized_ui(frame, L"Sound", L"Tingulli", L"\u58F0\u97F3", L"\u8072\u97F3") + L": " +
+        localized(frame, menu.sound_enabled ? 43 : 42, menu.sound_enabled ? L"On" : L"Off")});
     lines.push_back({2, localized(frame, 18, L"Help")});
     lines.push_back({4, localized(frame, 22, L"Exit")});
     const auto viewport = original_menu_viewport(client);
@@ -998,25 +1000,6 @@ void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame
     }
 }
 
-void draw_overlay_menu(HDC hdc, const RECT&, const dr::FrameState& frame) {
-    RECT overlay{12, 52, 228, 268};
-    fill_rect(hdc, overlay, RGB(23, 33, 42));
-    stroke_rect(hdc, overlay, kAccentColor);
-    draw_game_text(hdc, frame, RECT{overlay.left, overlay.top + 8, overlay.right, overlay.top + 28},
-        localized_ui(frame, L"Paused", L"Pushim", L"\u5DF2\u6682\u505C", L"\u5DF2\u66AB\u505C"), kAccentColor);
-    constexpr std::array<std::size_t, 6> indices{50, 49, 18, 28, 36, 22};
-    constexpr std::array<std::wstring_view, 6> fallbacks{
-        L"Resume", L"Restart", L"Help", L"Go to map", L"Main menu", L"Exit"};
-    for (std::size_t index = 0; index < indices.size(); ++index) {
-        draw_menu_item(hdc, frame,
-            overlay.left + 8,
-            overlay.top + 36 + static_cast<int>(index) * 28,
-            200,
-            localized(frame, indices[index], fallbacks[index]),
-            frame.menu.selected_item == index);
-    }
-}
-
 void draw_help_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     draw_brand(hdc, client, frame, localized(frame, 18, L"Help"));
     RECT panel{8, 64, 232, 286};
@@ -1306,11 +1289,8 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             }
             break;
         case dr::ScreenState::Game:
-            draw_game_screen(target, rect, frame);
-            break;
         case dr::ScreenState::Pause:
             draw_game_screen(target, rect, frame);
-            draw_overlay_menu(target, rect, frame);
             break;
         case dr::ScreenState::LevelComplete:
             draw_game_screen(target, rect, frame);
@@ -1331,46 +1311,13 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             } else {
                 draw_brand(target, rect, frame, localized(frame, 36, L"Main menu"));
             }
-            draw_confirmation(target, rect, frame);
-            break;
-        case dr::ScreenState::Options:
-            draw_brand(target, rect, frame,
-                localized_ui(frame, L"Options", L"Cil\u00EBsimet", L"\u8BBE\u7F6E", L"\u8A2D\u5B9A"));
+            if (frame.menu.return_screen != ScreenState::Pause) {
+                draw_confirmation(target, rect, frame);
+            }
             break;
         }
     }
 
-    if (!browser.active && frame.menu.screen == dr::ScreenState::Options) {
-        RECT options{8, 68, 232, 280};
-        fill_rect(target, options, RGB(23, 33, 42));
-        stroke_rect(target, options, kAccentColor);
-        draw_menu_item(target, frame, 16, 80, 208,
-            localized_ui(frame, L"Sound", L"Tingulli", L"\u58F0\u97F3", L"\u8072\u97F3"),
-            frame.menu.selected_item == 0);
-        draw_game_text(target, frame,
-            RECT{128, 80, 216, 106},
-            localized(frame, frame.menu.sound_enabled ? 43 : 42,
-                frame.menu.sound_enabled ? L"On" : L"Off"), kTextColor,
-            1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        draw_menu_item(target, frame, 16, 120, 208,
-            localized_ui(frame, L"MIDI voice", L"Z\u00EBri MIDI", L"MIDI \u97F3\u8272", L"MIDI \u97F3\u8272"),
-            frame.menu.selected_item == 1);
-        draw_game_text(target, frame,
-            RECT{40, 148, 216, 168},
-            frame.menu.midi_voice == 0 ? L"3110c Firmware" : L"Lloyd Bank", kTextColor,
-            1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        draw_menu_item(target, frame, 16, 180, 208,
-            localized_ui(frame, L"Language", L"Gjuha", L"\u8BED\u8A00", L"\u8A9E\u8A00"),
-            frame.menu.selected_item == 2);
-        const auto language_name = frame.menu.language_index < frame.available_languages.size()
-            ? widen_utf8(frame.available_languages[frame.menu.language_index].display_name)
-            : L"English";
-        draw_game_text(target, frame,
-            RECT{40, 208, 216, 228},
-            language_name, kTextColor, 1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        draw_menu_item(target, frame, 16, 240, 208,
-            localized(frame, 3, L"Back"), frame.menu.selected_item == 3);
-    }
     if (!browser.active) {
         draw_global_notice(target, rect, frame);
     }

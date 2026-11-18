@@ -3,7 +3,10 @@
 #include "skel/win/win_midi_backend.hpp"
 
 #include <array>
+#include <memory>
 #include <stdexcept>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <windowsx.h>
@@ -11,6 +14,10 @@
 namespace dr::win {
 
 namespace {
+
+constexpr UINT kMidiVoiceCommand = 1000;
+constexpr UINT kLanguageCommand = 1100;
+constexpr std::array kMidiVoiceNames{L"3110c Firmware", L"Lloyd Bank"};
 
 std::string format_last_error(const char* prefix) {
     const DWORD error = GetLastError();
@@ -49,6 +56,39 @@ std::string format_last_error(const char* prefix) {
     return message;
 }
 
+std::wstring widen_utf8(std::string_view value) {
+    const auto length = static_cast<int>(value.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                         value.data(), length, nullptr, 0);
+    if (size <= 0) {
+        return L"\uFFFD";
+    }
+    std::wstring result(static_cast<std::size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                        value.data(), length, result.data(), size);
+    return result;
+}
+
+using MenuHandle = std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)>;
+
+MenuHandle own_menu(HMENU menu) {
+    if (menu == nullptr) {
+        throw std::runtime_error(format_last_error("Could not create Windows settings menu"));
+    }
+    return MenuHandle{menu, DestroyMenu};
+}
+
+void append_menu_item(HMENU menu, UINT flags, UINT_PTR item, const wchar_t* label) {
+    if (!AppendMenuW(menu, flags, item, label)) {
+        throw std::runtime_error(format_last_error("Could not add Windows settings menu item"));
+    }
+}
+
+void append_submenu(HMENU menu, MenuHandle& submenu, const wchar_t* label, bool enabled = true) {
+    append_menu_item(menu, MF_POPUP | (enabled ? MF_ENABLED : MF_GRAYED),
+                     reinterpret_cast<UINT_PTR>(submenu.get()), label);
+    static_cast<void>(submenu.release());
+}
 
 }  // namespace
 
@@ -170,17 +210,17 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         }
         return 0;
     case WM_KILLFOCUS:
-        runtime_.on_key_up(VK_LEFT);
-        runtime_.on_key_up(VK_RIGHT);
-        runtime_.on_key_up(VK_UP);
-        runtime_.on_key_up(VK_DOWN);
-        runtime_.on_key_up(VK_SPACE);
-        runtime_.on_key_up(VK_RETURN);
-        runtime_.on_key_up(VK_BACK);
-        runtime_.on_key_up('X');
-        runtime_.on_key_up('Z');
-        runtime_.on_key_up(VK_ESCAPE);
+    case WM_ENTERMENULOOP:
+        release_gameplay_keys();
         return 0;
+    case WM_EXITMENULOOP:
+        last_tick_ = std::chrono::steady_clock::now();
+        return 0;
+    case WM_COMMAND:
+        if (lparam == 0 && HIWORD(wparam) == 0 && handle_settings_command(LOWORD(wparam))) {
+            return 0;
+        }
+        break;
     case WM_GETMINMAXINFO: {
         auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
         const UINT dpi = GetDpiForWindow(hwnd);
@@ -192,7 +232,7 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 #endif
         };
         AdjustWindowRectExForDpi(
-            &minimum_client, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+            &minimum_client, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
         limits->ptMinTrackSize.x = minimum_client.right - minimum_client.left;
         limits->ptMinTrackSize.y = minimum_client.bottom - minimum_client.top;
         return 0;
@@ -214,15 +254,16 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         paint();
         return 0;
     default:
-        return DefWindowProcW(hwnd, message, wparam, lparam);
+        break;
     }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
 void WinShell::create_window() {
     constexpr DWORD window_style = WS_OVERLAPPEDWINDOW;
     RECT initial_client{0, 0, 960, 640};
     AdjustWindowRectExForDpi(
-        &initial_client, window_style, FALSE, 0, GetDpiForSystem());
+        &initial_client, window_style, TRUE, 0, GetDpiForSystem());
     window_ = CreateWindowExW(
         0,
         kClassName,
@@ -241,10 +282,74 @@ void WinShell::create_window() {
         throw std::runtime_error(format_last_error("CreateWindowExW failed"));
     }
 
+    attach_settings_menu();
     recreate_ui_font();
 
     ShowWindow(window_, show_command_);
     UpdateWindow(window_);
+}
+
+void WinShell::attach_settings_menu() {
+    auto bar = own_menu(CreateMenu());
+    auto settings = own_menu(CreatePopupMenu());
+    auto languages = own_menu(CreatePopupMenu());
+    auto voices = own_menu(CreatePopupMenu());
+
+    const auto& options = runtime_.frame().available_languages;
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        const auto name = widen_utf8(options[i].display_name);
+        append_menu_item(languages.get(), MF_STRING, kLanguageCommand + i, name.c_str());
+    }
+    for (std::size_t i = 0; i < kMidiVoiceNames.size(); ++i) {
+        append_menu_item(voices.get(), MF_STRING, kMidiVoiceCommand + i, kMidiVoiceNames[i]);
+    }
+
+    language_menu_ = languages.get();
+    midi_voice_menu_ = voices.get();
+    append_submenu(settings.get(), languages, L"&Language", !options.empty());
+    append_submenu(settings.get(), voices, L"&MIDI Voice");
+    append_submenu(bar.get(), settings, L"&Settings");
+    refresh_settings_checks();
+    if (!SetMenu(window_, bar.get())) {
+        throw std::runtime_error(format_last_error("Could not attach Windows settings menu"));
+    }
+    // The window owns the menu bar and all its submenus after SetMenu.
+    static_cast<void>(bar.release());
+}
+
+void WinShell::refresh_settings_checks() const {
+    const auto& frame = runtime_.frame();
+    if (!frame.available_languages.empty()) {
+        CheckMenuRadioItem(language_menu_, kLanguageCommand,
+                           kLanguageCommand + static_cast<UINT>(frame.available_languages.size() - 1),
+                           kLanguageCommand + static_cast<UINT>(frame.menu.language_index), MF_BYCOMMAND);
+    }
+    CheckMenuRadioItem(midi_voice_menu_, kMidiVoiceCommand,
+                       kMidiVoiceCommand + static_cast<UINT>(kMidiVoiceNames.size() - 1),
+                       kMidiVoiceCommand + frame.menu.midi_voice, MF_BYCOMMAND);
+}
+
+bool WinShell::handle_settings_command(UINT command) {
+    if (command >= kLanguageCommand &&
+        command - kLanguageCommand < runtime_.frame().available_languages.size()) {
+        static_cast<void>(runtime_.set_host_language(command - kLanguageCommand));
+    } else if (command >= kMidiVoiceCommand && command - kMidiVoiceCommand < kMidiVoiceNames.size()) {
+        static_cast<void>(runtime_.set_host_midi_voice(
+            static_cast<std::uint8_t>(command - kMidiVoiceCommand)));
+    } else {
+        return false;
+    }
+    refresh_settings_checks();
+    InvalidateRect(window_, nullptr, FALSE);
+    return true;
+}
+
+void WinShell::release_gameplay_keys() {
+    constexpr std::array<int, 10> keys{VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SPACE, VK_RETURN,
+                                      VK_BACK, 'X', 'Z', VK_ESCAPE};
+    for (const int key : keys) {
+        runtime_.on_key_up(key);
+    }
 }
 
 void WinShell::recreate_ui_font() {
@@ -299,16 +404,7 @@ bool WinShell::update_frame() {
 bool WinShell::handle_asset_browser_key(WPARAM key) {
     if (key == VK_F2) {
         asset_browser_active_ = !asset_browser_active_;
-        constexpr std::array gameplay_keys{
-            static_cast<int>(VK_LEFT), static_cast<int>(VK_RIGHT),
-            static_cast<int>(VK_UP), static_cast<int>(VK_DOWN),
-            static_cast<int>(VK_SPACE), static_cast<int>(VK_RETURN),
-            static_cast<int>(VK_BACK),
-            static_cast<int>('X'), static_cast<int>('Z'),
-            static_cast<int>(VK_ESCAPE)};
-        for (const int gameplay_key : gameplay_keys) {
-            runtime_.on_key_up(gameplay_key);
-        }
+        release_gameplay_keys();
         normalize_asset_browser_selection();
         return true;
     }

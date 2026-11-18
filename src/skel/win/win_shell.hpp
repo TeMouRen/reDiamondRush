@@ -28,6 +28,10 @@ private:
 
     LRESULT handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
     void create_window();
+    void attach_settings_menu();
+    void refresh_settings_checks() const;
+    [[nodiscard]] bool handle_settings_command(UINT command);
+    void release_gameplay_keys();
     void recreate_ui_font();
     void register_class() const;
     [[nodiscard]] bool update_frame();
@@ -40,6 +44,8 @@ private:
     int show_command_;
     HWND window_ = nullptr;
     HFONT ui_font_ = nullptr;
+    HMENU language_menu_ = nullptr;
+    HMENU midi_voice_menu_ = nullptr;
     Runtime runtime_;
     std::chrono::steady_clock::time_point last_tick_;
     bool asset_browser_active_ = false;

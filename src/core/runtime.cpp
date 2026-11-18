@@ -355,8 +355,15 @@ Runtime::Runtime(
 void Runtime::tick(double dt_seconds) {
     const auto clamped_dt = std::clamp(dt_seconds, 0.0, 0.25);
     elapsed_seconds_ += clamped_dt;
+    const auto& menu = frame_.menu;
+    const auto game_is_paused = menu.screen == ScreenState::Pause ||
+        ((menu.screen == ScreenState::Confirm || menu.screen == ScreenState::Help) &&
+         menu.return_screen == ScreenState::Pause);
+    if (!game_is_paused) {
+        visual_elapsed_seconds_ += clamped_dt;
+    }
     frame_.menu.visual_tick = static_cast<std::uint64_t>(
-        elapsed_seconds_ / kGameplayStepSeconds);
+        visual_elapsed_seconds_ / kGameplayStepSeconds);
     const auto now_ms = static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0);
     if (frame_.menu.shop_purchase_notice &&
         now_ms >= frame_.menu.shop_notice_until_ms) {
@@ -732,9 +739,6 @@ void Runtime::handle_press(int vk_code) {
             menu.confirmation_action = ConfirmationAction::None;
         } else if (menu.screen == ScreenState::GameOver) {
             restore_checkpoint();
-        } else if (menu.screen == ScreenState::Options) {
-            menu.screen = ScreenState::MainMenu;
-            menu.selected_item = 3;
         } else if (menu.screen == ScreenState::Shop) {
             menu.shop_selected_item = menu.selected_item;
             menu.screen = ScreenState::WorldSelect;
@@ -842,15 +846,6 @@ void Runtime::handle_navigation(int direction) {
         menu.selected_item = static_cast<std::size_t>(
             (static_cast<int>(menu.selected_item) + direction + 2) % 2);
         break;
-    case ScreenState::Options:
-        if (menu.selected_item == 2 && (direction == -1 || direction == 1)) {
-            cycle_language(direction);
-            break;
-        }
-        direction = direction < 0 ? -1 : 1;
-        menu.selected_item = static_cast<std::size_t>(
-            (static_cast<int>(menu.selected_item) + direction + 4) % 4);
-        break;
     case ScreenState::Game:
         break;
     }
@@ -943,8 +938,14 @@ void Runtime::handle_action() {
             menu.return_selected_item = menu.selected_item;
             menu.screen = ScreenState::Help;
         } else if (menu.selected_item == 3) {
-            menu.screen = ScreenState::Options;
-            menu.selected_item = 0;
+            menu.sound_enabled = !menu.sound_enabled;
+            audio_.set_enabled(menu.sound_enabled);
+            store_preferences();
+            if (menu.sound_enabled) {
+                static_cast<void>(audio_.play(
+                    SoundId::TitleTheme,
+                    static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
+            }
         } else {
             begin_confirmation(ConfirmationAction::ExitGame, ScreenState::MainMenu);
         }
@@ -993,7 +994,9 @@ void Runtime::handle_action() {
             menu.return_selected_item = menu.selected_item;
             menu.screen = ScreenState::Help;
         } else if (menu.selected_item == 3) {
-            begin_confirmation(ConfirmationAction::ReturnToMap, ScreenState::Pause);
+            if (!menu.story_prologue) {
+                begin_confirmation(ConfirmationAction::ReturnToMap, ScreenState::Pause);
+            }
         } else if (menu.selected_item == 4) {
             begin_confirmation(ConfirmationAction::ReturnToMenu, ScreenState::Pause);
         } else {
@@ -1020,34 +1023,6 @@ void Runtime::handle_action() {
             menu.confirmation_action = ConfirmationAction::None;
         } else {
             execute_confirmation();
-        }
-        break;
-    case ScreenState::Options:
-        if (menu.selected_item == 0) {
-            menu.sound_enabled = !menu.sound_enabled;
-            audio_.set_enabled(menu.sound_enabled);
-            store_preferences();
-            if (menu.sound_enabled) {
-                static_cast<void>(audio_.play(
-                    SoundId::Switch,
-                    static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
-            }
-        } else if (menu.selected_item == 1) {
-            const auto next_voice = menu.midi_voice == 0
-                ? MidiVoice::LloydBank
-                : MidiVoice::Nokia3110cFirmware;
-            if (audio_.set_midi_voice(next_voice)) {
-                menu.midi_voice = static_cast<std::uint8_t>(next_voice);
-                store_preferences();
-                static_cast<void>(audio_.play(
-                    SoundId::Switch,
-                    static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
-            }
-        } else if (menu.selected_item == 2) {
-            cycle_language(1);
-        } else {
-            menu.screen = ScreenState::MainMenu;
-            menu.selected_item = 3;
         }
         break;
     }
@@ -2088,14 +2063,28 @@ bool Runtime::select_language(std::size_t index, bool persist) {
     return true;
 }
 
-void Runtime::cycle_language(int direction) {
-    const auto count = frame_.available_languages.size();
-    if (count == 0) {
-        return;
+bool Runtime::set_host_language(std::size_t index) {
+    return select_language(index, true);
+}
+
+bool Runtime::set_host_midi_voice(std::uint8_t voice_index) {
+    if (voice_index != static_cast<std::uint8_t>(MidiVoice::Nokia3110cFirmware) &&
+        voice_index != static_cast<std::uint8_t>(MidiVoice::LloydBank)) {
+        return false;
     }
-    const auto current = std::min(frame_.menu.language_index, count - 1);
-    const auto next = direction < 0 ? (current + count - 1) % count : (current + 1) % count;
-    static_cast<void>(select_language(next, true));
+    if (voice_index == frame_.menu.midi_voice) {
+        return true;
+    }
+    const auto active_sound = audio_.current_sound();
+    if (!audio_.set_midi_voice(static_cast<MidiVoice>(voice_index))) {
+        return false;
+    }
+    frame_.menu.midi_voice = voice_index;
+    store_preferences();
+    static_cast<void>(audio_.play(
+        active_sound.value_or(SoundId::Switch),
+        static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
+    return true;
 }
 
 void Runtime::rebuild_new_game() {
@@ -2221,7 +2210,8 @@ std::wstring Runtime::status_text() const {
             ss << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"Continue\n";
         }
         ss << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"New game\n";
-        ss << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Options\n";
+        ss << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Sound: "
+           << (frame_.menu.sound_enabled ? L"On" : L"Off") << L"\n";
         ss << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Help\n";
         ss << (frame_.menu.selected_item == 4 ? L"> " : L"  ") << L"Exit\n\n";
         ss << L"Arrow keys select   Enter confirms";
@@ -2329,17 +2319,6 @@ std::wstring Runtime::status_text() const {
            << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"No\n"
            << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"Yes";
         break;
-    case ScreenState::Options:
-        ss << L"\nOPTIONS\n\n"
-           << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"Sound: "
-           << (frame_.menu.sound_enabled ? L"On" : L"Off") << L"\n"
-           << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"MIDI voice: "
-           << (frame_.menu.midi_voice == 0 ? L"3110c Firmware" : L"Lloyd Bank") << L"\n"
-           << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Language: "
-           << std::wstring(language_locale_.begin(), language_locale_.end()) << L"\n"
-           << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Back\n\n"
-           << L"Enter changes the selected option";
-        break;
     }
     return ss.str();
 }
@@ -2385,7 +2364,6 @@ std::wstring Runtime::screen_label() const {
     case ScreenState::GameOver: return L"game over";
     case ScreenState::Help: return L"help";
     case ScreenState::Confirm: return L"confirm";
-    case ScreenState::Options: return L"options";
     }
     return L"unknown";
 }

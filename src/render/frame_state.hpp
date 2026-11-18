@@ -29,7 +29,6 @@ enum class ScreenState : std::uint8_t {
     GameOver,
     Help,
     Confirm,
-    Options,
 };
 
 enum class ConfirmationAction : std::uint8_t {

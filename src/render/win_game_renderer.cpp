@@ -18,6 +18,106 @@
 
 namespace dr::win {
 
+namespace {
+
+bool show_pause_menu(const FrameState& frame) {
+    return frame.menu.screen == ScreenState::Pause ||
+        (frame.menu.screen == ScreenState::Confirm &&
+         frame.menu.return_screen == ScreenState::Pause);
+}
+
+struct PauseMenuLayout final {
+    static constexpr int kRowStep = 15;
+
+    explicit PauseMenuLayout(const FrameState& frame) {
+        if (frame.menu.screen == ScreenState::Confirm) {
+            rows = {localized(frame, 24, L"No"), localized(frame, 25, L"Yes")};
+            prompt = frame.menu.confirmation_action == ConfirmationAction::ExitGame
+                ? localized(frame, 23, L"Exit game?")
+                : localized(frame, 2, L"Are you sure?");
+        } else {
+            rows = {localized(frame, 50, L"Resume"), localized(frame, 49, L"Restart"),
+                localized(frame, 18, L"Help"), localized(frame, 28, L"Go to map"),
+                localized(frame, 36, L"Main menu"), localized(frame, 22, L"Exit")};
+        }
+        band_height = static_cast<int>(rows.size()) * kRowStep + 5;
+        top = 160 - band_height / 2;
+    }
+
+    int row_top(std::size_t row) const {
+        return top + static_cast<int>(row) * kRowStep;
+    }
+
+    std::vector<std::wstring> rows;
+    std::wstring prompt;
+    int top = 0;
+    int band_height = 0;
+};
+
+void paint_pause_menu(HDC hdc, SoftwareSurface& surface, const FrameState& frame,
+                      const PauseMenuLayout& menu) {
+    constexpr int width = 240;
+    constexpr int center = width / 2;
+    const auto* controls = find_sprite_blob(frame, "ui.f", 3);
+    const auto bottom = menu.top + menu.band_height;
+
+    // Original in-game menus mask only the middle of the paused map.
+    surface.fill(0, menu.top - 3, width, menu.band_height + 3, 0xFF000000u);
+    surface.fill(0, menu.top - 2, width, 1, 0xFFFFFFFFu);
+
+    for (std::size_t row = 0; row < menu.rows.size(); ++row) {
+        const bool selected = row == frame.menu.selected_item;
+        const bool disabled = frame.menu.screen == ScreenState::Pause &&
+            frame.menu.story_prologue && row == 3;
+        const auto y = menu.row_top(row);
+        if (selected || disabled) {
+            surface.fill(0, y + (selected ? 0 : 1), width,
+                PauseMenuLayout::kRowStep + (selected ? 1 : -1),
+                disabled ? (selected ? 0xFF666666u : 0xFFCCCCCCu) : 0xFFCE9B00u);
+        }
+        if (selected) {
+            const auto label_width = std::min(210L, measure_game_text(
+                hdc, frame, menu.rows[row], width, 1, DT_SINGLELINE).cx);
+            const auto offset = static_cast<int>(label_width / 2) + 8;
+            const auto* diamond = cached_composition(controls, 2, 0);
+            const auto center_y = y + PauseMenuLayout::kRowStep / 2;
+            blit_anchored(surface, diamond, center - offset, center_y);
+            blit_anchored(surface, diamond, center + offset, center_y);
+        }
+    }
+
+    surface.fill(0, bottom - 2, width, 1, 0xFF000000u);
+    surface.fill(0, bottom - 1, width, 1, 0xFFFFFFFFu);
+    if (!menu.prompt.empty()) {
+        const auto y = menu.top - 22;
+        const auto* stipple = cached_composition(controls, 4, 0);
+        for (int line = y - 9; line < y + 13; ++line) {
+            blit_anchored(surface, stipple, line % 2, line);
+        }
+        surface.fill(0, y - 11, width, 1, 0xFF000000u);
+        surface.fill(0, y - 10, width, 1, 0xFFFFFFFFu);
+        surface.fill(0, y + 13, width, 1, 0xFF000000u);
+        surface.fill(0, y + 14, width, 1, 0xFFFFFFFFu);
+    }
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+}
+
+void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayout& menu) {
+    constexpr auto format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+    for (std::size_t row = 0; row < menu.rows.size(); ++row) {
+        const auto y = menu.row_top(row);
+        draw_game_text(hdc, frame, RECT{15, y + 1, 225, y + PauseMenuLayout::kRowStep},
+            menu.rows[row], RGB(255, 255, 255), 1, format);
+    }
+    if (!menu.prompt.empty()) {
+        const auto y = menu.top - 20;
+        draw_game_text(hdc, frame, RECT{5, y - 11, 235, y + 11},
+            menu.prompt, RGB(255, 255, 255), 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+    }
+}
+
+}  // namespace
+
 std::optional<render::GameBoardView> render::game_board_view(
     const RECT&, const dr::FrameState& frame) {
     if (!frame.active_level || frame.active_level->width == 0 ||
@@ -2110,6 +2210,13 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     }
     if (!raised_reward_scene) {
         draw_story_surface(hdc, canvas, frame);
+    }
+    if (show_pause_menu(frame)) {
+        const PauseMenuLayout menu(frame);
+        paint_pause_menu(hdc, canvas, frame, menu);
+        canvas.draw(hdc, 0, 0);
+        paint_pause_menu_text(hdc, frame, menu);
+        return;
     }
     canvas.draw(hdc, 0, 0);
     if (raised_reward_scene) {

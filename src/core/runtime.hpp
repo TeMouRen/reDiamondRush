@@ -36,6 +36,8 @@ public:
     void tick(double dt_seconds);
     void on_key_down(int vk_code);
     void on_key_up(int vk_code);
+    [[nodiscard]] bool set_host_language(std::size_t index);
+    [[nodiscard]] bool set_host_midi_voice(std::uint8_t voice_index);
 #ifdef _DEBUG
     void debug_set_teleport_enabled(bool enabled);
     [[nodiscard]] bool debug_teleport_player(int x, int y);
@@ -80,7 +82,6 @@ private:
     void load_preferences();
     void store_preferences();
     [[nodiscard]] bool select_language(std::size_t index, bool persist);
-    void cycle_language(int direction);
     void rebuild_new_game();
     void return_to_menu();
     [[nodiscard]] std::size_t level_count_for_current_world() const;
@@ -106,6 +107,7 @@ private:
     std::optional<GameSaveRecord> save_record_;
     std::optional<GameplaySession> gameplay_;
     double elapsed_seconds_ = 0.0;
+    double visual_elapsed_seconds_ = 0.0;
     double gameplay_step_accumulator_ = 0.0;
     std::uint8_t input_turn_cooldown_ticks_ = 0;
     bool no_keys_pressed_ = true;
