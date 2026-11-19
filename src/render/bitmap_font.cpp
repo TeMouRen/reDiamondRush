@@ -23,6 +23,7 @@ bool private_cjk_font_registered = false;
 #ifdef _DEBUG
 DebugFallbackFont selected_debug_fallback_font = DebugFallbackFont::Automatic;
 std::wstring last_resolved_debug_font_face;
+DebugFontTuning selected_debug_font_tuning;
 #endif
 
 struct FontGlyph {
@@ -54,7 +55,15 @@ public:
     FallbackFont(HDC hdc, int height, bool use_nokia_font)
         : hdc_(hdc), line_height_(std::max(1, height)), use_nokia_font_(use_nokia_font) {
         // Rasterize system-font text at the game's logical pixel size.
-        font_ = CreateFontW(-height, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        int requested_height = height;
+        int requested_weight = FW_BOLD;
+#ifdef _DEBUG
+        requested_height = selected_debug_font_tuning.size;
+        requested_weight = selected_debug_font_tuning.weight;
+#endif
+        requested_height_ = requested_height;
+        weight_ = requested_weight;
+        font_ = CreateFontW(-requested_height, 0, 0, 0, requested_weight, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
             use_nokia_font ? kNokiaSimplifiedChineseFont : kSystemFallbackFont);
@@ -86,10 +95,14 @@ public:
     [[nodiscard]] HFONT handle() const noexcept { return font_; }
     [[nodiscard]] int line_height() const noexcept { return line_height_; }
     [[nodiscard]] bool uses_nokia_font() const noexcept { return use_nokia_font_; }
+    [[nodiscard]] int weight() const noexcept { return weight_; }
+    [[nodiscard]] int requested_height() const noexcept { return requested_height_; }
 private:
     HDC hdc_;
     int line_height_;
     bool use_nokia_font_;
+    int weight_ = FW_BOLD;
+    int requested_height_ = 12;
     HFONT font_ = nullptr;
     HGDIOBJ previous_ = nullptr;
 };
@@ -101,11 +114,12 @@ struct FallbackGlyphBitmap {
 };
 
 const FallbackGlyphBitmap* cached_fallback_glyph(
-    HDC hdc, HFONT font, int font_height, bool use_nokia_font,
+    HDC hdc, HFONT font, int font_height, int requested_height, int weight,
+    bool use_nokia_font,
     const std::wstring& text, int width) {
-    using Key = std::tuple<int, bool, std::wstring>;
+    using Key = std::tuple<int, int, int, bool, std::wstring>;
     static std::map<Key, FallbackGlyphBitmap> cache;
-    const Key key{font_height, use_nokia_font, text};
+    const Key key{font_height, requested_height, weight, use_nokia_font, text};
     if (const auto found = cache.find(key); found != cache.end()) {
         return &found->second;
     }
@@ -433,6 +447,35 @@ bool debug_nokia_font_available() noexcept {
 std::wstring_view debug_last_resolved_font_face() noexcept {
     return last_resolved_debug_font_face;
 }
+
+DebugFontTuning debug_font_tuning() noexcept {
+    return selected_debug_font_tuning;
+}
+
+void adjust_debug_font_tuning(DebugFontTuningField field, int direction) noexcept {
+    const int delta = direction < 0 ? -1 : 1;
+    switch (field) {
+    case DebugFontTuningField::Size:
+        selected_debug_font_tuning.size = std::clamp(selected_debug_font_tuning.size + delta, 6, 32);
+        break;
+    case DebugFontTuningField::Weight:
+        selected_debug_font_tuning.weight = std::clamp(
+            selected_debug_font_tuning.weight + delta * 50, 100, 900);
+        break;
+    case DebugFontTuningField::OffsetX:
+        selected_debug_font_tuning.offset_x = std::clamp(
+            selected_debug_font_tuning.offset_x + delta, -16, 16);
+        break;
+    case DebugFontTuningField::OffsetY:
+        selected_debug_font_tuning.offset_y = std::clamp(
+            selected_debug_font_tuning.offset_y + delta, -16, 16);
+        break;
+    }
+}
+
+void reset_debug_font_tuning() noexcept {
+    selected_debug_font_tuning = {};
+}
 #endif
 
 PrivateFallbackFontRegistration::PrivateFallbackFontRegistration(
@@ -477,6 +520,15 @@ void draw_game_text(
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
     FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame));
+    RECT draw_rect = rect;
+#ifdef _DEBUG
+    if (blob == nullptr) {
+        draw_rect.left += selected_debug_font_tuning.offset_x * scale;
+        draw_rect.right += selected_debug_font_tuning.offset_x * scale;
+        draw_rect.top += selected_debug_font_tuning.offset_y * scale;
+        draw_rect.bottom += selected_debug_font_tuning.offset_y * scale;
+    }
+#endif
     const auto layout = layout_text(hdc, frame, text, blob,
         std::max(1, static_cast<int>(rect.right - rect.left) / scale),
         fallback.line_height(), format, palette_for(color));
@@ -485,18 +537,18 @@ void draw_game_text(
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, color);
     SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
-    int top = rect.top;
+    int top = draw_rect.top;
     if ((format & DT_VCENTER) != 0) {
-        top += (rect.bottom - rect.top - layout.height * scale) / 2;
+        top += (draw_rect.bottom - draw_rect.top - layout.height * scale) / 2;
     } else if ((format & DT_BOTTOM) != 0) {
-        top = rect.bottom - layout.height * scale;
+        top = draw_rect.bottom - layout.height * scale;
     }
     for (const auto& line : layout.lines) {
-        int left = rect.left;
+        int left = draw_rect.left;
         if ((format & DT_CENTER) != 0) {
-            left += (rect.right - rect.left - line.width * scale) / 2;
+            left += (draw_rect.right - draw_rect.left - line.width * scale) / 2;
         } else if ((format & DT_RIGHT) != 0) {
-            left = rect.right - line.width * scale;
+            left = draw_rect.right - line.width * scale;
         }
         for (const auto& glyph : line.glyphs) {
             if (glyph.image != nullptr) {
@@ -504,7 +556,8 @@ void draw_game_text(
                     top + glyph.offset_y * scale, scale);
             } else if (!glyph.fallback.empty()) {
                 const auto* fallback_glyph = cached_fallback_glyph(
-                    hdc, fallback.handle(), layout.line_height, fallback.uses_nokia_font(),
+                    hdc, fallback.handle(), layout.line_height, fallback.requested_height(),
+                    fallback.weight(), fallback.uses_nokia_font(),
                     glyph.fallback, glyph.advance);
                 if (fallback_glyph != nullptr) {
                     SetDCBrushColor(hdc, color);

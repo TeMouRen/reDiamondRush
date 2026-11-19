@@ -32,6 +32,7 @@ private:
     void refresh_settings_checks() const;
 #ifdef _DEBUG
     void refresh_debug_font_checks() const;
+    void refresh_debug_font_menu() const;
 #endif
     [[nodiscard]] bool handle_settings_command(UINT command);
     void release_gameplay_keys();
