@@ -26,14 +26,68 @@ bool show_pause_menu(const FrameState& frame) {
          frame.menu.return_screen == ScreenState::Pause);
 }
 
-void draw_checkpoint_notice(HDC hdc, const FrameState& frame) {
+void paint_checkpoint_notice(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
+    const RECT& board) {
     const auto message = localized(frame, 13);
-    const auto size = measure_game_text(hdc, frame, message, 206);
-    const RECT panel{8, 46, 23 + size.cx, 54 + size.cy};
-    fill_rect(hdc, panel, RGB(15, 37, 40));
-    fill_rect(hdc, RECT{panel.left, panel.top, panel.left + 3, panel.bottom}, RGB(80, 221, 179));
-    draw_game_text(hdc, frame, RECT{panel.left + 9, panel.top, panel.right - 6, panel.bottom},
-        message, RGB(240, 255, 250), 1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    const int max_text_width = board.right - board.left - 10;
+    const auto size = measure_game_text(hdc, frame, message, max_text_width);
+    if (size.cx <= 0 || size.cy <= 0) {
+        return;
+    }
+
+    // The original anchors the notice at (120, 240 - font height - 10) within the board.
+    const int text_width = std::min(static_cast<int>(size.cx), max_text_width);
+    const int center_x = (board.left + board.right) / 2;
+    const int panel_left = center_x - (text_width >> 1) - 5;
+    const int panel_top = board.bottom - size.cy - 15;
+    // MIDP draws the right and bottom edges inclusively; GDI excludes them.
+    const int width = text_width + 11;
+    const int height = size.cy + 11;
+
+    // Paint into a small bitmap so the HUD, story and pause menu can layer over it.
+    const HDC notice_dc = CreateCompatibleDC(hdc);
+    if (notice_dc == nullptr) {
+        return;
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(notice_dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (bitmap != nullptr && bits != nullptr) {
+        if (const auto old_bitmap = SelectObject(notice_dc, bitmap)) {
+            constexpr std::uint32_t transparent = 0x00FF00FFu;
+            auto* pixels = static_cast<std::uint32_t*>(bits);
+            const auto pixel_count = static_cast<std::size_t>(width) * height;
+            std::fill_n(pixels, pixel_count, transparent);
+            SelectObject(notice_dc, GetStockObject(DC_BRUSH));
+            SelectObject(notice_dc, GetStockObject(DC_PEN));
+            SetDCBrushColor(notice_dc, RGB(0x0C, 0x2F, 0x39));
+            SetDCPenColor(notice_dc, RGB(0xCE, 0x9B, 0x00));
+            RoundRect(notice_dc, 0, 0, width, height, 10, 10);
+            draw_game_text(notice_dc, frame, RECT{5, 3, width - 5, height - 5},
+                message, RGB(255, 255, 255), 1, DT_CENTER | DT_SINGLELINE);
+            GdiFlush();
+
+            DecodedImage notice{static_cast<std::uint16_t>(width),
+                static_cast<std::uint16_t>(height), std::vector<std::uint32_t>(pixel_count)};
+            std::transform(pixels, pixels + pixel_count, notice.argb.begin(),
+                [transparent](std::uint32_t pixel) {
+                    return (pixel & 0x00FFFFFFu) == transparent ? 0u : pixel | 0xFF000000u;
+                });
+            SelectObject(notice_dc, old_bitmap);
+            canvas.blit_clipped(notice, panel_left, panel_top, board.left, board.top,
+                board.right - board.left, board.bottom - board.top);
+        }
+    }
+    if (bitmap != nullptr) {
+        DeleteObject(bitmap);
+    }
+    DeleteDC(notice_dc);
 }
 
 std::size_t compass_heading(int dx, int dy) {
@@ -2162,6 +2216,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     SoftwareSurface canvas(240, 320, 0xFF000000u);
     canvas.blit(raised_reward_scene ? *raised_reward_scene : surface, 0, 40);
+    if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
+        paint_checkpoint_notice(hdc, canvas, frame, view->board);
+    }
     if ((raised_reward_scene || !frame.story.letterbox) &&
         gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
         !gameplay_ui->modules_by_palette.empty() &&
@@ -2246,10 +2303,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         draw_combat_gate_message(hdc, frame,
             RECT{left, top, left + board_width, top + board_height},
             localized(frame, frame.menu.combat_gate_message_text));
-    }
-    if (frame.menu.screen == ScreenState::Game && !frame.story.active &&
-        frame.menu.checkpoint_notice_active) {
-        draw_checkpoint_notice(hdc, frame);
     }
     draw_story_text(hdc, frame, RECT{0, 0, 240, 320});
 }
