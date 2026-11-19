@@ -54,7 +54,7 @@ public:
     FallbackFont(HDC hdc, int height, bool use_nokia_font)
         : hdc_(hdc), line_height_(std::max(1, height)), use_nokia_font_(use_nokia_font) {
         // Rasterize system-font text at the game's logical pixel size.
-        font_ = CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        font_ = CreateFontW(-height, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
             use_nokia_font ? kNokiaSimplifiedChineseFont : kSystemFallbackFont);
