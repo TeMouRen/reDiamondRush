@@ -27,8 +27,7 @@ bool show_pause_menu(const FrameState& frame) {
 }
 
 void draw_checkpoint_notice(HDC hdc, const FrameState& frame) {
-    const auto message = localized_ui(frame, L"Checkpoint reached", L"Pika e kontrollit u arrit",
-        L"\u5DF2\u5230\u8FBE\u68C0\u67E5\u70B9", L"\u5DF2\u5230\u9054\u6AA2\u67E5\u9EDE");
+    const auto message = localized(frame, 13);
     const auto size = measure_game_text(hdc, frame, message, 206);
     const RECT panel{8, 46, 23 + size.cx, 54 + size.cy};
     fill_rect(hdc, panel, RGB(15, 37, 40));
