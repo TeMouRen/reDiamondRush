@@ -78,7 +78,8 @@ TargetManifestSummary target_manifest(const std::filesystem::path& root) {
             continue;
         }
         const auto relative = entry.path().lexically_relative(root).generic_string();
-        if (relative.rfind("soundfonts/", 0) == 0) {
+        if (relative.rfind("soundfonts/", 0) == 0 ||
+            relative == "NokiaPureS40HANS_Rg.ttf") {
             continue;
         }
         files.emplace_back(relative, entry.path());
