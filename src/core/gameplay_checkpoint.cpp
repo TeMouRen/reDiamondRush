@@ -15,6 +15,7 @@ namespace dr {
 using namespace detail;
 
 void GameplaySession::restore_checkpoint() {
+    checkpoint_notice_until_ = 0;
     level_ = checkpoint_level_;
     story_active_ = false;
     pending_story_request_.reset();

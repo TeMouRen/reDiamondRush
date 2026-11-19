@@ -1,7 +1,8 @@
 #include "core/runtime.hpp"
 
-#include "core/player_animation_rules.hpp"
 #include "core/gameplay_audio_rules.hpp"
+#include "core/gameplay_session_detail.hpp"
+#include "core/player_animation_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +10,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -1728,6 +1728,7 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.player_x = gameplay_->player_x();
     frame_.menu.player_y = gameplay_->player_y();
     frame_.menu.next_checkpoint_order = gameplay_->next_checkpoint_order();
+    frame_.menu.checkpoint_notice_active = gameplay_->checkpoint_notice_active();
     frame_.menu.collected = gameplay_->diamonds_collected();
     frame_.menu.level_collectibles = gameplay_->diamond_total();
     frame_.menu.special_collected = gameplay_->special_collectibles_collected();
@@ -1847,39 +1848,36 @@ void Runtime::sync_gameplay_frame() {
         return;
     }
     const auto& level = gameplay_->level();
-    const auto find_target = [&](int wanted_trigger) {
-        int best_distance = std::numeric_limits<int>::max();
-        int best_dx = 0;
-        int best_dy = 0;
-        for (std::uint16_t y = 0; y < level.height; ++y) {
-            for (std::uint16_t x = 0; x < level.width; ++x) {
-                const auto tile = static_cast<std::size_t>(x) +
-                    static_cast<std::size_t>(y) * level.width;
-                if ((level.trigger_tiles[tile] & 0xff) != wanted_trigger) {
-                    continue;
-                }
-                const auto dx = static_cast<int>(x) - static_cast<int>(frame_.menu.player_x);
-                const auto dy = static_cast<int>(y) - static_cast<int>(frame_.menu.player_y);
-                const auto distance = std::abs(dx) + std::abs(dy);
-                if (distance == 0 || distance >= best_distance) {
-                    continue;
-                }
-                best_distance = distance;
-                best_dx = dx;
-                best_dy = dy;
-            }
-        }
-        if (best_distance == std::numeric_limits<int>::max()) {
-            return false;
-        }
+    const auto point_at = [&](std::size_t tile) {
+        const auto dx = static_cast<int>(tile % level.width) - frame_.menu.player_x;
+        const auto dy = static_cast<int>(tile / level.width) - frame_.menu.player_y;
         frame_.menu.compass_dx = static_cast<std::int8_t>(
-            std::clamp(best_dx, -127, 127));
+            std::clamp(dx, -127, 127));
         frame_.menu.compass_dy = static_cast<std::int8_t>(
-            std::clamp(best_dy, -127, 127));
-        return true;
+            std::clamp(dy, -127, 127));
     };
-    if (!find_target(4)) {
-        static_cast<void>(find_target(5));
+
+    const auto& triggers = level.trigger_tiles;
+    const auto next_checkpoint = (static_cast<int>(frame_.menu.next_checkpoint_order) << 8) | 4;
+    const auto checkpoint = std::find(triggers.begin(), triggers.end(), next_checkpoint);
+    if (checkpoint != triggers.end()) {
+        point_at(static_cast<std::size_t>(checkpoint - triggers.begin()));
+        return;
+    }
+    if (frame_.menu.story_prologue && frame_.menu.next_checkpoint_order >= 2) {
+        // The tutorial has a scripted ending instead of a regular exit marker.
+        frame_.menu.compass_dx = 2;
+        frame_.menu.compass_dy = -1;
+        return;
+    }
+    for (const auto exit_code : {detail::kExitTrigger, detail::kAutoWalkExitTrigger}) {
+        const auto exit = std::find_if(triggers.begin(), triggers.end(), [exit_code](int trigger) {
+            return (trigger & 0xff) == exit_code;
+        });
+        if (exit != triggers.end()) {
+            point_at(static_cast<std::size_t>(exit - triggers.begin()));
+            return;
+        }
     }
 }
 

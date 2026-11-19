@@ -59,6 +59,7 @@ struct MenuFrame final {
     std::uint16_t player_x = 0;
     std::uint16_t player_y = 0;
     std::uint16_t next_checkpoint_order = 0;
+    bool checkpoint_notice_active = false;
     std::size_t collected = 0;
     std::size_t level_collectibles = 0;
     std::size_t special_collected = 0;

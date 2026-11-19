@@ -330,6 +330,7 @@ public:
     [[nodiscard]] std::uint16_t player_x() const noexcept;
     [[nodiscard]] std::uint16_t player_y() const noexcept;
     [[nodiscard]] std::uint16_t next_checkpoint_order() const noexcept;
+    [[nodiscard]] bool checkpoint_notice_active() const noexcept;
     [[nodiscard]] std::size_t diamonds_collected() const noexcept;
     [[nodiscard]] std::size_t diamond_total() const noexcept;
     [[nodiscard]] std::size_t special_collectibles_collected() const noexcept;
@@ -660,6 +661,7 @@ private:
     std::uint16_t checkpoint_player_x_ = 0;
     std::uint16_t checkpoint_player_y_ = 0;
     std::uint16_t next_checkpoint_order_ = 0;
+    std::uint64_t checkpoint_notice_until_ = 0;
     std::uint16_t checkpoint_next_checkpoint_order_ = 0;
     std::size_t checkpoint_diamonds_collected_ = 0;
     std::size_t checkpoint_special_collectibles_collected_ = 0;

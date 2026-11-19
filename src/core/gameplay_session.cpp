@@ -263,6 +263,10 @@ std::uint16_t GameplaySession::next_checkpoint_order() const noexcept {
     return next_checkpoint_order_;
 }
 
+bool GameplaySession::checkpoint_notice_active() const noexcept {
+    return world_ticks_ < checkpoint_notice_until_;
+}
+
 std::size_t GameplaySession::diamonds_collected() const noexcept {
     return diamonds_collected_;
 }

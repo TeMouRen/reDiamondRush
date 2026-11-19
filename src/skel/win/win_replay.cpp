@@ -173,6 +173,7 @@ std::string status_line(const FrameState& frame, std::uint64_t tick, std::string
         << ",\"animation\":" << +menu.player_animation << ",\"facing\":" << +menu.player_facing
         << ",\"motion\":" << +menu.player_motion_ticks << ",\"turn\":" << +menu.player_turn_ticks
         << ",\"blocked\":" << menu.last_move_blocked << ",\"checkpoint\":" << menu.next_checkpoint_order
+        << ",\"checkpoint_notice\":" << menu.checkpoint_notice_active
         << ",\"lives\":" << +menu.player_lives << ",\"health\":" << +menu.player_health
         << ",\"diamonds\":" << menu.collected
         << ",\"actioning\":" << menu.player_actioning

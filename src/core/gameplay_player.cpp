@@ -198,6 +198,8 @@ MoveResult GameplaySession::move(MoveDirection direction) {
         if (checkpoint_order >= next_checkpoint_order_) {
             next_checkpoint_order_ = static_cast<std::uint16_t>(checkpoint_order + 1u);
             capture_checkpoint();
+            constexpr std::uint64_t kCheckpointNoticeTicks = 13;  // 650 ms at 20 Hz.
+            checkpoint_notice_until_ = world_ticks_ + kCheckpointNoticeTicks;
         }
     }
     const auto exit_trigger = static_cast<std::uint8_t>(

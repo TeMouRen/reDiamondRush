@@ -7,8 +7,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <span>
@@ -24,6 +24,35 @@ bool show_pause_menu(const FrameState& frame) {
     return frame.menu.screen == ScreenState::Pause ||
         (frame.menu.screen == ScreenState::Confirm &&
          frame.menu.return_screen == ScreenState::Pause);
+}
+
+void draw_checkpoint_notice(HDC hdc, const FrameState& frame) {
+    const auto message = localized_ui(frame, L"Checkpoint reached", L"Pika e kontrollit u arrit",
+        L"\u5DF2\u5230\u8FBE\u68C0\u67E5\u70B9", L"\u5DF2\u5230\u9054\u6AA2\u67E5\u9EDE");
+    const auto size = measure_game_text(hdc, frame, message, 206);
+    const RECT panel{8, 46, 23 + size.cx, 54 + size.cy};
+    fill_rect(hdc, panel, RGB(15, 37, 40));
+    fill_rect(hdc, RECT{panel.left, panel.top, panel.left + 3, panel.bottom}, RGB(80, 221, 179));
+    draw_game_text(hdc, frame, RECT{panel.left + 9, panel.top, panel.right - 6, panel.bottom},
+        message, RGB(240, 255, 250), 1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
+std::size_t compass_heading(int dx, int dy) {
+    const auto horizontal = std::abs(dx);
+    const auto vertical = std::abs(dy);
+    // Preserve the side of the target even when its minor offset is only one tile.
+    int from_vertical = 0;
+    if (horizontal != 0) {
+        if (vertical == 0) {
+            from_vertical = 4;
+        } else if (horizontal == vertical) {
+            from_vertical = 2;
+        } else {
+            from_vertical = horizontal < vertical ? 1 : 3;
+        }
+    }
+    const auto clockwise = dy > 0 ? 8 - from_vertical : from_vertical;
+    return static_cast<std::size_t>((dx < 0 ? 16 - clockwise : clockwise) % 16);
 }
 
 struct PauseMenuLayout final {
@@ -2168,15 +2197,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 122,
                 320);
             if (frame.menu.compass_dx != 0 || frame.menu.compass_dy != 0) {
-                constexpr double pi = 3.14159265358979323846;
-                auto angle = std::atan2(
-                    static_cast<double>(frame.menu.compass_dx),
-                    -static_cast<double>(frame.menu.compass_dy));
-                if (angle < 0.0) {
-                    angle += 2.0 * pi;
-                }
-                const auto direction = static_cast<std::size_t>(
-                    std::llround(angle * 16.0 / (2.0 * pi))) % 16u;
+                const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
                 blit_anchored(
                     canvas,
                     cached_composition(gameplay_ui, 3u + direction, 0),
@@ -2226,6 +2247,10 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         draw_combat_gate_message(hdc, frame,
             RECT{left, top, left + board_width, top + board_height},
             localized(frame, frame.menu.combat_gate_message_text, L""));
+    }
+    if (frame.menu.screen == ScreenState::Game && !frame.story.active &&
+        frame.menu.checkpoint_notice_active) {
+        draw_checkpoint_notice(hdc, frame);
     }
     draw_story_text(hdc, frame, RECT{0, 0, 240, 320});
 }
