@@ -547,43 +547,76 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         std::size_t id;
         std::wstring label;
     };
-    std::vector<MenuLine> lines;
-    if (menu.save_ready) {
-        lines.push_back({0, localized(frame, 16)});
-    }
-    lines.push_back({1, localized(frame, 40)});
-    lines.push_back({3,
-        localized_ui(frame, L"Sound", L"Tingulli", L"\u58F0\u97F3", L"\u8072\u97F3") + L": " +
-        localized(frame, menu.sound_enabled ? 43 : 42)});
-    lines.push_back({2, localized(frame, 18)});
-    lines.push_back({4, localized(frame, 22)});
+    const std::array<MenuLine, 4> lines{{
+        {0, localized(frame, 16)},
+        {1, localized(frame, 40)},
+        {2, localized(frame, 18)},
+        {4, localized(frame, 22)}}};
+    const std::size_t first = menu.save_ready ? 0 : 1;
+    const int visible_rows = static_cast<int>(lines.size() - first);
+    // Keep the Nokia layout in logical pixels, independent of Windows font metrics.
+    constexpr int row_step = 23;
+    const int first_y = kOriginalMenuHeight - (visible_rows + 1) * row_step - 3;
+    const int panel_bottom = kOriginalMenuHeight - row_step;
+    constexpr int center_x = kOriginalMenuWidth / 2;
     const auto viewport = original_menu_viewport(client);
-    const int measured_height = lines.empty() ? 14 : static_cast<int>(
-        measure_game_text(hdc, frame, lines.front().label,
-            kOriginalMenuWidth * viewport.scale, viewport.scale).cy / viewport.scale);
-    const int text_height = lines.empty() ? 14 : std::max(1,
-        measured_height);
-    const int row_step = text_height + 1;
-    const int first_y = kOriginalMenuHeight - static_cast<int>(lines.size()) * row_step - 3;
+    const HFONT font = CreateFontW(-18 * viewport.scale, 0, 0, 0, FW_BOLD,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+    const auto old_font = font != nullptr ? SelectObject(hdc, font) : nullptr;
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
+    const auto* pattern = cached_composition(controls, 4, 0);
+    for (int y = first_y - 1; y < panel_bottom; ++y) {
+        blit_anchored(surface, pattern, y % 2, y);
+    }
     surface.fill(0, first_y - 3, kOriginalMenuWidth, 1, 0xFF000000u);
     surface.fill(0, first_y - 2, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
-    surface.fill(0, 318, kOriginalMenuWidth, 1, 0xFF000000u);
-    surface.fill(0, 319, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
-    for (std::size_t index = 0; index < lines.size(); ++index) {
-        const int y = first_y + static_cast<int>(index) * row_step;
-        if (menu.selected_item == lines[index].id) {
-            surface.fill(0, y, kOriginalMenuWidth, row_step, 0xFFCE9B00u);
-            const int center_y = y + (row_step + 1) / 2;
-            blit_centered(surface, cached_composition(controls, 2, 0), 48, center_y);
-            blit_centered(surface, cached_composition(controls, 2, 0, 1), 192, center_y);
+    surface.fill(0, panel_bottom, kOriginalMenuWidth, 1, 0xFF000000u);
+    surface.fill(0, panel_bottom + 1, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    for (std::size_t index = first; index < lines.size(); ++index) {
+        const auto& line = lines[index];
+        if (menu.selected_item != line.id) {
+            continue;
         }
+        const int y = first_y + static_cast<int>(index - first) * row_step;
+        surface.fill(0, y, kOriginalMenuWidth, row_step + 1, 0xFFCE9B00u);
+        SIZE size{};
+        if (old_font == nullptr || !GetTextExtentPoint32W(hdc, line.label.c_str(),
+                static_cast<int>(line.label.size()), &size)) {
+            size = measure_game_text(hdc, frame, line.label,
+                kOriginalMenuWidth * viewport.scale, viewport.scale);
+        }
+        const int diamond_offset = size.cx / viewport.scale / 2 + 8;
+        const int center_y = y + row_step / 2;
+        const auto* diamond = cached_composition(controls, 2, 0);
+        blit_anchored(surface, diamond, center_x - diamond_offset, center_y);
+        blit_anchored(surface, diamond, center_x + diamond_offset, center_y);
     }
     present_original_menu(hdc, client, surface, viewport);
-    for (std::size_t index = 0; index < lines.size(); ++index) {
-        const int y = first_y + static_cast<int>(index) * row_step;
-        original_text(hdc, frame, viewport, RECT{20, y, 220, y + row_step}, lines[index].label,
-            menu.selected_item == lines[index].id ? RGB(255, 255, 255) : RGB(242, 242, 230));
+    const auto old_mode = SetBkMode(hdc, TRANSPARENT);
+    const auto old_color = SetTextColor(hdc, RGB(255, 255, 255));
+    for (std::size_t index = first; index < lines.size(); ++index) {
+        const int y = first_y + static_cast<int>(index - first) * row_step;
+        const auto& label = lines[index].label;
+        if (old_font != nullptr) {
+            RECT row{viewport.left, viewport.top + y * viewport.scale,
+                viewport.left + kOriginalMenuWidth * viewport.scale,
+                viewport.top + (y + row_step) * viewport.scale};
+            DrawTextW(hdc, label.c_str(), static_cast<int>(label.size()), &row,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        } else {
+            original_text(hdc, frame, viewport, RECT{0, y, kOriginalMenuWidth, y + row_step},
+                label, RGB(255, 255, 255));
+        }
+    }
+    SetTextColor(hdc, old_color);
+    SetBkMode(hdc, old_mode);
+    if (old_font != nullptr) {
+        SelectObject(hdc, old_font);
+    }
+    if (font != nullptr) {
+        DeleteObject(font);
     }
 }
 

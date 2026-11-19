@@ -620,6 +620,7 @@ private:
     void begin_exit(std::size_t tile);
     void close_door(std::uint16_t x, std::uint16_t y);
     void capture_checkpoint(bool emit_event = true);
+    void restore_checkpoint_state();
 
     WorldLevel level_;
     std::uint16_t player_x_ = 0;

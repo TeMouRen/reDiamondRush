@@ -36,6 +36,7 @@ public:
     void on_key_down(int vk_code);
     void on_key_up(int vk_code);
     [[nodiscard]] bool set_host_language(std::size_t index);
+    void set_host_sound_enabled(bool enabled);
     [[nodiscard]] bool set_host_midi_voice(std::uint8_t voice_index);
 #ifdef _DEBUG
     void debug_set_teleport_enabled(bool enabled);

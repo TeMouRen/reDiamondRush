@@ -561,6 +561,8 @@ MoveResult GameplaySession::finish_player_death() {
     if (lives_ > 0) {
         --lives_;
         restore_checkpoint_with_effect();
+        // i.aA() refills health after i.bm(); a manual i.bm() does not.
+        health_ = max_health_;
         return MoveResult::Restored;
     }
     dead_ = true;

@@ -793,7 +793,7 @@ void Runtime::handle_navigation(int direction) {
         return;
     case ScreenState::MainMenu: {
         direction = direction < 0 ? -1 : 1;
-        constexpr std::array<std::size_t, 5> main_menu_order{0, 1, 3, 2, 4};
+        constexpr std::array<std::size_t, 4> main_menu_order{0, 1, 2, 4};
         auto position = std::find(
             main_menu_order.begin(), main_menu_order.end(), menu.selected_item);
         auto order_index = position == main_menu_order.end()
@@ -947,16 +947,7 @@ void Runtime::handle_action() {
             menu.return_screen = ScreenState::MainMenu;
             menu.return_selected_item = menu.selected_item;
             menu.screen = ScreenState::Help;
-        } else if (menu.selected_item == 3) {
-            menu.sound_enabled = !menu.sound_enabled;
-            audio_.set_enabled(menu.sound_enabled);
-            store_preferences();
-            if (menu.sound_enabled) {
-                static_cast<void>(audio_.play(
-                    SoundId::TitleTheme,
-                    static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
-            }
-        } else {
+        } else if (menu.selected_item == 4) {
             begin_confirmation(ConfirmationAction::ExitGame, ScreenState::MainMenu);
         }
         break;
@@ -2091,6 +2082,23 @@ bool Runtime::select_language(std::size_t index, bool persist) {
 
 bool Runtime::set_host_language(std::size_t index) {
     return select_language(index, true);
+}
+
+void Runtime::set_host_sound_enabled(bool enabled) {
+    auto& menu = frame_.menu;
+    if (menu.sound_enabled == enabled) {
+        return;
+    }
+    menu.sound_enabled = enabled;
+    audio_.set_enabled(enabled);
+    store_preferences();
+    const auto screen = menu.screen == ScreenState::Help || menu.screen == ScreenState::Confirm
+        ? menu.return_screen : menu.screen;
+    if (enabled && (screen == ScreenState::Title || screen == ScreenState::MainMenu)) {
+        static_cast<void>(audio_.play(
+            SoundId::TitleTheme,
+            static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
+    }
 }
 
 bool Runtime::set_host_midi_voice(std::uint8_t voice_index) {

@@ -44,6 +44,7 @@ private:
     int show_command_;
     HWND window_ = nullptr;
     HFONT ui_font_ = nullptr;
+    HMENU settings_menu_ = nullptr;
     HMENU language_menu_ = nullptr;
     HMENU midi_voice_menu_ = nullptr;
     Runtime runtime_;

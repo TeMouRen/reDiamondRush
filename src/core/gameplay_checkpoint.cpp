@@ -15,6 +15,11 @@ namespace dr {
 using namespace detail;
 
 void GameplaySession::restore_checkpoint() {
+    restore_checkpoint_state();
+    health_ = max_health_;
+}
+
+void GameplaySession::restore_checkpoint_state() {
     checkpoint_notice_until_ = 0;
     level_ = checkpoint_level_;
     story_active_ = false;
@@ -103,7 +108,6 @@ void GameplaySession::restore_checkpoint() {
         object_activity_ticks_[pressure_tile] = 0;
     }
     color_switch_advanced_tick_ = world_ticks_;
-    health_ = max_health_;
     invulnerability_ticks_ = 0;
     hurt_ticks_ = 0;
     burn_ticks_ = 0;
@@ -156,7 +160,7 @@ void GameplaySession::restore_checkpoint() {
 }
 
 void GameplaySession::restore_checkpoint_with_effect() {
-    restore_checkpoint();
+    restore_checkpoint_state();
     spawn_effect(
         GameplayEffectKind::Common,
         player_x_,

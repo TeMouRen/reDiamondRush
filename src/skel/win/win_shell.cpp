@@ -17,6 +17,7 @@ namespace {
 
 constexpr UINT kMidiVoiceCommand = 1000;
 constexpr UINT kLanguageCommand = 1100;
+constexpr UINT kSoundCommand = 1200;
 constexpr std::array kMidiVoiceNames{L"3110c Firmware", L"Lloyd Bank"};
 
 std::string format_last_error(const char* prefix) {
@@ -304,10 +305,12 @@ void WinShell::attach_settings_menu() {
         append_menu_item(voices.get(), MF_STRING, kMidiVoiceCommand + i, kMidiVoiceNames[i]);
     }
 
+    settings_menu_ = settings.get();
     language_menu_ = languages.get();
     midi_voice_menu_ = voices.get();
     append_submenu(settings.get(), languages, L"&Language", !options.empty());
     append_submenu(settings.get(), voices, L"&MIDI Voice");
+    append_menu_item(settings.get(), MF_STRING, kSoundCommand, L"&Sound");
     append_submenu(bar.get(), settings, L"&Settings");
     refresh_settings_checks();
     if (!SetMenu(window_, bar.get())) {
@@ -319,6 +322,8 @@ void WinShell::attach_settings_menu() {
 
 void WinShell::refresh_settings_checks() const {
     const auto& frame = runtime_.frame();
+    CheckMenuItem(settings_menu_, kSoundCommand,
+                  MF_BYCOMMAND | (frame.menu.sound_enabled ? MF_CHECKED : MF_UNCHECKED));
     if (!frame.available_languages.empty()) {
         CheckMenuRadioItem(language_menu_, kLanguageCommand,
                            kLanguageCommand + static_cast<UINT>(frame.available_languages.size() - 1),
@@ -330,7 +335,9 @@ void WinShell::refresh_settings_checks() const {
 }
 
 bool WinShell::handle_settings_command(UINT command) {
-    if (command >= kLanguageCommand &&
+    if (command == kSoundCommand) {
+        runtime_.set_host_sound_enabled(!runtime_.frame().menu.sound_enabled);
+    } else if (command >= kLanguageCommand &&
         command - kLanguageCommand < runtime_.frame().available_languages.size()) {
         static_cast<void>(runtime_.set_host_language(command - kLanguageCommand));
     } else if (command >= kMidiVoiceCommand && command - kMidiVoiceCommand < kMidiVoiceNames.size()) {
