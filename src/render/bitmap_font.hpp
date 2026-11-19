@@ -7,6 +7,19 @@
 
 namespace dr::win {
 
+#ifdef _DEBUG
+enum class DebugFallbackFont {
+    Automatic,
+    MicrosoftYaHeiUi,
+    NokiaPureS40Hans,
+};
+
+void set_debug_fallback_font(DebugFallbackFont font) noexcept;
+[[nodiscard]] DebugFallbackFont debug_fallback_font() noexcept;
+[[nodiscard]] bool debug_nokia_font_available() noexcept;
+[[nodiscard]] std::wstring_view debug_last_resolved_font_face() noexcept;
+#endif
+
 class PrivateFallbackFontRegistration final {
 public:
     explicit PrivateFallbackFontRegistration(const std::filesystem::path& font_path);

@@ -1,4 +1,5 @@
 #include "skel/win/win_shell.hpp"
+#include "render/bitmap_font.hpp"
 #include "render/win_renderer.hpp"
 #include "skel/win/win_midi_backend.hpp"
 
@@ -18,6 +19,10 @@ namespace {
 constexpr UINT kMidiVoiceCommand = 1000;
 constexpr UINT kLanguageCommand = 1100;
 constexpr UINT kSoundCommand = 1200;
+#ifdef _DEBUG
+constexpr UINT kDebugFontCommand = 1300;
+constexpr UINT kDebugFontStatusCommand = 1303;
+#endif
 constexpr std::array kMidiVoiceNames{L"3110c Firmware", L"Lloyd Bank"};
 
 std::string format_last_error(const char* prefix) {
@@ -211,7 +216,12 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         }
         return 0;
     case WM_KILLFOCUS:
+        release_gameplay_keys();
+        return 0;
     case WM_ENTERMENULOOP:
+#ifdef _DEBUG
+        refresh_debug_font_checks();
+#endif
         release_gameplay_keys();
         return 0;
     case WM_EXITMENULOOP:
@@ -295,6 +305,9 @@ void WinShell::attach_settings_menu() {
     auto settings = own_menu(CreatePopupMenu());
     auto languages = own_menu(CreatePopupMenu());
     auto voices = own_menu(CreatePopupMenu());
+#ifdef _DEBUG
+    auto fonts = own_menu(CreatePopupMenu());
+#endif
 
     const auto& options = runtime_.frame().available_languages;
     for (std::size_t i = 0; i < options.size(); ++i) {
@@ -312,6 +325,19 @@ void WinShell::attach_settings_menu() {
     append_submenu(settings.get(), voices, L"&MIDI Voice");
     append_menu_item(settings.get(), MF_STRING, kSoundCommand, L"&Sound");
     append_submenu(bar.get(), settings, L"&Settings");
+#ifdef _DEBUG
+    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand,
+                     L"Automatic (language default)");
+    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand + 1,
+                     L"Microsoft YaHei UI");
+    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand + 2,
+                     L"Nokia Pure S40 HANS (致美)");
+    append_menu_item(fonts.get(), MF_SEPARATOR, 0, L"");
+    append_menu_item(fonts.get(), MF_STRING | MF_DISABLED | MF_GRAYED,
+                     kDebugFontStatusCommand, L"Resolved face: (not rendered yet)");
+    debug_font_menu_ = fonts.get();
+    append_submenu(bar.get(), fonts, L"&Font");
+#endif
     refresh_settings_checks();
     if (!SetMenu(window_, bar.get())) {
         throw std::runtime_error(format_last_error("Could not attach Windows settings menu"));
@@ -332,9 +358,36 @@ void WinShell::refresh_settings_checks() const {
     CheckMenuRadioItem(midi_voice_menu_, kMidiVoiceCommand,
                        kMidiVoiceCommand + static_cast<UINT>(kMidiVoiceNames.size() - 1),
                        kMidiVoiceCommand + frame.menu.midi_voice, MF_BYCOMMAND);
+#ifdef _DEBUG
+    refresh_debug_font_checks();
+#endif
 }
 
+#ifdef _DEBUG
+void WinShell::refresh_debug_font_checks() const {
+    CheckMenuRadioItem(debug_font_menu_, kDebugFontCommand, kDebugFontCommand + 2,
+        kDebugFontCommand + static_cast<UINT>(debug_fallback_font()), MF_BYCOMMAND);
+    EnableMenuItem(debug_font_menu_, kDebugFontCommand + 2,
+        MF_BYCOMMAND | (debug_nokia_font_available() ? MF_ENABLED : MF_GRAYED));
+    std::wstring status = L"Resolved face: ";
+    const auto face = debug_last_resolved_font_face();
+    status += face.empty() ? L"(not rendered yet)" : std::wstring(face);
+    ModifyMenuW(debug_font_menu_, kDebugFontStatusCommand,
+        MF_BYCOMMAND | MF_STRING | MF_DISABLED | MF_GRAYED,
+        kDebugFontStatusCommand, status.c_str());
+}
+#endif
+
 bool WinShell::handle_settings_command(UINT command) {
+#ifdef _DEBUG
+    if (command >= kDebugFontCommand && command <= kDebugFontCommand + 2) {
+        set_debug_fallback_font(
+            static_cast<DebugFallbackFont>(command - kDebugFontCommand));
+        refresh_debug_font_checks();
+        InvalidateRect(window_, nullptr, FALSE);
+        return true;
+    }
+#endif
     if (command == kSoundCommand) {
         runtime_.set_host_sound_enabled(!runtime_.frame().menu.sound_enabled);
     } else if (command >= kLanguageCommand &&

@@ -30,6 +30,9 @@ private:
     void create_window();
     void attach_settings_menu();
     void refresh_settings_checks() const;
+#ifdef _DEBUG
+    void refresh_debug_font_checks() const;
+#endif
     [[nodiscard]] bool handle_settings_command(UINT command);
     void release_gameplay_keys();
     void recreate_ui_font();
@@ -47,6 +50,9 @@ private:
     HMENU settings_menu_ = nullptr;
     HMENU language_menu_ = nullptr;
     HMENU midi_voice_menu_ = nullptr;
+#ifdef _DEBUG
+    HMENU debug_font_menu_ = nullptr;
+#endif
     Runtime runtime_;
     std::chrono::steady_clock::time_point last_tick_;
     bool asset_browser_active_ = false;

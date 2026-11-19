@@ -3,6 +3,7 @@
 #include "render/win_render_private.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
@@ -19,6 +20,10 @@ namespace {
 constexpr wchar_t kSystemFallbackFont[] = L"Microsoft YaHei UI";
 constexpr wchar_t kNokiaSimplifiedChineseFont[] = L"Nokia Pure S40 HANS";
 bool private_cjk_font_registered = false;
+#ifdef _DEBUG
+DebugFallbackFont selected_debug_fallback_font = DebugFallbackFont::Automatic;
+std::wstring last_resolved_debug_font_face;
+#endif
 
 struct FontGlyph {
     const DecodedImage* image = nullptr;
@@ -55,6 +60,12 @@ public:
             use_nokia_font ? kNokiaSimplifiedChineseFont : kSystemFallbackFont);
         if (font_ != nullptr) {
             previous_ = SelectObject(hdc_, font_);
+#ifdef _DEBUG
+            std::array<wchar_t, LF_FACESIZE> face{};
+            if (GetTextFaceW(hdc_, static_cast<int>(face.size()), face.data()) > 0) {
+                last_resolved_debug_font_face = face.data();
+            }
+#endif
             TEXTMETRICW metrics{};
             if (GetTextMetricsW(hdc_, &metrics)) {
                 line_height_ = std::max(1, static_cast<int>(metrics.tmHeight));
@@ -165,6 +176,14 @@ const SpriteBlob* font_blob(const FrameState& frame) {
 }
 
 bool use_nokia_fallback(const FrameState& frame) {
+#ifdef _DEBUG
+    if (selected_debug_fallback_font == DebugFallbackFont::NokiaPureS40Hans) {
+        return private_cjk_font_registered;
+    }
+    if (selected_debug_fallback_font == DebugFallbackFont::MicrosoftYaHeiUi) {
+        return false;
+    }
+#endif
     return private_cjk_font_registered &&
         frame.menu.language_index < frame.available_languages.size() &&
         frame.available_languages[frame.menu.language_index].locale == "zh-CN";
@@ -397,6 +416,24 @@ void draw_glyph(HDC hdc, const FontGlyph& glyph, int left, int top, int scale) {
 }
 
 }  // namespace
+
+#ifdef _DEBUG
+void set_debug_fallback_font(DebugFallbackFont font) noexcept {
+    selected_debug_fallback_font = font;
+}
+
+DebugFallbackFont debug_fallback_font() noexcept {
+    return selected_debug_fallback_font;
+}
+
+bool debug_nokia_font_available() noexcept {
+    return private_cjk_font_registered;
+}
+
+std::wstring_view debug_last_resolved_font_face() noexcept {
+    return last_resolved_debug_font_face;
+}
+#endif
 
 PrivateFallbackFontRegistration::PrivateFallbackFontRegistration(
     const std::filesystem::path& font_path)
