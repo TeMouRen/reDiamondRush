@@ -16,6 +16,7 @@
 
 #include "core/sprite_decoder.hpp"
 #include "core/shop_rules.hpp"
+#include "core/text_catalog.hpp"
 #include "core/world_archive.hpp"
 #include "core/world_map.hpp"
 
@@ -28,7 +29,7 @@ constexpr std::string_view kPreferencesFileName = "preferences.bin";
 constexpr std::array<std::uint8_t, 4> kPreferencesMagic{'D', 'R', 'P', 2};
 constexpr double kGameplayStepSeconds = 1.0 / 20.0;
 constexpr std::uint8_t kShopOwnedText = 0;
-constexpr std::uint8_t kShopBuyText = 6;
+constexpr std::uint8_t kShopBuyText = 5;
 constexpr std::uint8_t kShopInsufficientDiamondsText = 41;
 
 std::string normalized_locale(std::string_view locale) {
@@ -41,6 +42,20 @@ std::string normalized_locale(std::string_view locale) {
         }
     }
     return normalized;
+}
+
+std::string load_game_name(const std::filesystem::path& resource_root) {
+    constexpr std::string_view field = "MIDlet-Name: ";
+    std::ifstream manifest(resource_root / "META-INF" / "MANIFEST.MF");
+    for (std::string line; std::getline(manifest, line) && !line.empty();) {
+        if (line.starts_with(field)) {
+            if (line.back() == '\r') {
+                line.pop_back();
+            }
+            return line.substr(field.size());
+        }
+    }
+    return {};
 }
 
 std::string language_display_name(std::string_view locale) {
@@ -76,19 +91,6 @@ std::filesystem::path default_save_root() {
     }
 #endif
     return std::filesystem::current_path() / "save";
-}
-
-const wchar_t* world_name(std::size_t index) {
-    switch (index) {
-    case 0:
-        return L"Angkor Wat";
-    case 1:
-        return L"Bavaria";
-    case 2:
-        return L"Siberia";
-    default:
-        return L"Unknown world";
-    }
 }
 
 bool is_treasure_level(std::size_t world_index, std::size_t level_index) noexcept {
@@ -202,6 +204,13 @@ Runtime::Runtime(
     if (!asset_report_.found || !asset_report_.target_manifest_valid) {
         update_clear_color();
         return;
+    }
+
+    frame_.game_name = load_game_name(resource_root);
+    std::string language_error;
+    if (const auto fallback = TextCatalog::load_exact(resource_root, "xx", language_error)) {
+        default_text_ = fallback->entries();
+        frame_.localized_text = default_text_;
     }
 
     for (const auto& available_locale : TextCatalog::available_locales(resource_root)) {
@@ -2063,8 +2072,14 @@ bool Runtime::select_language(std::size_t index, bool persist) {
         }
         return false;
     }
-    auto localized_text = catalog->entries();
-    text_catalog_ = std::move(catalog);
+    auto localized_text = default_text_;
+    const auto& entries = catalog->entries();
+    localized_text.resize(std::max(localized_text.size(), entries.size()));
+    for (std::size_t entry = 0; entry < entries.size(); ++entry) {
+        if (!entries[entry].empty()) {
+            localized_text[entry] = entries[entry];
+        }
+    }
     frame_.localized_text = std::move(localized_text);
     language_locale_ = locale;
     frame_.menu.language_index = index;
@@ -2186,14 +2201,6 @@ std::optional<std::size_t> Runtime::selected_archive_level() const {
     return archive_level;
 }
 
-bool Runtime::current_level_is_gate() const {
-    if (frame_.menu.world_index >= maps_.size() || !map_ready_[frame_.menu.world_index] ||
-        frame_.menu.level_index >= maps_[frame_.menu.world_index].nodes.size()) {
-        return false;
-    }
-    return maps_[frame_.menu.world_index].nodes[frame_.menu.level_index].kind == 1;
-}
-
 const FrameState& Runtime::frame() const {
     return frame_;
 }
@@ -2204,132 +2211,6 @@ std::wstring Runtime::window_title() const {
        << L" | " << asset_status_label();
     if (frame_.menu.screen == ScreenState::Game) {
         ss << L" | arrows turn/move | Space/Z action | Backspace self-destruct | Esc pause";
-    }
-    return ss.str();
-}
-
-std::wstring Runtime::status_text() const {
-    std::wstringstream ss;
-    ss << L"Diamond Rush\n";
-    switch (frame_.menu.screen) {
-    case ScreenState::Title:
-        ss << L"\nA native reconstruction of the S40 adventure.\n\nPress Enter to begin";
-        break;
-    case ScreenState::MainMenu:
-        ss << L"\nMAIN MENU\n\n";
-        if (frame_.menu.save_ready) {
-            ss << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"Continue\n";
-        }
-        ss << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"New game\n";
-        ss << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Sound: "
-           << (frame_.menu.sound_enabled ? L"On" : L"Off") << L"\n";
-        ss << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Help\n";
-        ss << (frame_.menu.selected_item == 4 ? L"> " : L"  ") << L"Exit\n\n";
-        ss << L"Arrow keys select   Enter confirms";
-        break;
-    case ScreenState::WorldSelect:
-        ss << L"\nSELECT WORLD\n\n";
-        for (std::size_t index = 0; index < 3; ++index) {
-            ss << (frame_.menu.selected_item == index ? L"> " : L"  ")
-               << world_name(index) << L"\n";
-        }
-        ss << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Shop\n"
-           << L"\nEnter opens the selection   Esc returns";
-        break;
-    case ScreenState::Shop:
-        ss << L"\nSHOP\n\n"
-           << L"Item " << frame_.menu.selected_item + 1 << L" / 4\n"
-           << L"Diamonds: " << frame_.menu.shop_balance << L"\n"
-           << L"Max health preview: "
-           << static_cast<int>(frame_.menu.shop_preview_max_health) << L"\n";
-        if (frame_.menu.shop_price >= 0) {
-            ss << L"Price: " << frame_.menu.shop_price << L"\n";
-        } else {
-            ss << L"Already purchased\n";
-        }
-        ss << L"Up/Down selects   Enter buys   Esc returns";
-        break;
-    case ScreenState::LevelSelect: {
-        ss << L"\n" << world_name(frame_.menu.world_index) << L"  |  SELECT LEVEL\n\n";
-        const auto archive_level = selected_archive_level();
-        ss << L"Map node " << frame_.menu.level_index + 1 << L" / "
-           << level_count_for_current_world();
-        if (archive_level) {
-            ss << L"\nLevel " << *archive_level + 1;
-        }
-        if (current_level_is_gate()) {
-            ss << L"\nGate challenge";
-        } else {
-            ss << L"\nReady";
-        }
-        ss << L"\n\nArrow keys follow paths   Enter starts   Esc returns";
-        break;
-    }
-    case ScreenState::LevelPreview: {
-        const auto level = selected_archive_level();
-        if (!level) {
-            ss << L"\nInvalid map node";
-            break;
-        }
-        const auto& archive = worlds_[frame_.menu.world_index];
-        const auto& selected = archive.levels[*level];
-        const auto summary = summarize_world_level(selected);
-        ss << L"\n" << world_name(frame_.menu.world_index) << L"  |  LEVEL " << *level + 1 << L"\n\n"
-           << selected.width << L" x " << selected.height << L" tiles\n"
-           << L"Collectibles: " << summary.collectible_tiles << L"\n"
-           << L"Markers: " << summary.marker_tiles << L"\n\n"
-           << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"Start level\n"
-           << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"Back\n\n"
-           << L"Enter confirms   Esc returns";
-        break;
-    }
-    case ScreenState::Game:
-        if (frame_.active_level) {
-            ss << L"\n" << world_name(frame_.menu.world_index) << L"  |  LEVEL "
-               << selected_archive_level().value_or(0) + 1 << L"\n\n"
-               << L"Native gameplay core\n"
-               << L"Player tile: (" << frame_.menu.player_x << L", "
-               << frame_.menu.player_y << L")\n"
-               << L"Collectibles: " << frame_.menu.collected << L" / "
-               << frame_.menu.level_collectibles << L"\n\n"
-               << (frame_.menu.last_move_blocked ? L"Blocked\n" : L"")
-               << L"Arrow keys turn, then move the player\n"
-               << L"Space, Enter, Z or X uses the action\n"
-               << L"Backspace self-destructs the current attempt\n"
-               << L"Esc pauses the level";
-        }
-        break;
-    case ScreenState::Pause:
-        ss << L"\nPAUSED\n\n"
-           << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"Resume\n"
-           << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"Restart\n"
-           << (frame_.menu.selected_item == 2 ? L"> " : L"  ") << L"Help\n"
-           << (frame_.menu.selected_item == 3 ? L"> " : L"  ") << L"Go to map\n"
-           << (frame_.menu.selected_item == 4 ? L"> " : L"  ") << L"Main menu\n"
-           << (frame_.menu.selected_item == 5 ? L"> " : L"  ") << L"Exit\n\n"
-           << L"Enter confirms   Esc resumes";
-        break;
-    case ScreenState::LevelComplete:
-        ss << L"\nLEVEL COMPLETE\n\n"
-           << L"Diamonds collected: " << frame_.menu.collected << L" / "
-           << frame_.menu.level_collectibles << L"\n\n"
-           << L"Press Enter to return to the world map";
-        break;
-    case ScreenState::GameOver:
-        ss << L"\nGAME OVER\n\n"
-           << L"Press Enter to restart the level\n"
-           << L"Esc also restarts";
-        break;
-    case ScreenState::Help:
-        ss << L"\nHELP\n\nArrow keys turn, then move and select.\n"
-           << L"Space, Enter, Z or X acts.\nBackspace self-destructs in a level.\n"
-           << L"Esc returns.";
-        break;
-    case ScreenState::Confirm:
-        ss << L"\nARE YOU SURE?\n\n"
-           << (frame_.menu.selected_item == 0 ? L"> " : L"  ") << L"No\n"
-           << (frame_.menu.selected_item == 1 ? L"> " : L"  ") << L"Yes";
-        break;
     }
     return ss.str();
 }

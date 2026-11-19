@@ -42,8 +42,10 @@ std::wstring utf8_text(std::string_view value) {
 
 std::wstring dialogue_text(const FrameState& frame) {
     const auto& dialogue = frame.story.dialogue;
-    const auto fallback = utf8_text(dialogue.text_token);
-    return dialogue.text_index ? localized(frame, *dialogue.text_index, fallback) : fallback;
+    if (dialogue.text_index) {
+        return localized(frame, *dialogue.text_index);
+    }
+    return utf8_text(dialogue.text_token);
 }
 
 struct DialogueMeasure {
@@ -176,7 +178,7 @@ void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& fra
         const int box_height = measured.content_height + (story.dialogue.hint ? 6 : 2);
         if (story.dialogue.hint) {
             story_box(surface, ui, 1, canvas, 6, 197, 226, box_height);
-            const auto hint = localized(frame, 30, L"Hint");
+            const auto hint = localized(frame, 30);
             const int label_width = std::max(1L, measure_game_text(
                 hdc, frame, hint, 200, 1, DT_SINGLELINE).cx) + 10;
             const int label_height = std::max(12L, measure_game_text(
@@ -240,14 +242,14 @@ void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport) {
         if (story.dialogue.hint) {
             draw_game_text(hdc, frame,
                 RECT{canvas.x + 19, canvas.y + 188, canvas.x + 210, canvas.y + 208},
-                localized(frame, 30, L"Hint"), RGB(255, 255, 255),
+                localized(frame, 30), RGB(255, 255, 255),
                 1, DT_LEFT | DT_SINGLELINE);
         }
     }
     if (story.skip_label) {
         draw_game_text(hdc, frame,
             RECT{canvas.x + 2, canvas.y + 302, canvas.x + 130, canvas.y + 320},
-            localized(frame, 65, L"Skip"), RGB(255, 255, 255),
+            localized(frame, 65), RGB(255, 255, 255),
             1, DT_LEFT | DT_SINGLELINE);
     }
     if (saved_dc != 0) {

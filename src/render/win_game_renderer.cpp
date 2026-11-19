@@ -60,14 +60,14 @@ struct PauseMenuLayout final {
 
     explicit PauseMenuLayout(const FrameState& frame) {
         if (frame.menu.screen == ScreenState::Confirm) {
-            rows = {localized(frame, 24, L"No"), localized(frame, 25, L"Yes")};
+            rows = {localized(frame, 24), localized(frame, 25)};
             prompt = frame.menu.confirmation_action == ConfirmationAction::ExitGame
-                ? localized(frame, 23, L"Exit game?")
-                : localized(frame, 2, L"Are you sure?");
+                ? localized(frame, 23)
+                : localized(frame, 2);
         } else {
-            rows = {localized(frame, 50, L"Resume"), localized(frame, 49, L"Restart"),
-                localized(frame, 18, L"Help"), localized(frame, 28, L"Go to map"),
-                localized(frame, 36, L"Main menu"), localized(frame, 22, L"Exit")};
+            rows = {localized(frame, 50), localized(frame, 49),
+                localized(frame, 18), localized(frame, 28),
+                localized(frame, 36), localized(frame, 22)};
         }
         band_height = static_cast<int>(rows.size()) * kRowStep + 5;
         top = 160 - band_height / 2;
@@ -2246,7 +2246,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     if (frame.menu.combat_gate_message_ticks > 0) {
         draw_combat_gate_message(hdc, frame,
             RECT{left, top, left + board_width, top + board_height},
-            localized(frame, frame.menu.combat_gate_message_text, L""));
+            localized(frame, frame.menu.combat_gate_message_text));
     }
     if (frame.menu.screen == ScreenState::Game && !frame.story.active &&
         frame.menu.checkpoint_notice_active) {

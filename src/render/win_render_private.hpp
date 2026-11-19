@@ -188,7 +188,7 @@ void text_at(HDC hdc, int x, int y, const std::wstring& text, COLORREF color = k
 void text_centered(
     HDC hdc, const RECT& rect, const std::wstring& text, COLORREF color = kTextColor);
 std::wstring localized(
-    const FrameState& frame, std::size_t index, std::wstring_view fallback);
+    const FrameState& frame, std::size_t index);
 std::wstring localized_ui(
     const FrameState& frame, std::wstring_view english, std::wstring_view albanian,
     std::wstring_view simplified_chinese, std::wstring_view traditional_chinese);

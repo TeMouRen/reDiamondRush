@@ -12,7 +12,6 @@
 #include "core/asset_report.hpp"
 #include "core/gameplay_session.hpp"
 #include "core/story_script.hpp"
-#include "core/text_catalog.hpp"
 #include "input/input_state.hpp"
 #include "render/frame_state.hpp"
 #include "save/save_system.hpp"
@@ -45,7 +44,6 @@ public:
 
     [[nodiscard]] const FrameState& frame() const;
     [[nodiscard]] std::wstring window_title() const;
-    [[nodiscard]] std::wstring status_text() const;
 
 private:
     void handle_press(int vk_code);
@@ -86,7 +84,6 @@ private:
     void return_to_menu();
     [[nodiscard]] std::size_t level_count_for_current_world() const;
     [[nodiscard]] std::optional<std::size_t> selected_archive_level() const;
-    [[nodiscard]] bool current_level_is_gate() const;
     [[nodiscard]] std::wstring screen_label() const;
     void update_clear_color();
     void sync_world_map_progress();
@@ -95,7 +92,7 @@ private:
     AudioSystem audio_;
     AssetReport asset_report_;
     StoryPlayer story_;
-    std::optional<TextCatalog> text_catalog_;
+    std::vector<std::string> default_text_;
     std::string language_locale_;
     SaveSystem save_;
     InputState input_;

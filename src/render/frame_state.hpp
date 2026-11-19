@@ -68,7 +68,7 @@ struct MenuFrame final {
     std::size_t total_special_collected = 0;
     std::uint16_t shop_balance = 0;
     std::int32_t shop_price = 150;
-    std::uint8_t shop_message_text = 6;
+    std::uint8_t shop_message_text = 5;
     std::uint8_t shop_preview_max_health = 5;
     bool shop_purchase_notice = false;
     std::uint64_t shop_notice_until_ms = 0;
@@ -160,6 +160,7 @@ struct FrameState {
     std::array<WaterFlowState, 16> water_flows{};
     std::array<std::int8_t, 16> water_flow_directions{};
     std::vector<LanguageOption> available_languages;
+    std::string game_name;
     std::vector<std::string> localized_text;
     std::array<std::uint8_t, 256> font_character_map{};
     bool font_character_map_ready = false;

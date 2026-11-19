@@ -115,12 +115,11 @@ std::wstring widen_utf8(std::string_view value) {
 
 std::wstring localized(
     const dr::FrameState& frame,
-    std::size_t index,
-    std::wstring_view fallback) {
-    if (index < frame.localized_text.size() && !frame.localized_text[index].empty()) {
+    std::size_t index) {
+    if (index < frame.localized_text.size()) {
         return widen_utf8(frame.localized_text[index]);
     }
-    return std::wstring(fallback);
+    return {};
 }
 
 std::wstring localized_ui(
@@ -497,7 +496,7 @@ void blit_centered(SoftwareSurface& surface, const dr::RenderedSprite* sprite, i
 
 void draw_brand(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& section) {
     draw_game_text(hdc, frame, RECT{12, 10, client.right - 12, 28},
-        L"DIAMOND RUSH", kTextColor, 1, DT_LEFT | DT_SINGLELINE);
+        widen_utf8(frame.game_name), kTextColor, 1, DT_LEFT | DT_SINGLELINE);
     draw_game_text(hdc, frame, RECT{12, 32, client.right - 12, 50},
         section, kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 89, 101));
@@ -536,7 +535,7 @@ void draw_title_screen(HDC hdc, const RECT& client, const dr::FrameState& frame)
     present_original_menu(hdc, client, surface, viewport);
     if ((frame.menu.visual_tick / 10) % 2 == 0) {
         original_text(hdc, frame, viewport, RECT{0, 245, 240, 268},
-            localized(frame, 46, L"Press any key"), RGB(255, 247, 205));
+            localized(frame, 46), RGB(255, 247, 205));
     }
 }
 
@@ -550,14 +549,14 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     };
     std::vector<MenuLine> lines;
     if (menu.save_ready) {
-        lines.push_back({0, localized(frame, 16, L"Continue")});
+        lines.push_back({0, localized(frame, 16)});
     }
-    lines.push_back({1, localized(frame, 40, L"New game")});
+    lines.push_back({1, localized(frame, 40)});
     lines.push_back({3,
         localized_ui(frame, L"Sound", L"Tingulli", L"\u58F0\u97F3", L"\u8072\u97F3") + L": " +
-        localized(frame, menu.sound_enabled ? 43 : 42, menu.sound_enabled ? L"On" : L"Off")});
-    lines.push_back({2, localized(frame, 18, L"Help")});
-    lines.push_back({4, localized(frame, 22, L"Exit")});
+        localized(frame, menu.sound_enabled ? 43 : 42)});
+    lines.push_back({2, localized(frame, 18)});
+    lines.push_back({4, localized(frame, 22)});
     const auto viewport = original_menu_viewport(client);
     const int measured_height = lines.empty() ? 14 : static_cast<int>(
         measure_game_text(hdc, frame, lines.front().label,
@@ -637,10 +636,10 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
         120 + pointer_offsets[selected].first,
         136 + pointer_offsets[selected].second);
     const std::array<std::wstring, 4> names{
-        localized(frame, 1, L"Angkor Wat"),
-        localized(frame, 4, L"Bavaria"),
-        localized(frame, 64, L"Siberia"),
-        localized(frame, 63, L"Shop")};
+        localized(frame, 1),
+        localized(frame, 4),
+        localized(frame, 64),
+        localized(frame, 63)};
     surface.fill(20, 231, 200, 38, 0xFF6C490Bu);
     surface.fill(20, 231, 200, 1, 0xFFE7B24Cu);
     surface.fill(20, 268, 200, 1, 0xFF2A1804u);
@@ -656,10 +655,10 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
     const bool unlocked = shop_selected || selected == 0 || menu.total_special_collected >=
         static_cast<std::size_t>(prices[selected]);
     const auto prompt = shop_selected
-        ? localized(frame, 63, L"Shop")
+        ? localized(frame, 63)
         : unlocked
-        ? localized(frame, 28, L"Go to map")
-        : std::to_wstring(prices[selected]) + L" " + localized(frame, 27, L"diamonds");
+        ? localized(frame, 28)
+        : std::to_wstring(prices[selected]) + L" " + localized(frame, 27);
     original_text(hdc, frame, viewport, RECT{24, 234, 216, 250}, prompt, RGB(255, 240, 190));
     original_text(hdc, frame, viewport, RECT{24, 250, 216, 266}, names[selected], RGB(255, 255, 255));
 }
@@ -726,33 +725,32 @@ void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    original_text(hdc, frame, viewport, RECT{0, 1, 240, 15}, localized(frame, 63, L"Shop"),
+    original_text(hdc, frame, viewport, RECT{0, 1, 240, 15}, localized(frame, 63),
         RGB(255, 255, 255));
     for (std::size_t item = 0; item < 4; ++item) {
         original_text(hdc, frame,
             viewport,
             RECT{53, 58 + static_cast<int>(item) * 20, 220, 76 + static_cast<int>(item) * 20},
-            localized(frame, 120 + item, L"Armor " + std::to_wstring(item + 1)),
+            localized(frame, 120 + item),
             item == selected ? RGB(255, 238, 176) : RGB(255, 255, 255),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
-    const auto message = localized(
-        frame,
-        menu.shop_message_text,
-        menu.shop_message_text == 0 ? L"Purchased" :
-            menu.shop_message_text == 41 ? L"Not enough diamonds" : L"Press Enter to buy");
+    auto message = localized(frame, menu.shop_message_text);
+    if (menu.shop_message_text == 5) {
+        message += L"  [Enter]";
+    }
     const auto purchase_text = menu.shop_price >= 0
-        ? localized(frame, 47, L"Cost:") + L" " + std::to_wstring(menu.shop_price) +
-            L" " + localized(frame, 19, L"diamonds")
+        ? localized(frame, 47) + L" " + std::to_wstring(menu.shop_price) +
+            L" " + localized(frame, 27)
         : message;
     original_text(hdc, frame, viewport, RECT{16, 194, 224, 219}, purchase_text,
         RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_WORDBREAK);
     original_text(hdc, frame, viewport, RECT{16, 232, 224, 250}, message,
         RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     original_text(hdc, frame, viewport, RECT{16, 254, 224, 272},
-        localized(frame, 125, L"You have") + L" " + std::to_wstring(menu.shop_balance) +
-            L" " + localized(frame, 19, L"diamonds"),
+        localized(frame, 125) + L" " + std::to_wstring(menu.shop_balance) +
+            L" " + localized(frame, 19),
         RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -775,7 +773,7 @@ void draw_global_notice(
     original_text(hdc, frame,
         viewport,
         RECT{36, 144, 204, 176},
-        localized(frame, 32, L"Item purchased"),
+        localized(frame, 32),
         RGB(255, 255, 255),
         DT_CENTER | DT_VCENTER | DT_WORDBREAK);
 }
@@ -931,8 +929,7 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
             }
         }
     }
-    auto level_label = localized(frame, secret_level ? 62 : 66,
-        secret_level ? L"Secret stage %U" : L"Stage %U");
+    auto level_label = localized(frame, secret_level ? 62 : 66);
     if (const auto number = level_label.find(L"%U"); number != std::wstring::npos) {
         level_label.replace(number, 2, std::to_wstring(display_level));
     }
@@ -947,7 +944,7 @@ void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame
     RECT info{8, 64, 232, 140};
     fill_rect(hdc, info, kPanelColor);
     stroke_rect(hdc, info, kPanelEdgeColor);
-    auto stage = localized(frame, 66, L"Stage %U");
+    auto stage = localized(frame, 66);
     if (const auto number = stage.find(L"%U"); number != std::wstring::npos) {
         stage.replace(number, 2, std::to_wstring(menu.archive_level_index + 1));
     }
@@ -957,14 +954,14 @@ void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame
         std::to_wstring(level.width) + L" x " + std::to_wstring(level.height),
         kTextColor, 1, DT_LEFT | DT_SINGLELINE);
     draw_game_text(hdc, frame, RECT{16, 104, 224, 120},
-        localized(frame, 19, L"Diamonds") + L"  " + std::to_wstring(summary.collectible_tiles),
+        localized(frame, 19) + L"  " + std::to_wstring(summary.collectible_tiles),
         kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
     draw_game_text(hdc, frame, RECT{16, 120, 224, 136},
         localized_ui(frame, L"Markers", L"Shenjat", L"\u6807\u8BB0", L"\u6A19\u8A18") +
             L"  " + std::to_wstring(summary.marker_tiles),
         kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-    draw_menu_item(hdc, frame, 16, 248, 208, localized(frame, 16, L"Continue"), menu.selected_item == 0);
-    draw_menu_item(hdc, frame, 16, 276, 208, localized(frame, 3, L"Back"), menu.selected_item == 1);
+    draw_menu_item(hdc, frame, 16, 248, 208, localized(frame, 16), menu.selected_item == 0);
+    draw_menu_item(hdc, frame, 16, 276, 208, localized(frame, 3), menu.selected_item == 1);
 
     RECT preview{8, 146, 232, 242};
     fill_rect(hdc, preview, RGB(12, 20, 28));
@@ -1000,27 +997,57 @@ void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame
     }
 }
 
+struct HelpLine final {
+    std::size_t index;
+    std::wstring_view phone_keys;
+    std::wstring_view desktop_keys;
+};
+
+std::wstring help_text(const dr::FrameState& frame, const HelpLine& line) {
+    auto text = localized(frame, line.index);
+    if (line.phone_keys.empty()) {
+        return text;
+    }
+    const auto first = text.find(line.phone_keys.front());
+    if (first == std::wstring::npos) {
+        return text;
+    }
+    const auto last = text.find(line.phone_keys.back(), first);
+    if (last != std::wstring::npos) {
+        // Simplified Chinese prefixes physical phone number keys with "numeric key".
+        constexpr std::wstring_view numeric_key = L"\u6570\u5b57\u952e";
+        const auto start = std::wstring_view(text).substr(0, first).ends_with(numeric_key)
+            ? first - numeric_key.size() : first;
+        text.replace(start, last - start + 1, line.desktop_keys);
+    }
+    return text;
+}
+
 void draw_help_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    draw_brand(hdc, client, frame, localized(frame, 18, L"Help"));
+    draw_brand(hdc, client, frame, localized(frame, 18));
     RECT panel{8, 64, 232, 286};
     fill_rect(hdc, panel, kPanelColor);
     stroke_rect(hdc, panel, kPanelEdgeColor);
-    const std::array<std::size_t, 4> help_indices{29, 37, 38, 67};
-    constexpr std::array<std::wstring_view, 4> help_fallbacks{
-        L"How to move:", L"4, 6 to move left or right.",
-        L"2, 8 to climb up or down.", L"Press * to reset and lose a life."};
+    constexpr std::array help_lines{
+        HelpLine{29, L"", L""},
+        HelpLine{37, L"46", L"\u2190 / \u2192"},
+        HelpLine{38, L"28", L"\u2191 / \u2193"},
+        HelpLine{119, L"5", L"Space"},
+        HelpLine{118, L"5", L"Backspace"},
+        HelpLine{67, L"*", L"Backspace"},
+    };
+    constexpr int padding = 12;
+    constexpr UINT format = DT_LEFT | DT_WORDBREAK;
     int y = panel.top + 12;
-    for (std::size_t line_index = 0; line_index < help_indices.size(); ++line_index) {
-        const auto index = help_indices[line_index];
-        const auto message = localized(frame, index, help_fallbacks[line_index]);
-        const int height = std::max(14L, measure_game_text(hdc, frame, message, 200,
-            1, DT_LEFT | DT_WORDBREAK).cy);
-        RECT line{panel.left + 12, y, panel.right - 12, std::min(y + height, 280)};
-        draw_game_text(hdc, frame, line, message,
-            kTextColor, 1, DT_LEFT | DT_WORDBREAK);
-        y += height + 12;
+    for (const auto& help_line : help_lines) {
+        const auto message = help_text(frame, help_line);
+        const int height = measure_game_text(hdc, frame, message,
+            panel.right - panel.left - 2 * padding, 1, format).cy;
+        const RECT line{panel.left + padding, y, panel.right - padding, y + height};
+        draw_game_text(hdc, frame, line, message, kTextColor, 1, format);
+        y += height + 8;
     }
-    draw_footer(hdc, client, frame, localized(frame, 3, L"Back") + L"  Esc / Enter");
+    draw_footer(hdc, client, frame, localized(frame, 3) + L"  Esc / Enter");
 }
 
 std::size_t confirmation_prompt_index(dr::ConfirmationAction action) {
@@ -1040,12 +1067,12 @@ void draw_confirmation(HDC hdc, const RECT&, const dr::FrameState& frame) {
     stroke_rect(hdc, overlay, kAccentColor);
     RECT prompt{20, 112, 220, 176};
     draw_game_text(hdc, frame, prompt,
-        localized(frame, confirmation_prompt_index(frame.menu.confirmation_action), L"Are you sure?"),
+        localized(frame, confirmation_prompt_index(frame.menu.confirmation_action)),
         kTextColor, 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
     draw_menu_item(hdc, frame, 20, 184, 96,
-        localized(frame, 24, L"No"), frame.menu.selected_item == 0);
+        localized(frame, 24), frame.menu.selected_item == 0);
     draw_menu_item(hdc, frame, 124, 184, 96,
-        localized(frame, 25, L"Yes"), frame.menu.selected_item == 1);
+        localized(frame, 25), frame.menu.selected_item == 1);
 }
 
 void draw_result_overlay(HDC hdc, const RECT&, const FrameState& frame,
@@ -1294,13 +1321,13 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             break;
         case dr::ScreenState::LevelComplete:
             draw_game_screen(target, rect, frame);
-            draw_result_overlay(target, rect, frame, localized(frame, 14, L"Complete!"),
-                localized(frame, 28, L"Go to map") + L"  Enter");
+            draw_result_overlay(target, rect, frame, localized(frame, 14),
+                localized(frame, 28) + L"  Enter");
             break;
         case dr::ScreenState::GameOver:
             draw_game_screen(target, rect, frame);
-            draw_result_overlay(target, rect, frame, localized(frame, 26, L"Game over"),
-                localized(frame, 49, L"Restart") + L"  Enter / Esc");
+            draw_result_overlay(target, rect, frame, localized(frame, 26),
+                localized(frame, 49) + L"  Enter / Esc");
             break;
         case dr::ScreenState::Help:
             draw_help_screen(target, rect, frame);
@@ -1309,7 +1336,7 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             if (frame.active_level) {
                 draw_game_screen(target, rect, frame);
             } else {
-                draw_brand(target, rect, frame, localized(frame, 36, L"Main menu"));
+                draw_brand(target, rect, frame, localized(frame, 36));
             }
             if (frame.menu.return_screen != ScreenState::Pause) {
                 draw_confirmation(target, rect, frame);
