@@ -546,24 +546,31 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     struct MenuLine final {
         std::size_t id;
         std::wstring label;
+        int half_width = 0;
     };
-    const std::array<MenuLine, 4> lines{{
+    std::array<MenuLine, 4> lines{{
         {0, localized(frame, 16)},
         {1, localized(frame, 40)},
         {2, localized(frame, 18)},
         {4, localized(frame, 22)}}};
     const std::size_t first = menu.save_ready ? 0 : 1;
     const int visible_rows = static_cast<int>(lines.size() - first);
-    // Keep the Nokia layout in logical pixels, independent of Windows font metrics.
-    constexpr int row_step = 23;
+    const auto viewport = original_menu_viewport(client);
+    // h(0) uses system/bold/medium. The desktop MIDP reference maps medium to 12 px.
+    constexpr int medium_font_size = 12;
+    const HFONT font = CreateFontW(-medium_font_size * viewport.scale, 0, 0, 0, FW_BOLD,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, nullptr);
+    const auto old_font = font != nullptr ? SelectObject(hdc, font) : nullptr;
+    TEXTMETRICW metrics{};
+    const int font_height = GetTextMetricsW(hdc, &metrics)
+        ? std::max(1, static_cast<int>(metrics.tmHeight) / viewport.scale) : medium_font_size;
+
+    // a.d and i.T(): the panel is bottom-aligned with a row reserved for the softkey.
+    const int row_step = font_height + 1;
     const int first_y = kOriginalMenuHeight - (visible_rows + 1) * row_step - 3;
     const int panel_bottom = kOriginalMenuHeight - row_step;
     constexpr int center_x = kOriginalMenuWidth / 2;
-    const auto viewport = original_menu_viewport(client);
-    const HFONT font = CreateFontW(-18 * viewport.scale, 0, 0, 0, FW_BOLD,
-        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
-    const auto old_font = font != nullptr ? SelectObject(hdc, font) : nullptr;
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
     const auto* pattern = cached_composition(controls, 4, 0);
     for (int y = first_y - 1; y < panel_bottom; ++y) {
@@ -575,19 +582,17 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     surface.fill(0, panel_bottom + 1, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
     blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
     for (std::size_t index = first; index < lines.size(); ++index) {
-        const auto& line = lines[index];
+        auto& line = lines[index];
+        SIZE size{};
+        GetTextExtentPoint32W(hdc, line.label.c_str(),
+            static_cast<int>(line.label.size()), &size);
+        line.half_width = size.cx / viewport.scale / 2;
         if (menu.selected_item != line.id) {
             continue;
         }
         const int y = first_y + static_cast<int>(index - first) * row_step;
         surface.fill(0, y, kOriginalMenuWidth, row_step + 1, 0xFFCE9B00u);
-        SIZE size{};
-        if (old_font == nullptr || !GetTextExtentPoint32W(hdc, line.label.c_str(),
-                static_cast<int>(line.label.size()), &size)) {
-            size = measure_game_text(hdc, frame, line.label,
-                kOriginalMenuWidth * viewport.scale, viewport.scale);
-        }
-        const int diamond_offset = size.cx / viewport.scale / 2 + 8;
+        const int diamond_offset = line.half_width + 8;
         const int center_y = y + row_step / 2;
         const auto* diamond = cached_composition(controls, 2, 0);
         blit_anchored(surface, diamond, center_x - diamond_offset, center_y);
@@ -596,20 +601,16 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     present_original_menu(hdc, client, surface, viewport);
     const auto old_mode = SetBkMode(hdc, TRANSPARENT);
     const auto old_color = SetTextColor(hdc, RGB(255, 255, 255));
+    const auto old_align = SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
     for (std::size_t index = first; index < lines.size(); ++index) {
-        const int y = first_y + static_cast<int>(index - first) * row_step;
-        const auto& label = lines[index].label;
-        if (old_font != nullptr) {
-            RECT row{viewport.left, viewport.top + y * viewport.scale,
-                viewport.left + kOriginalMenuWidth * viewport.scale,
-                viewport.top + (y + row_step) * viewport.scale};
-            DrawTextW(hdc, label.c_str(), static_cast<int>(label.size()), &row,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        } else {
-            original_text(hdc, frame, viewport, RECT{0, y, kOriginalMenuWidth, y + row_step},
-                label, RGB(255, 255, 255));
-        }
+        const auto& line = lines[index];
+        const int center_y = first_y + static_cast<int>(index - first) * row_step + row_step / 2;
+        // i.T() passes center_y + 1 to h, which subtracts 12 before drawing.
+        TextOutW(hdc, viewport.left + (center_x - line.half_width) * viewport.scale,
+            viewport.top + (center_y + 1 - 12) * viewport.scale,
+            line.label.c_str(), static_cast<int>(line.label.size()));
     }
+    SetTextAlign(hdc, old_align);
     SetTextColor(hdc, old_color);
     SetBkMode(hdc, old_mode);
     if (old_font != nullptr) {
