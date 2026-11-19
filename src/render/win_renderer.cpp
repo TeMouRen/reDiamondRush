@@ -556,18 +556,8 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     const std::size_t first = menu.save_ready ? 0 : 1;
     const int visible_rows = static_cast<int>(lines.size() - first);
     const auto viewport = original_menu_viewport(client);
-    // h(0) uses system/bold/medium. The desktop MIDP reference maps medium to 12 px.
-    constexpr int medium_font_size = 12;
-    const HFONT font = CreateFontW(-medium_font_size * viewport.scale, 0, 0, 0, FW_BOLD,
-        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, nullptr);
-    const auto old_font = font != nullptr ? SelectObject(hdc, font) : nullptr;
-    TEXTMETRICW metrics{};
-    const int font_height = GetTextMetricsW(hdc, &metrics)
-        ? std::max(1, static_cast<int>(metrics.tmHeight) / viewport.scale) : medium_font_size;
-
-    // a.d and i.T(): the panel is bottom-aligned with a row reserved for the softkey.
-    const int row_step = font_height + 1;
+    constexpr int row_step = 15;
+    // The original menu reserves one 15-pixel row for the softkey.
     const int first_y = kOriginalMenuHeight - (visible_rows + 1) * row_step - 3;
     const int panel_bottom = kOriginalMenuHeight - row_step;
     constexpr int center_x = kOriginalMenuWidth / 2;
@@ -583,9 +573,9 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
     for (std::size_t index = first; index < lines.size(); ++index) {
         auto& line = lines[index];
-        SIZE size{};
-        GetTextExtentPoint32W(hdc, line.label.c_str(),
-            static_cast<int>(line.label.size()), &size);
+        const auto size = measure_game_text(
+            hdc, frame, line.label, kOriginalMenuWidth * viewport.scale,
+            viewport.scale, DT_SINGLELINE);
         line.half_width = size.cx / viewport.scale / 2;
         if (menu.selected_item != line.id) {
             continue;
@@ -599,25 +589,12 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         blit_anchored(surface, diamond, center_x + diamond_offset, center_y);
     }
     present_original_menu(hdc, client, surface, viewport);
-    const auto old_mode = SetBkMode(hdc, TRANSPARENT);
-    const auto old_color = SetTextColor(hdc, RGB(255, 255, 255));
-    const auto old_align = SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
     for (std::size_t index = first; index < lines.size(); ++index) {
         const auto& line = lines[index];
-        const int center_y = first_y + static_cast<int>(index - first) * row_step + row_step / 2;
-        // i.T() passes center_y + 1 to h, which subtracts 12 before drawing.
-        TextOutW(hdc, viewport.left + (center_x - line.half_width) * viewport.scale,
-            viewport.top + (center_y + 1 - 12) * viewport.scale,
-            line.label.c_str(), static_cast<int>(line.label.size()));
-    }
-    SetTextAlign(hdc, old_align);
-    SetTextColor(hdc, old_color);
-    SetBkMode(hdc, old_mode);
-    if (old_font != nullptr) {
-        SelectObject(hdc, old_font);
-    }
-    if (font != nullptr) {
-        DeleteObject(font);
+        const int y = first_y + static_cast<int>(index - first) * row_step;
+        original_text(hdc, frame, viewport,
+            RECT{0, y, kOriginalMenuWidth, y + row_step}, line.label,
+            RGB(255, 255, 255));
     }
 }
 
