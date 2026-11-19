@@ -374,6 +374,7 @@ public:
         std::uint16_t x,
         std::uint16_t y) const noexcept;
     [[nodiscard]] const std::vector<GameplayEffectState>& effects() const noexcept;
+    [[nodiscard]] bool player_vanish_effect_active() const noexcept;
     [[nodiscard]] const std::vector<IceBeamState>& ice_beams() const noexcept;
     [[nodiscard]] const std::array<WaterFlowState, 16>& water_flows() const noexcept;
     [[nodiscard]] const std::array<std::int8_t, 16>&

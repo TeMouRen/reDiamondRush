@@ -14,6 +14,12 @@
 namespace dr {
 using namespace detail;
 
+bool GameplaySession::player_vanish_effect_active() const noexcept {
+    return std::any_of(effects_.begin(), effects_.end(), [](const GameplayEffectState& effect) {
+        return effect.kind == GameplayEffectKind::Common && effect.animation == 5;
+    });
+}
+
 void GameplaySession::advance_effects() {
     for (auto& effect : effects_) {
         if (effect.age < effect.duration) {

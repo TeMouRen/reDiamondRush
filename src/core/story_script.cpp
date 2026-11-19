@@ -186,7 +186,6 @@ bool StoryPlayer::load_script(int script_id, std::string& error) {
         commands.reserve(static_cast<std::size_t>(group_count));
         for (int group = 0; group < group_count; ++group) {
             Command command;
-            command.grouped = first == 0;
             command.opcode = (group == 0 && first != 0) ? first : reader.u8();
             switch (command.opcode) {
             case 1:
@@ -546,11 +545,14 @@ std::vector<StoryAction> StoryPlayer::tick(const StoryContext& context) {
 
     frame_ = {};
     frame_.active = true;
-    const auto& first = steps_[step_index_].front();
-    frame_.letterbox = !skipping_ && (first.grouped ||
-                       (first.opcode != 25 && first.opcode != 26));
+    auto& step = steps_[step_index_];
+    // A checkpoint script can group several tile writes in one step without
+    // presenting a cutscene. Keep the gameplay view for these steps.
+    frame_.letterbox = !skipping_ && std::any_of(step.begin(), step.end(), [](const Command& command) {
+        return command.opcode != 25 && command.opcode != 26;
+    });
     frame_.skip_label = frame_.letterbox;
-    for (auto& command : steps_[step_index_]) {
+    for (auto& command : step) {
         update_command(command, context, actions);
         draw_command(command, context);
     }

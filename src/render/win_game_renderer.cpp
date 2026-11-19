@@ -2163,7 +2163,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     SoftwareSurface canvas(240, 320, 0xFF000000u);
     canvas.blit(raised_reward_scene ? *raised_reward_scene : surface, 0, 40);
-    if ((raised_reward_scene || !frame.story.active) &&
+    if ((raised_reward_scene || !frame.story.letterbox) &&
         gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
         !gameplay_ui->modules_by_palette.empty() &&
         gameplay_ui->modules_by_palette.front().size() > 18) {

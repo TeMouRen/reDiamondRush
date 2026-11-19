@@ -396,6 +396,8 @@ void Runtime::tick(double dt_seconds) {
                 step_story(now_ms);
                 if (frame_.menu.story_prologue && !story_.active() &&
                     !gameplay_->has_story_request() &&
+                    !gameplay_->player_vanish_effect_active() &&
+                    gameplay_->player_motion_ticks() == 0 &&
                     gameplay_->player_y() == 3 &&
                     (gameplay_->player_x() == 60 || gameplay_->player_x() == 61)) {
                     finish_prologue();
@@ -489,10 +491,16 @@ void Runtime::on_key_down(int vk_code) {
         } else if (vk_code == 0x1B) {
             if (!input_.back) {
                 story_.skip();
-                frame_.story = story_.frame();
+                if (!gameplay_ || !gameplay_->prologue_player_hidden()) {
+                    frame_.story = story_.frame();
+                }
             }
             input_.back = true;
         }
+        return;
+    }
+    if (frame_.menu.screen == ScreenState::Game && gameplay_ &&
+        gameplay_->prologue_player_hidden()) {
         return;
     }
     switch (vk_code) {
@@ -687,14 +695,7 @@ void Runtime::handle_press(int vk_code) {
             const auto animation_allows_suicide =
                 animation <= 3 || animation == 34 || animation == 35 ||
                 animation == stable_water_animation;
-            const auto checkpoint_restore_active = std::any_of(
-                gameplay_->effects().begin(),
-                gameplay_->effects().end(),
-                [](const GameplayEffectState& effect) {
-                    return effect.kind == GameplayEffectKind::Common &&
-                        effect.animation == 5;
-                });
-            if (!animation_allows_suicide || checkpoint_restore_active ||
+            if (!animation_allows_suicide || gameplay_->player_vanish_effect_active() ||
                 gameplay_->health() == 0 || gameplay_->hurt_ticks() > 0 ||
                 gameplay_->burn_ticks() > 0 ||
                 gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
@@ -1364,7 +1365,9 @@ void Runtime::step_story(std::uint64_t now_ms) {
         return;
     }
     const bool was_active = story_.active();
-    if (!was_active) {
+    // A checkpoint can queue tutorial instructions. Let the restore play out
+    // before opening a Hint or resuming the script that updates the route.
+    if (!was_active && !gameplay_->player_vanish_effect_active()) {
         if (const auto request = gameplay_->take_story_request()) {
             std::string error;
             if (!story_.start(*request, now_ms, error)) {
@@ -1433,6 +1436,15 @@ void Runtime::step_story(std::uint64_t now_ms) {
         }
     }
     frame_.story = story_.frame();
+    if (gameplay_->prologue_player_hidden() && !frame_.story.letterbox &&
+        gameplay_->player_vanish_effect_active()) {
+        // Skip may finish the script before its last effect. Hold the current
+        // camera and letterboxing until the effect is done.
+        frame_.story.active = true;
+        frame_.story.letterbox = true;
+        frame_.story.camera_x = context.camera_x;
+        frame_.story.camera_y = context.camera_y;
+    }
     gameplay_->set_story_active(story_.active());
     if (was_active && !story_.active()) {
         input_ = {};
@@ -1446,7 +1458,8 @@ bool Runtime::gameplay_input_gated() const noexcept {
     if (!gameplay_) {
         return true;
     }
-    return story_.active() || gameplay_->player_motion_ticks() > 0 ||
+    return story_.active() || gameplay_->has_story_request() ||
+        gameplay_->prologue_player_hidden() || gameplay_->player_motion_ticks() > 0 ||
         gameplay_->hurt_ticks() > 0 || gameplay_->burn_ticks() > 0 ||
         gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
         gameplay_->health() == 0 || gameplay_->entering() ||

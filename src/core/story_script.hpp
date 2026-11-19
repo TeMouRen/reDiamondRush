@@ -112,7 +112,6 @@ private:
         int f = 0;
         int g = 0;
         std::string text;
-        bool grouped = false;
         bool done = false;
         bool initialized = false;
         int phase = 0;
