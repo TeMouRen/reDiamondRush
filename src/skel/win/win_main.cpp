@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "core/resource_locator.hpp"
+#include "render/bitmap_font.hpp"
 #include "skel/win/win_replay.hpp"
 
 namespace {
@@ -98,6 +99,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
         }
         const int result = [&] {
             const auto root = locate_resources(startup);
+            const auto cjk_font = root.empty()
+                ? std::filesystem::path{}
+                : root / "NokiaPureS40HANS_Rg.ttf";
+            const dr::win::PrivateFallbackFontRegistration private_font(cjk_font);
             if (replay_requested) {
                 return dr::win::run_replay(root, startup.replay_script, startup.replay_output);
             }

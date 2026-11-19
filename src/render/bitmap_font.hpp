@@ -1,10 +1,23 @@
 #pragma once
 
+#include <filesystem>
 #include <string_view>
 
 #include "render/win_renderer.hpp"
 
 namespace dr::win {
+
+class PrivateFallbackFontRegistration final {
+public:
+    explicit PrivateFallbackFontRegistration(const std::filesystem::path& font_path);
+    ~PrivateFallbackFontRegistration();
+    PrivateFallbackFontRegistration(const PrivateFallbackFontRegistration&) = delete;
+    PrivateFallbackFontRegistration& operator=(const PrivateFallbackFontRegistration&) = delete;
+
+private:
+    std::filesystem::path font_path_;
+    bool registered_ = false;
+};
 
 // ui.f[1] uses its original three palettes. The color chooses the nearest
 // UI role (light, gold, green) and is also used for missing-glyph fallback.
