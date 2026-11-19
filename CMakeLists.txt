@@ -67,6 +67,7 @@ add_executable(diamond_rush_win WIN32
   src/save/save_system.cpp
   src/skel/win/win_main.cpp
   src/skel/win/win_midi_backend.cpp
+  src/skel/win/win_replay.cpp
   src/skel/win/win_shell.cpp
 )
 
