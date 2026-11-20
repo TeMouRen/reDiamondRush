@@ -556,8 +556,15 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     const std::size_t first = menu.save_ready ? 0 : 1;
     const int visible_rows = static_cast<int>(lines.size() - first);
     const auto viewport = original_menu_viewport(client);
-    constexpr int row_step = 15;
-    // The original menu reserves one 15-pixel row for the softkey.
+    // The X3 photo gives a 23-pixel row pitch. YaHei at size 18 measures
+    // 24 pixels including vertical padding. Keep the old bitmap minimum.
+    int row_step = 15;
+    for (std::size_t index = first; index < lines.size(); ++index) {
+        auto& line = lines[index];
+        const auto size = measure_game_text(hdc, frame, line.label, kOriginalMenuWidth);
+        row_step = std::max(row_step, static_cast<int>(size.cy) - 1);
+        line.half_width = static_cast<int>(size.cx) / 2;
+    }
     const int first_y = kOriginalMenuHeight - (visible_rows + 1) * row_step - 3;
     const int panel_bottom = kOriginalMenuHeight - row_step;
     constexpr int center_x = kOriginalMenuWidth / 2;
@@ -572,11 +579,7 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     surface.fill(0, panel_bottom + 1, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
     blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
     for (std::size_t index = first; index < lines.size(); ++index) {
-        auto& line = lines[index];
-        const auto size = measure_game_text(
-            hdc, frame, line.label, kOriginalMenuWidth * viewport.scale,
-            viewport.scale, DT_SINGLELINE);
-        line.half_width = size.cx / viewport.scale / 2;
+        const auto& line = lines[index];
         if (menu.selected_item != line.id) {
             continue;
         }
