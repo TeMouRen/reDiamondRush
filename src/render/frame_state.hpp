@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -64,6 +65,19 @@ struct MenuFrame final {
     std::size_t level_collectibles = 0;
     std::size_t special_collected = 0;
     std::size_t special_total = 0;
+    unsigned level_hits = 0;
+    unsigned level_retries = 0;
+    std::uint64_t result_started_at = 0;
+    std::uint8_t new_result_awards = 0;
+    bool result_revealed = false;
+    [[nodiscard]] std::array<bool, 4> earned_result_awards() const noexcept {
+        return {collected == level_collectibles, special_collected == special_total,
+            level_hits == 0, level_retries == 0};
+    }
+    [[nodiscard]] std::array<std::uint64_t, 6> result_phase_starts() const noexcept {
+        const auto red_gems = 41 + std::max<std::uint64_t>(41, collected * 2 + 1);
+        return {0, 41, red_gems, red_gems + 41, red_gems + 52, red_gems + 63};
+    }
     std::size_t total_collected = 0;
     std::size_t total_special_collected = 0;
     std::uint16_t shop_balance = 0;

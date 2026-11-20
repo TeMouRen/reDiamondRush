@@ -379,6 +379,10 @@ void Runtime::tick(double dt_seconds) {
         frame_.menu.shop_purchase_notice = false;
     }
     audio_.tick(now_ms);
+    if (menu.screen == ScreenState::LevelComplete &&
+        menu.visual_tick - menu.result_started_at >= menu.result_phase_starts().back()) {
+        frame_.menu.result_revealed = true;
+    }
     if (frame_.menu.screen == ScreenState::Game && gameplay_) {
         gameplay_step_accumulator_ += clamped_dt;
         // The target JAR's run() loop invokes f() once per outer iteration.
@@ -758,6 +762,8 @@ void Runtime::handle_press(int vk_code) {
             menu.screen = menu.return_screen;
             menu.selected_item = menu.return_selected_item;
             menu.confirmation_action = ConfirmationAction::None;
+        } else if (menu.screen == ScreenState::LevelComplete) {
+            handle_action();
         } else if (menu.screen == ScreenState::GameOver) {
             restore_checkpoint();
         } else if (menu.screen == ScreenState::Shop) {
@@ -1016,6 +1022,10 @@ void Runtime::handle_action() {
         }
         break;
     case ScreenState::LevelComplete:
+        if (!menu.result_revealed) {
+            menu.result_revealed = true;
+            break;
+        }
         gameplay_.reset();
         menu.screen = ScreenState::LevelSelect;
         menu.selected_item = menu.level_index;
@@ -1748,6 +1758,8 @@ void Runtime::sync_gameplay_frame() {
     frame_.menu.level_collectibles = gameplay_->diamond_total();
     frame_.menu.special_collected = gameplay_->special_collectibles_collected();
     frame_.menu.special_total = gameplay_->special_collectible_total();
+    frame_.menu.level_hits = gameplay_->level_hits();
+    frame_.menu.level_retries = gameplay_->level_retries();
     frame_.menu.gameplay_tick = gameplay_->world_ticks();
     frame_.menu.color_switch_progress = gameplay_->color_switch_progress();
     frame_.menu.color_switch_direction = gameplay_->color_switch_direction();
@@ -1951,6 +1963,10 @@ void Runtime::post_update_player_animation() {
 }
 
 void Runtime::complete_active_level() {
+    auto& menu = frame_.menu;
+    menu.result_started_at = menu.visual_tick;
+    menu.result_revealed = false;
+    menu.new_result_awards = 0;
     reset_story();
     audio_.stop();
     static_cast<void>(audio_.play(
@@ -1995,6 +2011,19 @@ void Runtime::complete_active_level() {
     }
     const auto after_diamonds = static_cast<std::size_t>(
         save_record_->bytes[4] | (save_record_->bytes[5] << 8));
+    auto& world = save_record_->worlds[menu.world_index];
+    auto& flags = world.levels[*archive_level].flags;
+    const auto earned = menu.earned_result_awards();
+    for (std::size_t row = 0; row < earned.size(); ++row) {
+        const auto bit = static_cast<std::uint8_t>(4u << row);
+        if (earned[row] && !(flags & bit) && save_record_->player_lives < 99) {
+            flags |= bit;
+            menu.new_result_awards |= bit;
+            ++save_record_->player_lives;
+        }
+    }
+    save_record_->bytes[world.level_offsets[*archive_level] + 2] = flags;
+    save_record_->bytes[3] = save_record_->player_lives;
     frame_.menu.total_collected += after_diamonds - before_diamonds;
     frame_.menu.total_special_collected = save_record_->special_collectibles_collected;
     frame_.menu.player_lives = save_record_->player_lives;

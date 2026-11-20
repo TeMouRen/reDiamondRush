@@ -55,6 +55,7 @@ void paint_frame(
     const RECT& client,
     HFONT ui_font,
     const FrameState& frame,
-    const AssetBrowserView& browser);
+    const AssetBrowserView& browser,
+    bool native_capture = false);
 
 }  // namespace dr::win::render

@@ -462,6 +462,7 @@ bool GameplaySession::settle_world() {
                                 // damage gates while frozen. The shell stays
                                 // intact, including when this hit is fatal.
                                 --health_;
+                                ++level_hits_;
                                 hurt_ticks_ = kHurtAnimationSteps;
                                 pending_events_.push_back(GameplayEvent::HeroHurt);
                             }

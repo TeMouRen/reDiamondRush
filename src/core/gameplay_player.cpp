@@ -504,6 +504,7 @@ bool GameplaySession::apply_damage(
         return dead_;
     }
     health_ = amount >= health_ ? 0 : static_cast<std::uint8_t>(health_ - amount);
+    ++level_hits_;
     // i.method_61() may replace animation 19 with the hurt animation. Once
     // that happens, i.aB() can no longer finish case 19 and call i.aA().
     suicide_ticks_ = 0;
@@ -553,11 +554,13 @@ bool GameplaySession::apply_burn_damage(std::uint8_t amount) {
     suicide_ticks_ = 0;
     hurt_ticks_ = 0;
     burn_ticks_ = kBurnAnimationSteps;
+    ++level_hits_;
     pending_events_.push_back(GameplayEvent::HeroHurt);
     return false;
 }
 
 MoveResult GameplaySession::finish_player_death() {
+    ++level_retries_;
     if (lives_ > 0) {
         --lives_;
         restore_checkpoint_with_effect();

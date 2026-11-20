@@ -43,7 +43,15 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     if (!from_chest && chest_is_locked(level_.trigger_tiles[tile])) {
         return false;
     }
-    const auto base = level_.base_tiles[tile];
+    auto base = level_.base_tiles[tile];
+    // method_262 substitutes health for a capped life, then ten diamonds
+    // for health that would otherwise be wasted.
+    if (base == 6 && lives_ >= 99) base = 7;
+    if (base == 7 && health_ == max_health_) {
+        base = 41;
+        level_.state_tiles[tile] = 10;
+        diamond_total_ += 10;
+    }
     switch (base) {
     case kDiamond:
     case kSpecialCollectible:
@@ -69,11 +77,13 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     if (from_chest && y > 0) {
         --y;
     }
-    const auto effective_base = static_cast<std::uint8_t>(
-        base == 6 && lives_ >= 99 ? 7u : base);
-    const auto effect_animation = effective_base == kDiamond || effective_base == 41 ? 3u :
-        effective_base == 4 ? 2u : effective_base == 5 ? 1u :
-        effective_base == 7 ? 4u : 0u;
+    if (from_chest) {
+        chest_reward_base_ = base;
+        chest_reward_amount_ = base == 41
+            ? static_cast<std::uint16_t>(std::max(1, level_.state_tiles[tile])) : 0;
+    }
+    const auto effect_animation = base == kDiamond || base == 41 ? 3u :
+        base == 4 ? 2u : base == 5 ? 1u : base == 7 ? 4u : 0u;
     level_.base_tiles[tile] = kEmpty;
     if (base == kDiamond || base == 41) {
         const auto amount = base == 41 && level_.state_tiles[tile] > 0
@@ -102,9 +112,9 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     } else if (base == 42) {
         // Java retains the compass when restoring a checkpoint.
         has_compass_ = true;
-    } else if (effective_base == 6) {
+    } else if (base == 6) {
         ++lives_;
-    } else if (effective_base == 7) {
+    } else if (base == 7) {
         health_ = max_health_;
     }
     if (base >= 51 && base <= 53) {
@@ -112,7 +122,7 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         // collected; method_236() returns to the level result after tick 140.
         treasure_completion_ticks_ = std::uint16_t{0};
     }
-    if (from_chest && !chest_reward_reopens_on_level_entry(effective_base)) {
+    if (from_chest && !chest_reward_reopens_on_level_entry(base)) {
         const auto coordinate = std::pair{
             static_cast<std::uint8_t>(tile % level_.width),
             static_cast<std::uint8_t>(tile / level_.width)};
@@ -120,14 +130,14 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
             processed_markers_.end()) {
             processed_markers_.push_back(coordinate);
         }
-        if (chest_reward_removes_marker_immediately(effective_base) &&
+        if (chest_reward_removes_marker_immediately(base) &&
             std::find(
                 immediate_processed_markers_.begin(),
                 immediate_processed_markers_.end(),
                 coordinate) == immediate_processed_markers_.end()) {
             immediate_processed_markers_.push_back(coordinate);
         }
-        if (chest_reward_saves_immediately(effective_base) &&
+        if (chest_reward_saves_immediately(base) &&
             std::find(
                 immediate_saved_markers_.begin(),
                 immediate_saved_markers_.end(),
@@ -136,7 +146,7 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         }
     }
     level_.state_tiles[tile] = -1;
-    if (!from_chest || !raises_chest_reward(effective_base) || effective_base >= 51) {
+    if (!from_chest || !raises_chest_reward(base) || base >= 51) {
         spawn_effect(
             GameplayEffectKind::Common,
             x,
@@ -222,12 +232,6 @@ bool GameplaySession::step_chest() {
             pending_events_.push_back(GameplayEvent::ChestOpen);
         }
         if (!chest_reward_collected_ && chest_ticks_ >= reward_tick) {
-            chest_reward_base_ = level_.base_tiles[tile];
-            chest_reward_amount_ = *chest_reward_base_ == 41 &&
-                    level_.state_tiles[tile] > 0
-                ? static_cast<std::uint16_t>(level_.state_tiles[tile])
-                : 0;
-            const auto displays_reward = raises_chest_reward(*chest_reward_base_);
             const auto collected = collect_reward(tile, true);
             if (!collected) {
                 chest_tile_.reset();
@@ -247,7 +251,7 @@ bool GameplaySession::step_chest() {
             case 42: static_cast<void>(queue_story_request(11)); break;
             default: break;
             }
-            if (displays_reward) {
+            if (raises_chest_reward(*chest_reward_base_)) {
                 chest_displaying_reward_ = true;
                 chest_ticks_ = 0;
             }

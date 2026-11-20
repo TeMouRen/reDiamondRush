@@ -48,8 +48,10 @@ bool is_reusable_short_effect(SoundId sound) {
     case SoundId::Break:
     case SoundId::Hooking:
     case SoundId::Water:
-    case SoundId::Boulder:
         return true;
+    // A second landing needs a fresh MIDI attack, even during the first one's tail.
+    case SoundId::Boulder:
+        return false;
     default:
         return false;
     }

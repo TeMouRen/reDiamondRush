@@ -154,8 +154,9 @@ WorldLevelSummary summarize_world_level(const WorldLevel& level) {
             ++summary.collectible_tiles;
         } else if (tile == 1) {
             ++summary.diamond_value;
-        } else if (tile == 41 && level.state_tiles[index] > 0) {
-            summary.diamond_value += static_cast<std::size_t>(level.state_tiles[index]);
+        } else if (tile == 41) {
+            summary.diamond_value += level.state_tiles[index] > 0
+                ? static_cast<std::size_t>(level.state_tiles[index]) : 1u;
         }
     }
     for (const auto tile : level.trigger_tiles) {

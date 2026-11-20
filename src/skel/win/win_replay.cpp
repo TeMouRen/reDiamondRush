@@ -100,7 +100,7 @@ void shot(const std::filesystem::path& path, const FrameState& frame) {
         CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                     DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI"), DeleteObject);
-    render::paint_frame(dc.get(), RECT{0, 0, kWidth, kHeight}, font.get(), frame, {});
+    render::paint_frame(dc.get(), RECT{0, 0, kWidth, kHeight}, font.get(), frame, {}, true);
     if (!GdiFlush()) throw std::runtime_error("Could not finish drawing replay canvas");
 
     using Microsoft::WRL::ComPtr;
@@ -294,6 +294,22 @@ int run_replay(const std::filesystem::path& resources,
                 game.on_key_down(key);
                 step(frames);
                 game.on_key_up(key);
+            } else if (command == "language" && count.empty()) {
+                const auto& languages = game.frame().available_languages;
+                const auto it = std::find_if(languages.begin(), languages.end(),
+                    [&](const auto& language) { return language.locale == arg; });
+                if (it == languages.end() || !game.set_host_language(it - languages.begin()))
+                    throw std::runtime_error("Unknown replay language: " + arg);
+#ifdef _DEBUG
+            } else if (command == "teleport" && extra.empty()) {
+                int x = -1, y = -1;
+                std::istringstream coords(arg + " " + count);
+                if (!(coords >> x >> y) || !coords.eof()) throw std::runtime_error("Expected two tile coordinates");
+                game.debug_set_teleport_enabled(true);
+                const bool moved = game.debug_teleport_player(x, y);
+                game.debug_set_teleport_enabled(false);
+                if (!moved) throw std::runtime_error("Cannot teleport to tile " + arg + "," + count);
+#endif
             } else if (command == "status" && count.empty()) {
                 if (arg.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-") !=
                     std::string::npos) {
@@ -308,7 +324,7 @@ int run_replay(const std::filesystem::path& resources,
             } else if (command == "quit" && arg.empty()) {
                 return 0;
             } else {
-                throw std::runtime_error("Invalid command (expected press, step, status, shot or quit)");
+                throw std::runtime_error("Invalid replay command: " + command);
             }
         } catch (const std::exception& ex) {
             throw std::runtime_error("Line " + std::to_string(line_number) + ": " + ex.what());

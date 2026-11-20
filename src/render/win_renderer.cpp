@@ -133,6 +133,21 @@ std::wstring localized_ui(
         locale == "zh-TW" ? traditional_chinese : english);
 }
 
+std::wstring level_label(const FrameState& frame) {
+    const auto& menu = frame.menu;
+    const auto& map = frame.active_map;
+    const bool secret = map && menu.level_index < map->nodes.size() &&
+        map->nodes[menu.level_index].kind == 1;
+    const auto number = secret ? static_cast<std::size_t>(std::count_if(map->nodes.begin(),
+        map->nodes.end(), [&](const auto& n) { return n.kind == 1 && n.value <= menu.archive_level_index; }))
+        : menu.archive_level_index + 1;
+    auto label = localized(frame, secret ? 62 : 66);
+    if (const auto pos = label.find(L"%U"); pos != std::wstring::npos) {
+        label.replace(pos, 2, std::to_wstring(number));
+    }
+    return label;
+}
+
 void draw_combat_gate_message(
     HDC hdc,
     const FrameState& frame,
@@ -937,21 +952,7 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
     original_text(hdc, frame, viewport, RECT{38, 285, 75, 304}, std::to_wstring(menu.player_lives), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     original_text(hdc, frame, viewport, RECT{99, 285, 151, 304}, std::to_wstring(menu.total_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     original_text(hdc, frame, viewport, RECT{174, 285, 225, 304}, std::to_wstring(menu.total_special_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    const bool secret_level = menu.level_index < map.nodes.size() && map.nodes[menu.level_index].kind == 1;
-    std::size_t display_level = menu.archive_level_index + 1;
-    if (secret_level) {
-        display_level = 0;
-        for (const auto& node : map.nodes) {
-            if (node.kind == 1 && node.value <= menu.archive_level_index) {
-                ++display_level;
-            }
-        }
-    }
-    auto level_label = localized(frame, secret_level ? 62 : 66);
-    if (const auto number = level_label.find(L"%U"); number != std::wstring::npos) {
-        level_label.replace(number, 2, std::to_wstring(display_level));
-    }
-    original_text(hdc, frame, viewport, RECT{12, 304, 228, 319}, level_label, RGB(255, 245, 204));
+    original_text(hdc, frame, viewport, RECT{12, 304, 228, 319}, level_label(frame), RGB(255, 245, 204));
 }
 
 void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame, const dr::WorldLevel& level) {
@@ -1091,6 +1092,68 @@ void draw_confirmation(HDC hdc, const RECT&, const dr::FrameState& frame) {
         localized(frame, 24), frame.menu.selected_item == 0);
     draw_menu_item(hdc, frame, 124, 184, 96,
         localized(frame, 25), frame.menu.selected_item == 1);
+}
+
+void draw_level_result(HDC hdc, const FrameState& frame) {
+    const auto& m = frame.menu;
+    const auto age = m.visual_tick - m.result_started_at;
+    const auto starts = m.result_phase_starts();
+    const auto phase = m.result_revealed ? 5 :
+        static_cast<int>(std::upper_bound(starts.begin(), starts.end(), age) - starts.begin()) - 1;
+    const int tick = age < starts[phase] ? 1000 :
+        static_cast<int>(std::min<std::uint64_t>(age - starts[phase], 100000));
+    const auto slide = [&](int p) { return phase == p ? std::min(0, -100 + tick * 10) : 0; };
+    SoftwareSurface surface(240, 320, 0xFF201400u);
+    const auto* gems = find_sprite_blob(frame, "cm.f", 2);
+    const auto* hero = find_sprite_blob(frame, "o.f", 0);
+    const auto* medal = find_sprite_blob(frame, "ui.f", 4);
+    const auto* life = find_sprite_blob(frame, "cm.f", 4);
+    const auto* sparkle = find_sprite_blob(frame, "cm.f", 7);
+    const auto module = [&](const SpriteBlob* sprite, int x, int y) {
+        if (sprite && !sprite->modules_by_palette.empty() && !sprite->modules_by_palette[0].empty()) {
+            surface.blit(sprite->modules_by_palette[0][0], x, y);
+        }
+    };
+    const auto earned = m.earned_result_awards();
+    constexpr std::array<int, 4> ys{75, 131, 187, 243};
+    for (int row = 0; row < 4 && row < phase; ++row) {
+        const int x = 7 + slide(row + 1);
+        if (row < 2) blit_anchored(surface, cached_composition(gems, 0, row), x, ys[row]);
+        else blit_anchored(surface, cached_animation_frame(hero, row == 2 ? 10 : 12, 0,
+            player_palette_for_max_health(m.player_max_health)), x, row == 2 ? 191 : 243);
+        if (earned[row] && phase >= row + 2) {
+            module(medal, 180, ys[row] + 11);
+            if (m.new_result_awards & (4u << row)) {
+                module(life, 200, ys[row] - 6);
+                const auto sparkle_frame = static_cast<std::size_t>(
+                    row == 0 || row == 3 ? tick * 2 : tick / 2);
+                if (phase == row + 2 && sparkle && !sparkle->animations.empty() &&
+                    sparkle_frame < sparkle->animations[0].frames.size()) {
+                    blit_anchored(surface, cached_animation_frame(sparkle, 0, sparkle_frame, 0),
+                        200, ys[row] - 6);
+                }
+            }
+        }
+    }
+    surface.draw(hdc, 0, 0);
+    const auto line = [&](int x, int y, const std::wstring& s) {
+        draw_game_text(hdc, frame, RECT{x - 120, y - 12, x + 120, y + 12}, s,
+            RGB(255,255,255), 1, DT_CENTER | DT_SINGLELINE, GameTextStyle::StorySmall);
+    };
+    line(120 + slide(0), 15, level_label(frame));
+    line(120 + (phase == 0 ? std::min(0, -340 + tick * 10) : 0), 32, localized(frame, 14));
+    constexpr std::array<int, 4> labels{19, 48, 68, 78};
+    const auto shown = phase == 1 ? std::min(m.collected, static_cast<std::size_t>(tick / 2)) : m.collected;
+    const std::array<std::wstring, 4> values{
+        std::to_wstring(shown) + L"/" + std::to_wstring(m.level_collectibles),
+        std::to_wstring(m.special_collected) + L"/" + std::to_wstring(m.special_total),
+        std::to_wstring(m.level_hits), std::to_wstring(m.level_retries)};
+    for (int row = 0; row < 4 && row < phase; ++row) {
+        line(120, ys[row], localized(frame, labels[row]));
+        line(120, ys[row] + 16, values[row]);
+    }
+    draw_game_text(hdc, frame, RECT{5,300,235,320}, localized(frame, phase == 5 ? 17 : 65),
+        RGB(255,255,255), 1, DT_LEFT | DT_BOTTOM | DT_SINGLELINE, GameTextStyle::StorySmall);
 }
 
 void draw_result_overlay(HDC hdc, const RECT&, const FrameState& frame,
@@ -1280,7 +1343,8 @@ void paint_asset_browser(HDC hdc, const RECT& client, const dr::FrameState& fram
     }
 }
 
-void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameState& frame, const AssetBrowserView& browser) {
+void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameState& frame,
+                 const AssetBrowserView& browser, bool native_capture) {
     const int width = std::max(1L, client.right - client.left);
     const int height = std::max(1L, client.bottom - client.top);
     BufferedCanvas back_buffer(hdc, width, height);
@@ -1338,9 +1402,7 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             draw_game_screen(target, rect, frame);
             break;
         case dr::ScreenState::LevelComplete:
-            draw_game_screen(target, rect, frame);
-            draw_result_overlay(target, rect, frame, localized(frame, 14),
-                localized(frame, 28) + L"  Enter");
+            draw_level_result(target, frame);
             break;
         case dr::ScreenState::GameOver:
             draw_game_screen(target, rect, frame);
@@ -1371,7 +1433,7 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
         SelectObject(target, previous_font);
     }
     if (!browser.active) {
-        const auto viewport = game_canvas_viewport(client);
+        const auto viewport = native_capture ? CanvasViewport{client} : game_canvas_viewport(client);
         const int previous_mode = SetStretchBltMode(output, COLORONCOLOR);
         StretchBlt(output, viewport.bounds.left, viewport.bounds.top,
             viewport.bounds.right - viewport.bounds.left,
@@ -1379,7 +1441,7 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             target, 0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight, SRCCOPY);
         SetStretchBltMode(output, previous_mode);
 #ifdef _DEBUG
-        if (frame.active_level && (frame.menu.screen == ScreenState::Game ||
+        if (!native_capture && frame.active_level && (frame.menu.screen == ScreenState::Game ||
             frame.menu.screen == ScreenState::Pause ||
             frame.menu.screen == ScreenState::LevelComplete ||
             frame.menu.screen == ScreenState::GameOver ||

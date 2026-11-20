@@ -336,6 +336,8 @@ public:
     [[nodiscard]] std::size_t special_collectibles_collected() const noexcept;
     [[nodiscard]] std::size_t special_collectible_total() const noexcept;
     [[nodiscard]] std::uint8_t lives() const noexcept;
+    [[nodiscard]] unsigned level_hits() const noexcept { return level_hits_; }
+    [[nodiscard]] unsigned level_retries() const noexcept { return level_retries_; }
     [[nodiscard]] std::uint8_t gold_keys() const noexcept;
     [[nodiscard]] std::uint8_t silver_keys() const noexcept;
     [[nodiscard]] const std::vector<std::pair<std::uint8_t, std::uint8_t>>&
@@ -706,6 +708,8 @@ private:
     bool diving_gear_ = false;
     bool has_compass_ = false;
     std::uint8_t lives_ = 5;
+    unsigned level_hits_ = 0;
+    unsigned level_retries_ = 0;
     std::uint8_t gold_keys_ = 0;
     std::uint8_t silver_keys_ = 0;
     std::uint8_t invulnerability_ticks_ = 0;

@@ -26,20 +26,19 @@ bool show_pause_menu(const FrameState& frame) {
          frame.menu.return_screen == ScreenState::Pause);
 }
 
-void paint_checkpoint_notice(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
-    const RECT& board) {
-    const auto message = localized(frame, 13);
+void paint_board_notice(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
+    const RECT& board, const std::wstring& message, int center_x, int anchor_y,
+    GameTextStyle style = GameTextStyle::Normal) {
     const int max_text_width = board.right - board.left - 10;
-    const auto size = measure_game_text(hdc, frame, message, max_text_width);
+    const auto size = measure_game_text(hdc, frame, message, max_text_width, 1, DT_SINGLELINE, style);
     if (size.cx <= 0 || size.cy <= 0) {
         return;
     }
 
-    // The original anchors the notice at (120, 240 - font height - 10) within the board.
+    // Checkpoint notices are bottom anchored; entry titles use board coordinates.
     const int text_width = std::min(static_cast<int>(size.cx), max_text_width);
-    const int center_x = (board.left + board.right) / 2;
     const int panel_left = center_x - (text_width >> 1) - 5;
-    const int panel_top = board.bottom - size.cy - 15;
+    const int panel_top = anchor_y < 0 ? board.bottom - size.cy - 15 : board.top + anchor_y - 5;
     // MIDP draws the right and bottom edges inclusively; GDI excludes them.
     const int width = text_width + 11;
     const int height = size.cy + 11;
@@ -70,7 +69,7 @@ void paint_checkpoint_notice(HDC hdc, SoftwareSurface& canvas, const FrameState&
             SetDCPenColor(notice_dc, RGB(0xCE, 0x9B, 0x00));
             RoundRect(notice_dc, 0, 0, width, height, 10, 10);
             draw_game_text(notice_dc, frame, RECT{5, 3, width - 5, height - 5},
-                message, RGB(255, 255, 255), 1, DT_CENTER | DT_SINGLELINE);
+                message, RGB(255, 255, 255), 1, DT_CENTER | DT_SINGLELINE, style);
             GdiFlush();
 
             DecodedImage notice{static_cast<std::uint16_t>(width),
@@ -109,9 +108,9 @@ std::size_t compass_heading(int dx, int dy) {
 }
 
 struct PauseMenuLayout final {
-    static constexpr int kRowStep = 15;
+    int row_step = 15;
 
-    explicit PauseMenuLayout(const FrameState& frame) {
+    PauseMenuLayout(HDC hdc, const FrameState& frame) {
         if (frame.menu.screen == ScreenState::Confirm) {
             rows = {localized(frame, 24), localized(frame, 25)};
             prompt = frame.menu.confirmation_action == ConfirmationAction::ExitGame
@@ -122,12 +121,16 @@ struct PauseMenuLayout final {
                 localized(frame, 18), localized(frame, 28),
                 localized(frame, 36), localized(frame, 22)};
         }
-        band_height = static_cast<int>(rows.size()) * kRowStep + 5;
+        if (uses_chinese_font(frame)) {
+            row_step = static_cast<int>(measure_game_text(hdc, frame, rows.front(), 240,
+                1, DT_SINGLELINE, GameTextStyle::MenuMedium).cy) + 1;
+        }
+        band_height = static_cast<int>(rows.size()) * row_step + 5;
         top = 160 - band_height / 2;
     }
 
     int row_top(std::size_t row) const {
-        return top + static_cast<int>(row) * kRowStep;
+        return top + static_cast<int>(row) * row_step;
     }
 
     std::vector<std::wstring> rows;
@@ -154,15 +157,15 @@ void paint_pause_menu(HDC hdc, SoftwareSurface& surface, const FrameState& frame
         const auto y = menu.row_top(row);
         if (selected || disabled) {
             surface.fill(0, y + (selected ? 0 : 1), width,
-                PauseMenuLayout::kRowStep + (selected ? 1 : -1),
+                menu.row_step + (selected ? 1 : -1),
                 disabled ? (selected ? 0xFF666666u : 0xFFCCCCCCu) : 0xFFCE9B00u);
         }
         if (selected) {
             const auto label_width = std::min(210L, measure_game_text(
-                hdc, frame, menu.rows[row], width, 1, DT_SINGLELINE).cx);
+                hdc, frame, menu.rows[row], width, 1, DT_SINGLELINE, GameTextStyle::MenuMedium).cx);
             const auto offset = static_cast<int>(label_width / 2) + 8;
             const auto* diamond = cached_composition(controls, 2, 0);
-            const auto center_y = y + PauseMenuLayout::kRowStep / 2;
+            const auto center_y = y + menu.row_step / 2;
             blit_anchored(surface, diamond, center - offset, center_y);
             blit_anchored(surface, diamond, center + offset, center_y);
         }
@@ -185,11 +188,13 @@ void paint_pause_menu(HDC hdc, SoftwareSurface& surface, const FrameState& frame
 }
 
 void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayout& menu) {
-    constexpr auto format = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+    const bool chinese = uses_chinese_font(frame);
+    const auto format = DT_CENTER | DT_SINGLELINE | (chinese ? 0 : DT_VCENTER);
     for (std::size_t row = 0; row < menu.rows.size(); ++row) {
         const auto y = menu.row_top(row);
-        draw_game_text(hdc, frame, RECT{15, y + 1, 225, y + PauseMenuLayout::kRowStep},
-            menu.rows[row], RGB(255, 255, 255), 1, format);
+        draw_game_text(hdc, frame, RECT{15, chinese ? y + menu.row_step / 2 - 11 : y + 1,
+            225, y + menu.row_step}, menu.rows[row], RGB(255, 255, 255), 1, format,
+            GameTextStyle::MenuMedium);
     }
     if (!menu.prompt.empty()) {
         const auto y = menu.top - 20;
@@ -2216,8 +2221,19 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     SoftwareSurface canvas(240, 320, 0xFF000000u);
     canvas.blit(raised_reward_scene ? *raised_reward_scene : surface, 0, 40);
-    if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
-        paint_checkpoint_notice(hdc, canvas, frame, view->board);
+    constexpr std::array<std::size_t, 3> worlds{1, 4, 64};
+    if (!raised_reward_scene && frame.menu.world_index < worlds.size() &&
+        !frame.menu.story_prologue && frame.menu.gameplay_tick < 60 &&
+        !frame.story.active && !frame.menu.player_exiting) {
+        const int remaining = 60 - static_cast<int>(frame.menu.gameplay_tick);
+        const int x = remaining < 20 ? (remaining - 10) * 12 :
+            remaining >= 50 ? (60 - remaining) * 16 : 120;
+        paint_board_notice(hdc, canvas, frame, view->board, localized(frame, worlds[frame.menu.world_index]),
+            x, 15, GameTextStyle::MenuMedium);
+        paint_board_notice(hdc, canvas, frame, view->board, level_label(frame),
+            240 - x, 50, GameTextStyle::MenuMedium);
+    } else if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
+        paint_board_notice(hdc, canvas, frame, view->board, localized(frame, 13), 120, -1);
     }
     if ((raised_reward_scene || !frame.story.has_black_bars()) &&
         gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
@@ -2289,7 +2305,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         draw_story_surface(hdc, canvas, frame);
     }
     if (show_pause_menu(frame)) {
-        const PauseMenuLayout menu(frame);
+        const PauseMenuLayout menu(hdc, frame);
         paint_pause_menu(hdc, canvas, frame, menu);
         canvas.draw(hdc, 0, 0);
         paint_pause_menu_text(hdc, frame, menu);

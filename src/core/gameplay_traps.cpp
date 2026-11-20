@@ -718,6 +718,7 @@ bool GameplaySession::freeze_player() {
         return false;
     }
     player_frozen_ = true;
+    ++level_hits_;
     freeze_inputs_remaining_ = kFreezeEscapeInputs;
     freeze_offset_x_ = 0;
     freeze_offset_y_ = 0;
