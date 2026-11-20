@@ -390,8 +390,6 @@ void StoryPlayer::update_command(Command& command, const StoryContext& context,
             actions.push_back({StoryAction::Kind::HeroDirection, 0, 0, command.a, 0});
             command.initialized = true;
         } else if (context.player_motion_ticks <= 0) {
-            // Java opcode 10 clears the direction once the step is complete.
-            actions.push_back({StoryAction::Kind::ReleaseHeroDirection});
             command.done = true;
         }
         if (skipping_) {
@@ -546,6 +544,7 @@ std::vector<StoryAction> StoryPlayer::tick(const StoryContext& context) {
     frame_ = {};
     frame_.active = true;
     auto& step = steps_[step_index_];
+    frame_.skipping = skipping_;
     // A checkpoint script can group several tile writes in one step without
     // presenting a cutscene. Keep the gameplay view for these steps.
     frame_.letterbox = !skipping_ && std::any_of(step.begin(), step.end(), [](const Command& command) {
@@ -596,6 +595,7 @@ void StoryPlayer::skip() {
     const auto camera_y = frame_.camera_y;
     frame_ = {};
     frame_.active = true;
+    frame_.skipping = true;
     frame_.camera_x = camera_x;
     frame_.camera_y = camera_y;
 }

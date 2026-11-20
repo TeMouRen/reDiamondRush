@@ -177,6 +177,7 @@ std::string status_line(const FrameState& frame, std::uint64_t tick, std::string
         << ",\"lives\":" << +menu.player_lives << ",\"health\":" << +menu.player_health
         << ",\"diamonds\":" << menu.collected
         << ",\"actioning\":" << menu.player_actioning
+        << ",\"combat_gate\":" << menu.combat_gate_cutscene_active
         << ",\"moving_objects\":" << std::count_if(
             frame.object_motions.begin(), frame.object_motions.end(), [](const auto& object) {
                 return object.phase != ObjectMotionPhase::Idle;
@@ -186,7 +187,7 @@ std::string status_line(const FrameState& frame, std::uint64_t tick, std::string
         << ",\"reward_amount\":" << menu.chest_reward_amount
         << ",\"has_compass\":" << menu.has_compass
         << ",\"compass_dx\":" << +menu.compass_dx << ",\"compass_dy\":" << +menu.compass_dy
-        << ",\"story\":" << story.active << ",\"letterbox\":" << story.letterbox
+        << ",\"story\":" << story.active << ",\"letterbox\":" << story.has_black_bars()
         << ",\"portrait\":" << story.portrait_visible << ",\"hint\":" << dialogue.hint
         << ",\"dialogue\":" << dialogue.visible << ",\"text_index\":";
     if (dialogue.text_index) out << *dialogue.text_index;

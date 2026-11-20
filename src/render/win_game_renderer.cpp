@@ -2219,7 +2219,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
         paint_checkpoint_notice(hdc, canvas, frame, view->board);
     }
-    if ((raised_reward_scene || !frame.story.letterbox) &&
+    if ((raised_reward_scene || !frame.story.has_black_bars()) &&
         gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
         !gameplay_ui->modules_by_palette.empty() &&
         gameplay_ui->modules_by_palette.front().size() > 18) {

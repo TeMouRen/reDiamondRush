@@ -402,6 +402,17 @@ void Runtime::tick(double dt_seconds) {
             const auto result = gameplay_->step(now_ms);
             if (result != MoveResult::Restored && result != MoveResult::Died &&
                 result != MoveResult::Completed) {
+                // Java's no-direction branch can still settle the pose while
+                // input is locked. A scripted move issued below takes priority.
+                const auto animation = frame_.menu.player_animation;
+                if ((story_.active() || gameplay_->has_story_request() ||
+                     gameplay_->combat_gate_cutscene_active()) &&
+                    gameplay_->player_motion_ticks() == 0 &&
+                    ((animation >= 4 && animation <= 9) ||
+                     (animation >= 24 && animation <= 27))) {
+                    set_player_animation(static_cast<std::uint8_t>(
+                        frame_.menu.player_facing - 1u));
+                }
                 step_story(now_ms);
                 if (frame_.menu.story_prologue && !story_.active() &&
                     !gameplay_->has_story_request() &&
@@ -1424,15 +1435,6 @@ void Runtime::step_story(std::uint64_t now_ms) {
                 }
             }
             break;
-        case StoryAction::Kind::ReleaseHeroDirection: {
-            const auto animation = frame_.menu.player_animation;
-            if ((animation >= 4 && animation <= 9) ||
-                (animation >= 24 && animation <= 27)) {
-                set_player_animation(static_cast<std::uint8_t>(
-                    frame_.menu.player_facing - 1u));
-            }
-            break;
-        }
         }
     }
     frame_.story = story_.frame();

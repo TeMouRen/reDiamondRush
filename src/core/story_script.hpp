@@ -26,7 +26,6 @@ struct StoryAction final {
         SetForeground,
         SetState,
         HeroDirection,
-        ReleaseHeroDirection,
     };
 
     Kind kind = Kind::SetPlayerLayer;
@@ -72,6 +71,9 @@ struct StoryFrame final {
     bool active = false;
     bool letterbox = false;
     bool skip_label = false;
+    bool skipping = false;
+    // While Skip finishes the script, the 240x240 playfield has bare margins.
+    [[nodiscard]] bool has_black_bars() const noexcept { return letterbox || skipping; }
     // World pixel camera position. The game viewport may clamp it further.
     std::optional<int> camera_x;
     std::optional<int> camera_y;
