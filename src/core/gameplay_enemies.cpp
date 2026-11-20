@@ -69,8 +69,8 @@ bool GameplaySession::step_patroller_at(
     const bool scripted_contact =
         (level_.trigger_tiles[source] & 0xff) == 35;
     if (!scripted_contact && enemy_hit_by_dynamic_hazard(x, y)) {
+        // The handset starts the death effect at frame 1, past the sound cue at frame 0.
         remove_enemy_with_effect(source);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
     }
 

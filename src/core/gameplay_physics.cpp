@@ -883,6 +883,10 @@ bool GameplaySession::is_falling(std::uint8_t base) const noexcept {
 }
 
 bool GameplaySession::crush_falling_target(std::size_t tile) {
+    if (is_patroller(level_.base_tiles[tile])) {
+        remove_enemy_with_effect(tile);
+        return true;
+    }
     switch (level_.base_tiles[tile]) {
     case 16: {
         const auto x = static_cast<std::uint16_t>(tile % level_.width);
@@ -911,11 +915,8 @@ bool GameplaySession::crush_falling_target(std::size_t tile) {
         return true;
     }
     case 11:
-    case 19:
-    case 43:
     case 45:
     case 46:
-    case 49:
         remove_enemy_with_effect(tile);
         pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
