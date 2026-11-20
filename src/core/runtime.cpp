@@ -2194,6 +2194,7 @@ void Runtime::sync_world_map_progress() {
     }
     frame_.menu.total_collected = save_record_->diamonds_collected;
     frame_.menu.total_special_collected = save_record_->special_collectibles_collected;
+    frame_.menu.total_special_collectibles = save_record_->total_special_collectibles;
     frame_.menu.player_lives = save_record_->player_lives;
 }
 

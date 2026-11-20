@@ -218,6 +218,8 @@ void blit_ui_number_right(
     int top,
     std::size_t value,
     const std::vector<DecodedImage>& modules);
+void draw_framed_panel(SoftwareSurface& surface, const SpriteBlob* ui, std::size_t palette,
+    POINT canvas_origin, int x, int y, int width, int height, std::uint32_t color);
 void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& frame);
 void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport);
 void draw_game_screen(HDC hdc, const RECT& client, const FrameState& frame);

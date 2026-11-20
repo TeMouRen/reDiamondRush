@@ -80,6 +80,7 @@ struct MenuFrame final {
     }
     std::size_t total_collected = 0;
     std::size_t total_special_collected = 0;
+    std::size_t total_special_collectibles = 0;
     std::uint16_t shop_balance = 0;
     std::int32_t shop_price = 150;
     std::uint8_t shop_message_text = 5;

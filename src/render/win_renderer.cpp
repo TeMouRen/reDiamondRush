@@ -4,6 +4,7 @@
 #include "core/player_animation_rules.hpp"
 #include "render/animation_timing.hpp"
 #include "render/gameplay_layers.hpp"
+#include "render/map_counter_font.hpp"
 
 #include <algorithm>
 #include <array>
@@ -811,10 +812,26 @@ void draw_global_notice(
         DT_CENTER | DT_VCENTER | DT_WORDBREAK);
 }
 
+// MIDP drawRoundRect(2, top, 236, height, 8, 8) includes the last row and column.
+static void draw_map_bar(SoftwareSurface& surface, int top, int height,
+                         std::uint32_t fill, std::uint32_t edge) {
+    for (int row = 0; row <= height; ++row) {
+        const int d = std::min(row, height - row);
+        const int inset = d == 0 ? 3 : d < 3 ? 1 : 0;
+        surface.fill(2 + inset, top + row, 237 - 2 * inset, 1, edge);
+        if (d > 0) {
+            const int inner = d == 1 ? 3 : inset + 1;
+            surface.fill(2 + inner, top + row, 237 - 2 * inner, 1, fill);
+        }
+    }
+}
+
 void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame, const dr::WorldMap& map) {
     const auto& menu = frame.menu;
     constexpr std::array<std::uint32_t, 3> backgrounds{0xFF0E5512u, 0xFF0D4351u, 0xFF4F818Eu};
     constexpr std::array<std::uint32_t, 3> status_bars{0xFF2F7B46u, 0xFF3D618Au, 0xFF38A1BDu};
+    constexpr std::array<std::uint32_t, 3> bar_edges{0xFF83C42Au, 0xFF59A0D2u, 0xFF71F9FFu};
+    constexpr std::array<std::size_t, 3> region_names{1, 4, 64};
     const auto world = std::min<std::size_t>(menu.world_index, backgrounds.size() - 1);
     SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, backgrounds[world]);
     const auto* banner_blob = find_sprite_blob(frame, "ms.f", world + 2);
@@ -935,24 +952,63 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
             }
         }
     }
+    const auto region = localized(frame, region_names[world]);
+    const int font_height = std::clamp(static_cast<int>(measure_game_text(
+        hdc, frame, region, 240, 1, DT_SINGLELINE, GameTextStyle::MenuMedium).cy), 1, 50);
+    const int bar_height = font_height + 6;
+    const int bar_top = 69 - bar_height;
+    draw_map_bar(surface, bar_top, bar_height, status_bars[world], bar_edges[world]);
+    draw_map_bar(surface, 275, font_height + 4, status_bars[world], bar_edges[world]);
+
     if (menu.level_index < map.nodes.size()) {
         const auto& selected = map.nodes[menu.level_index];
         const auto [node_x, node_y] = point_for(selected.x, selected.y);
         blit_anchored(surface, cached_composition(
                           map_icons, menu.world_map_facing_left ? 7u : 6u, 0),
                       node_x + 6, node_y + 6);
+        const auto level = selected.value;
+        if (level < frame.world_level_special_collectible_totals.size() &&
+            level < frame.world_level_special_collected_counts.size()) {
+            const auto total = frame.world_level_special_collectible_totals[level];
+            const auto found = std::min(frame.world_level_special_collected_counts[level], total);
+            const auto count = std::to_wstring(found) + L"/" + std::to_wstring(total);
+            const int width = map_counter_width(count) + 20;
+            const int center_x = node_x + 6;
+            int x = center_x - width / 2;
+            int y = node_y + 6 - 43;
+            if (y <= 63) {
+                y = 63;
+                x = center_x + 20;
+                if (x + width >= 220) x = center_x - width - 20;
+            }
+            x = std::max(25, x);
+            if (x + width >= 220) x = 170;
+            // The X3's top and left border start one pixel inside the layout bounds.
+            draw_framed_panel(surface, find_sprite_blob(frame, "demoui.f", 0), 0,
+                {0, 0}, x + 1, y + 1, width - 1, 18, 0xFF0090B2u);
+            draw_map_counter(surface, x + 2, y + 3, count);
+            blit_anchored(surface, cached_composition(map_icons, 10, 0), x + width - 16, y + 1);
+        }
     }
-    surface.fill(0, 282, 240, 23, status_bars[world]);
-    surface.fill(0, 282, 240, 2, 0xFF1C251Eu);
-    blit_anchored(surface, cached_composition(map_icons, 12, 0), 11, 284);
-    blit_anchored(surface, cached_composition(map_icons, 11, 0), 80, 285);
-    blit_anchored(surface, cached_composition(map_icons, 10, 0), 155, 285);
+    blit_anchored(surface, cached_composition(map_icons, 12, 0), 10, 278);
+    blit_anchored(surface, cached_composition(map_icons, 11, 0), 80, 280);
+    blit_anchored(surface, cached_composition(map_icons, 10, 0), 155, 280);
+    draw_map_counter(surface, 41, 283, std::to_wstring(menu.player_lives));
+    draw_map_counter(surface, 99, 283, std::to_wstring(menu.total_collected));
+    draw_map_counter(surface, 174, 283, std::to_wstring(menu.total_special_collected) +
+        L"/" + std::to_wstring(std::max(menu.total_special_collected, menu.total_special_collectibles)));
+    const auto* controls = find_sprite_blob(frame, "ui.f", 3);
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    original_text(hdc, frame, viewport, RECT{38, 285, 75, 304}, std::to_wstring(menu.player_lives), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, frame, viewport, RECT{99, 285, 151, 304}, std::to_wstring(menu.total_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, frame, viewport, RECT{174, 285, 225, 304}, std::to_wstring(menu.total_special_collected), RGB(255, 251, 211), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, frame, viewport, RECT{12, 304, 228, 319}, level_label(frame), RGB(255, 245, 204));
+    constexpr COLORREF white = RGB(255, 255, 255);
+    original_text(hdc, frame, viewport, RECT{0, 0, 240, 40}, region, white,
+        DT_CENTER | DT_SINGLELINE, GameTextStyle::MenuMedium);
+    original_text(hdc, frame, viewport, RECT{8, bar_top + bar_height / 2 - 12, 235, 70},
+        level_label(frame), white, DT_LEFT | DT_SINGLELINE, GameTextStyle::MenuMedium);
+    original_text(hdc, frame, viewport, RECT{0, 302, 218, 320}, localized(frame, 60),
+        white, DT_RIGHT | DT_SINGLELINE, GameTextStyle::StorySmall);
 }
 
 void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame, const dr::WorldLevel& level) {

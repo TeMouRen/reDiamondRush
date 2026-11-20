@@ -91,12 +91,18 @@ void module_at(SoftwareSurface& surface, const StoryCanvas& canvas,
 void story_box(SoftwareSurface& surface, const SpriteBlob* ui,
                std::size_t palette, const StoryCanvas& canvas,
                int x, int y, int width, int height) {
-    // i.aVoid(Graphics,...): the supplied y is raised by 15 before the
-    // demoui.f corners and 8-pixel border strips are placed.
+    draw_framed_panel(surface, ui, palette, {canvas.x, canvas.y},
+        x, y + 15, width, height + 2, 0xFF000049u);
+}
+
+}  // namespace
+
+void draw_framed_panel(SoftwareSurface& surface, const SpriteBlob* ui, std::size_t palette,
+    POINT canvas_origin, int x, int y, int width, int height, std::uint32_t color) {
+    const StoryCanvas canvas{static_cast<int>(canvas_origin.x), static_cast<int>(canvas_origin.y)};
     x += canvas.x;
-    y += canvas.y + 15;
-    height += 2;
-    story_fill(surface, canvas, x, y, width, height, 0xFF000049u);
+    y += canvas.y;
+    story_fill(surface, canvas, x, y, width, height, color);
     const int all_x = canvas.x;
     const int all_y = canvas.y;
     for (int edge_y = y; edge_y <= y + height; edge_y += 8) {
@@ -120,6 +126,8 @@ void story_box(SoftwareSurface& surface, const SpriteBlob* ui,
     module_at(surface, canvas, ui, palette, 3, x + width, y + height, 0, 0,
         all_x, all_y, 240, 320);
 }
+
+namespace {
 
 void paint_frame(SoftwareSurface& surface, const FrameState& frame,
                  const StoryCanvas& canvas,
