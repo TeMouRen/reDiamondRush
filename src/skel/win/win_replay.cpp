@@ -202,6 +202,7 @@ std::string status_line(const FrameState& frame, std::uint64_t tick, std::string
 }
 
 int key_code(std::string_view key) {
+    if (key.size() == 1 && key.find_first_of("24568") == 0) return key.front();
     if (key == "left") return VK_LEFT;
     if (key == "right") return VK_RIGHT;
     if (key == "up") return VK_UP;
@@ -209,7 +210,8 @@ int key_code(std::string_view key) {
     if (key == "enter") return VK_RETURN;
     if (key == "space" || key == "fire") return VK_SPACE;
     if (key == "escape" || key == "esc") return VK_ESCAPE;
-    if (key == "backspace" || key == "star") return VK_BACK;
+    if (key == "backspace") return VK_BACK;
+    if (key == "star") return VK_MULTIPLY;
     throw std::runtime_error("Unknown replay key: " + std::string(key));
 }
 

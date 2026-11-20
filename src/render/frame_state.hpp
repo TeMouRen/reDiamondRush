@@ -81,9 +81,15 @@ struct MenuFrame final {
     std::size_t total_collected = 0;
     std::size_t total_special_collected = 0;
     std::size_t total_special_collectibles = 0;
+    std::uint8_t world_treasure_mask = 0;
+    static constexpr std::array<std::size_t, 3> seal_requirements{0, 10, 25};
+    [[nodiscard]] bool seal_destination_available(std::size_t destination) const noexcept {
+        return destination == 3 || (destination < seal_requirements.size() &&
+            total_special_collected >= seal_requirements[destination]);
+    }
     std::uint16_t shop_balance = 0;
     std::int32_t shop_price = 150;
-    std::uint8_t shop_message_text = 5;
+    std::uint8_t shop_message_text = 6;
     std::uint8_t shop_preview_max_health = 5;
     bool shop_purchase_notice = false;
     std::uint64_t shop_notice_until_ms = 0;

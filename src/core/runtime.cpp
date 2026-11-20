@@ -29,8 +29,21 @@ constexpr std::string_view kPreferencesFileName = "preferences.bin";
 constexpr std::array<std::uint8_t, 4> kPreferencesMagic{'D', 'R', 'P', 2};
 constexpr double kGameplayStepSeconds = 1.0 / 20.0;
 constexpr std::uint8_t kShopOwnedText = 0;
-constexpr std::uint8_t kShopBuyText = 5;
+constexpr std::uint8_t kShopBuyText = 6;
 constexpr std::uint8_t kShopInsufficientDiamondsText = 41;
+
+int handset_key(int key) noexcept {
+    switch (key) {
+    // Top row and numeric keypad, in the handset's layout.
+    case '2': case 0x62: return 0x26; // Up
+    case '4': case 0x64: return 0x25; // Left
+    case '6': case 0x66: return 0x27; // Right
+    case '8': case 0x68: return 0x28; // Down
+    case '5': case 0x65: return 0x0D; // Fire / confirm
+    case 0x6A: return 0x08;           // Keypad *
+    default: return key;
+    }
+}
 
 std::string normalized_locale(std::string_view locale) {
     std::string normalized(locale);
@@ -97,6 +110,33 @@ bool is_treasure_level(std::size_t world_index, std::size_t level_index) noexcep
     return (world_index == 0 && level_index == 8) ||
         (world_index == 1 && level_index == 9) ||
         (world_index == 2 && level_index == 10);
+}
+
+std::uint8_t world_treasure_mask(const GameSaveRecord& save, const std::vector<WorldArchive>& worlds) {
+    std::uint8_t mask = save.bytes[2] & 7u;
+    // Older port saves cleared the treasure chest coordinate without setting byte 2.
+    for (std::size_t w = 0; w < std::min(save.worlds.size(), worlds.size()); ++w) {
+        const auto& levels = worlds[w].levels;
+        const auto& saved = save.worlds[w].levels;
+        for (std::size_t l = 0; l < std::min(levels.size(), saved.size()); ++l) {
+            if (!is_treasure_level(w, l)) continue;
+            const auto& level = levels[l];
+            const auto& markers = saved[l].marker_positions;
+            constexpr std::pair<std::uint8_t, std::uint8_t> cleared{};
+            if (std::find(markers.begin(), markers.end(), cleared) == markers.end()) continue;
+            for (std::size_t i = 0; i < level.base_tiles.size(); ++i) {
+                const auto base = level.base_tiles[i];
+                const auto trigger = level.trigger_tiles[i] & 0xff;
+                if (base < 51 || base > 53 || (trigger != 14 && trigger != 33)) continue;
+                const auto coordinate = std::pair{static_cast<std::uint8_t>(i % level.width),
+                    static_cast<std::uint8_t>(i / level.width)};
+                if (std::find(markers.begin(), markers.end(), coordinate) == markers.end()) {
+                    mask |= base == 53 ? 1u : base == 51 ? 2u : 4u;
+                }
+            }
+        }
+    }
+    return mask;
 }
 
 bool prologue_completed(const GameSaveRecord& save) {
@@ -348,6 +388,7 @@ Runtime::Runtime(
     }
     frame_.menu.save_ready = save_record_.has_value();
     if (save_record_ && save_record_->bytes.size() >= 8) {
+        frame_.menu.world_treasure_mask = world_treasure_mask(*save_record_, worlds_);
         frame_.menu.total_collected = static_cast<std::size_t>(
             save_record_->bytes[4] | (save_record_->bytes[5] << 8));
         frame_.menu.total_special_collected = static_cast<std::size_t>(
@@ -506,6 +547,7 @@ bool Runtime::debug_teleport_player(int x, int y) {
 #endif
 
 void Runtime::on_key_down(int vk_code) {
+    vk_code = handset_key(vk_code);
     if (frame_.menu.screen == ScreenState::Game && story_.active()) {
         if (vk_code == 0x20 || vk_code == 0x0D || vk_code == 0x58 || vk_code == 0x5A) {
             if (!input_.action) {
@@ -662,6 +704,7 @@ void Runtime::on_key_down(int vk_code) {
 }
 
 void Runtime::on_key_up(int vk_code) {
+    vk_code = handset_key(vk_code);
     switch (vk_code) {
     case 0x25:
     case 0x27:
@@ -971,7 +1014,7 @@ void Runtime::handle_action() {
     case ScreenState::WorldSelect:
         if (menu.selected_item == 3) {
             enter_shop();
-        } else {
+        } else if (menu.seal_destination_available(menu.selected_item)) {
             enter_world(menu.selected_item);
         }
         break;
@@ -1688,6 +1731,9 @@ void Runtime::persist_immediate_level_progress() {
             gameplay_->immediate_processed_markers().size();
     }
     if (has_pending_save) {
+        // The original sets byte 2 before saving the collected treasure immediately.
+        frame_.menu.world_treasure_mask = world_treasure_mask(*save_record_, worlds_);
+        save_record_->bytes[2] |= frame_.menu.world_treasure_mask;
         store_save_record();
         immediate_save_applied_count_ =
             gameplay_->immediate_saved_markers().size();
@@ -2165,6 +2211,7 @@ void Runtime::rebuild_new_game() {
     if (save_record_) {
         frame_.menu.total_collected = 0;
         frame_.menu.total_special_collected = 0;
+        frame_.menu.world_treasure_mask = 0;
         frame_.menu.player_lives = save_record_->player_lives;
         frame_.menu.world_index = 0;
         frame_.menu.level_index = 0;

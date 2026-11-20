@@ -565,12 +565,15 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         std::wstring label;
         int half_width = 0;
     };
-    std::array<MenuLine, 4> lines{{
-        {0, localized(frame, 16)},
-        {1, localized(frame, 40)},
-        {2, localized(frame, 18)},
-        {4, localized(frame, 22)}}};
-    const std::size_t first = menu.save_ready ? 0 : 1;
+    const bool quitting = menu.screen == ScreenState::Confirm;
+    std::vector<MenuLine> lines;
+    if (quitting) {
+        lines = {{0, localized(frame, 24)}, {1, localized(frame, 25)}};
+    } else {
+        lines = {{0, localized(frame, 16)}, {1, localized(frame, 40)},
+            {2, localized(frame, 18)}, {4, localized(frame, 22)}};
+    }
+    const std::size_t first = !quitting && !menu.save_ready ? 1 : 0;
     const int visible_rows = static_cast<int>(lines.size() - first);
     const auto viewport = original_menu_viewport(client);
     const bool chinese = uses_chinese_font(frame);
@@ -587,6 +590,17 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     constexpr int center_x = kOriginalMenuWidth / 2;
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
     const auto* pattern = cached_composition(controls, 4, 0);
+    if (quitting) {
+        // method_152: the question has a separate stippled strip above the choices.
+        const int anchor = first_y - 22;
+        for (int y = anchor - 9; y < anchor + 13; ++y) {
+            blit_anchored(surface, pattern, y % 2, y);
+        }
+        surface.fill(0, anchor - 11, kOriginalMenuWidth, 1, 0xFF000000u);
+        surface.fill(0, anchor - 10, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
+        surface.fill(0, anchor + 13, kOriginalMenuWidth, 1, 0xFF000000u);
+        surface.fill(0, anchor + 14, kOriginalMenuWidth, 1, 0xFFFFFFFFu);
+    }
     for (int y = first_y - 1; y < panel_bottom; ++y) {
         blit_anchored(surface, pattern, y % 2, y);
     }
@@ -609,6 +623,11 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
         blit_anchored(surface, diamond, center_x + diamond_offset, center_y);
     }
     present_original_menu(hdc, client, surface, viewport);
+    if (quitting) {
+        original_text(hdc, frame, viewport,
+            RECT{0, first_y - 32, kOriginalMenuWidth, first_y - 6}, localized(frame, 23),
+            RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE, GameTextStyle::MenuMedium);
+    }
     for (std::size_t index = first; index < lines.size(); ++index) {
         const auto& line = lines[index];
         const int y = first_y + static_cast<int>(index - first) * row_step;
@@ -621,9 +640,7 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     }
 }
 
-void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    const auto& menu = frame.menu;
-    SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, 0xFF0B392Bu);
+void draw_seal_backdrop(SoftwareSurface& surface, const FrameState& frame) {
     const auto* floor = find_sprite_blob(frame, "0.f", 3);
     if (floor != nullptr && !floor->modules_by_palette.empty() &&
         !floor->modules_by_palette[0].empty()) {
@@ -634,16 +651,26 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
             }
         }
     }
-    const auto* wheel = find_sprite_blob(frame, "mmv.f", 0);
-    if (const auto* wheel_sprite = cached_composition(wheel, 0, 0)) {
-        surface.blit(wheel_sprite->image, 60, 76);
-    }
+    blit_anchored(surface, cached_composition(find_sprite_blob(frame, "mmv.f", 0), 0, 0), 60, 76);
+}
+
+void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame) {
+    const auto& menu = frame.menu;
+    SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, 0xFF0B392Bu);
+    draw_seal_backdrop(surface, frame);
     const auto* shop_icon = find_sprite_blob(frame, "ms.f", 0);
     blit_anchored(surface, cached_composition(shop_icon, 11, 0), 144, 159);
+    const auto* wheel = find_sprite_blob(frame, "mmv.f", 0);
+    for (std::size_t world = 0; world < 3; ++world) {
+        if (menu.seal_destination_available(world)) {
+            blit_anchored(surface, cached_composition(wheel, world + 1, 0), 60, 76);
+        }
+    }
     constexpr std::array<std::pair<int, int>, 3> item_positions{{
         {96, 113}, {144, 113}, {120, 159}}};
     constexpr std::array<std::size_t, 3> world_icon_entries{3, 2, 1};
     for (std::size_t index = 0; index < item_positions.size(); ++index) {
+        if ((menu.world_treasure_mask & (1u << index)) == 0) continue;
         const auto* icon = find_sprite_blob(frame, "mmv.f", world_icon_entries[index]);
         blit_centered(
             surface,
@@ -669,61 +696,63 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
         pointer_sprite,
         120 + pointer_offsets[selected].first,
         136 + pointer_offsets[selected].second);
-    const std::array<std::wstring, 4> names{
-        localized(frame, 1),
-        localized(frame, 4),
-        localized(frame, 64),
-        localized(frame, 63)};
-    surface.fill(20, 231, 200, 38, 0xFF6C490Bu);
-    surface.fill(20, 231, 200, 1, 0xFFE7B24Cu);
-    surface.fill(20, 268, 200, 1, 0xFF2A1804u);
-    surface.fill(20, 231, 1, 38, 0xFFE7B24Cu);
-    surface.fill(219, 231, 1, 38, 0xFF2A1804u);
+    constexpr std::array<std::size_t, 4> destination_ids{1, 4, 64, 63};
+    std::wstring action;
+    if (menu.seal_destination_available(selected)) {
+        action = localized(frame, 45);
+    } else {
+        auto currency = localized(frame, 48);
+        CharLowerBuffW(currency.data(), static_cast<DWORD>(currency.size()));
+        action = std::to_wstring(menu.seal_requirements[selected]) + L" " + currency;
+    }
+    const auto prompt = action + L" " + localized(frame, 77) + L"\n" +
+        localized(frame, destination_ids[selected]);
+    constexpr auto font = GameTextStyle::StorySmall;
+    constexpr UINT format = DT_CENTER | DT_WORDBREAK;
+    const auto size = measure_game_text(hdc, frame, prompt, 220, 1, format, font);
+    const auto line_height = measure_game_text(hdc, frame, L"5", 220, 1, DT_SINGLELINE, font).cy;
+    // method_125 centers the measured lines at x=120, with the first line anchored at y=240.
+    draw_framed_panel(surface, find_sprite_blob(frame, "demoui.f", 0), 0, {0, 0},
+        (240 - size.cx) / 2 - 3, 240 - line_height / 2 - 3, size.cx + 6, size.cy + 5,
+        0xFF6C490Bu);
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
-    blit_anchored(surface, cached_composition(controls, 0, 0), 2, 303);
-    blit_anchored(surface, cached_composition(controls, 3, 0), 222, 303);
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    constexpr std::array<int, 3> prices{0, 10, 25};
-    const bool shop_selected = selected == 3;
-    const bool unlocked = shop_selected || selected == 0 || menu.total_special_collected >=
-        static_cast<std::size_t>(prices[selected]);
-    const auto prompt = shop_selected
-        ? localized(frame, 63)
-        : unlocked
-        ? localized(frame, 28)
-        : std::to_wstring(prices[selected]) + L" " + localized(frame, 27);
-    original_text(hdc, frame, viewport, RECT{24, 234, 216, 250}, prompt, RGB(255, 240, 190));
-    original_text(hdc, frame, viewport, RECT{24, 250, 216, 266}, names[selected], RGB(255, 255, 255));
+    constexpr COLORREF white = RGB(255, 255, 255);
+    original_text(hdc, frame, viewport, RECT{10, 228, 230, 302}, prompt, white, format, font);
+    original_text(hdc, frame, viewport, RECT{0, 302, 218, 320}, localized(frame, 36), white,
+        DT_RIGHT | DT_SINGLELINE, font);
 }
 
 void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     const auto& menu = frame.menu;
     SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, 0xFF2A1608u);
-    const auto* floor = find_sprite_blob(frame, "0.f", 3);
-    if (floor != nullptr && !floor->modules_by_palette.empty() &&
-        !floor->modules_by_palette[0].empty()) {
-        const auto& tile = floor->modules_by_palette[0][0];
-        for (int y = 0; y < kOriginalMenuHeight; y += tile.height) {
-            for (int x = 0; x < kOriginalMenuWidth; x += tile.width) {
-                surface.blit(tile, x, y);
-            }
+    draw_seal_backdrop(surface, frame);
+    const auto* map_icons = find_sprite_blob(frame, "ms.f", 0);
+    const auto* stipple = cached_composition(map_icons, 16, 0);
+    for (int y = 0; y < kOriginalMenuHeight; y += 24) {
+        for (int x = 0; x < kOriginalMenuWidth; x += 24) {
+            blit_anchored(surface, stipple, x, y);
         }
-        surface.blend_fill(0, 0, kOriginalMenuWidth, kOriginalMenuHeight, 0xFF180C04u, 150);
     }
 
-    surface.fill(0, 0, 240, 16, 0xFF000000u);
-    surface.fill(0, 15, 240, 1, 0xFFFFFFFFu);
-    surface.fill(10, 35, 220, 90, 0xFF41340Du);
-    surface.fill(10, 155, 220, 70, 0xFF41340Du);
-    surface.fill(10, 35, 220, 1, 0xFF9B8241u);
-    surface.fill(10, 224, 220, 1, 0xFF1C1005u);
+    const auto title = localized(frame, 63);
+    const int title_height = measure_game_text(hdc, frame, title, 240, 1,
+        DT_SINGLELINE, GameTextStyle::MenuMedium).cy;
+    surface.fill(0, 0, 240, title_height, 0xFF000000u);
+    surface.fill(0, title_height, 240, 1, 0xFFFFFFFFu);
+    const auto* border = find_sprite_blob(frame, "demoui.f", 0);
+    constexpr std::uint32_t panel_color = 0xFF4A3408u;
+    // method_344 adds 15 to the supplied y and 2 to the interior height.
+    draw_framed_panel(surface, border, 0, {0, 0}, 10, 50, 220, 92, panel_color);
+    draw_framed_panel(surface, border, 0, {0, 0}, 10, 170, 220, 72, panel_color);
 
     const auto selected = std::min<std::size_t>(menu.selected_item, 3);
-    const auto* selector = find_sprite_blob(frame, "ms.f", 0);
     blit_anchored(
         surface,
-        cached_composition(selector, 14, 0),
+        cached_composition(map_icons, 14, 0),
         20,
         60 + static_cast<int>(selected) * 20);
 
@@ -744,8 +773,7 @@ void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         surface.blit(modules[11], x, 175);
         x += modules[11].width;
         for (int segment = 0; segment < 8; ++segment) {
-            const bool filled = segment < 4 ||
-                segment < static_cast<int>(menu.shop_preview_max_health);
+            const bool filled = segment < static_cast<int>(menu.shop_preview_max_health);
             const auto module = filled ? 15u : 13u;
             surface.blit(modules[module], x, 175);
             x += modules[module].width;
@@ -754,38 +782,55 @@ void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     }
 
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
-    blit_anchored(surface, cached_composition(controls, 0, 0), 2, 303);
-    blit_anchored(surface, cached_composition(controls, 3, 0), 222, 303);
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
+
+    const auto prefix = localized(frame, 125);
+    const auto balance = std::to_wstring(menu.shop_balance);
+    const auto currency = localized(frame, 19);
+    const auto body_style = GameTextStyle::StorySmall;
+    const bool chinese = uses_chinese_font(frame);
+    int balance_left = 0;
+    int currency_left = 0;
+    if (chinese) {
+        const auto prefix_width = measure_game_text(hdc, frame, prefix, 240, 1, DT_SINGLELINE, body_style).cx;
+        const auto currency_width = measure_game_text(hdc, frame, currency, 240, 1, DT_SINGLELINE, body_style).cx;
+        constexpr int space = 4;
+        balance_left = (240 - prefix_width - currency_width - map_counter_width(balance) - 2 * space) / 2;
+        const int digits_left = balance_left + prefix_width + space;
+        draw_map_counter(surface, digits_left, 253, balance);
+        currency_left = digits_left + map_counter_width(balance) + space;
+    }
 
     const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    original_text(hdc, frame, viewport, RECT{0, 1, 240, 15}, localized(frame, 63),
-        RGB(255, 255, 255));
+    constexpr COLORREF white = RGB(255, 255, 255);
+    original_text(hdc, frame, viewport, RECT{0, -3, 240, title_height}, title, white,
+        DT_CENTER | DT_SINGLELINE, GameTextStyle::MenuMedium);
     for (std::size_t item = 0; item < 4; ++item) {
-        original_text(hdc, frame,
-            viewport,
-            RECT{53, 58 + static_cast<int>(item) * 20, 220, 76 + static_cast<int>(item) * 20},
-            localized(frame, 120 + item),
-            item == selected ? RGB(255, 238, 176) : RGB(255, 255, 255),
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        const int y = 54 + static_cast<int>(item) * 20;
+        original_text(hdc, frame, viewport, RECT{53, y, 228, y + 20},
+            localized(frame, 120 + item), white, DT_LEFT | DT_SINGLELINE, body_style);
     }
 
-    auto message = localized(frame, menu.shop_message_text);
-    if (menu.shop_message_text == 5) {
-        message += L"  [Enter]";
+    const auto message = localized(frame, menu.shop_message_text);
+    const auto price = menu.shop_price < 0 ? message :
+        localized(frame, 47) + L" " + std::to_wstring(menu.shop_price) + L"\n" + localized(frame, 27);
+    original_text(hdc, frame, viewport, RECT{10, 198, 230, 241}, price, white,
+        DT_CENTER | DT_WORDBREAK, body_style);
+    if (menu.shop_price >= 0) {
+        original_text(hdc, frame, viewport, RECT{20, 268, 220, 313}, message, white,
+            DT_CENTER | DT_WORDBREAK, body_style);
     }
-    const auto purchase_text = menu.shop_price >= 0
-        ? localized(frame, 47) + L" " + std::to_wstring(menu.shop_price) +
-            L" " + localized(frame, 27)
-        : message;
-    original_text(hdc, frame, viewport, RECT{16, 194, 224, 219}, purchase_text,
-        RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_WORDBREAK);
-    original_text(hdc, frame, viewport, RECT{16, 232, 224, 250}, message,
-        RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    original_text(hdc, frame, viewport, RECT{16, 254, 224, 272},
-        localized(frame, 125) + L" " + std::to_wstring(menu.shop_balance) +
-            L" " + localized(frame, 19),
-        RGB(255, 244, 201), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (chinese) {
+        original_text(hdc, frame, viewport, RECT{balance_left, 248, 240, 268},
+            prefix, white, DT_LEFT | DT_SINGLELINE, body_style);
+        original_text(hdc, frame, viewport, RECT{currency_left, 248, 240, 268},
+            currency, white, DT_LEFT | DT_SINGLELINE, body_style);
+    } else {
+        original_text(hdc, frame, viewport, RECT{0, 248, 240, 268},
+            prefix + L" " + balance + L" " + currency, white, DT_CENTER | DT_SINGLELINE, body_style);
+    }
 }
 
 void draw_global_notice(
@@ -795,21 +840,25 @@ void draw_global_notice(
     if (!frame.menu.shop_purchase_notice) {
         return;
     }
+    const auto message = localized(frame, 32);
+    constexpr auto style = GameTextStyle::StorySmall;
+    const auto measured = measure_game_text(hdc, frame, message, 220, 1, DT_WORDBREAK, style);
+    const int text_width = std::clamp(static_cast<int>(measured.cx), 1, 220);
+    const int text_height = std::max(1, static_cast<int>(measured.cy));
+    const int x = (240 - text_width) / 2;
+    const int y = (320 - text_height) / 2;
+    // method_353 centers the text bounds first, then method_344 translates its panel.
+    const int width = text_width + 12;
+    const int height = text_height + 8;
+    SoftwareSurface panel(width + 5, height + 5, 0xFF4A3408u);
+    draw_framed_panel(panel, find_sprite_blob(frame, "demoui.f", 0), 0,
+        {0, 0}, 2, 2, width, height, 0xFF4A3408u);
     const auto viewport = original_menu_viewport(client);
-    const RECT logical_box{30, 138, 210, 182};
-    const RECT physical_box{
-        viewport.left + logical_box.left * viewport.scale,
-        viewport.top + logical_box.top * viewport.scale,
-        viewport.left + logical_box.right * viewport.scale,
-        viewport.top + logical_box.bottom * viewport.scale};
-    fill_rect(hdc, physical_box, RGB(65, 52, 13));
-    stroke_rect(hdc, physical_box, RGB(155, 130, 65));
-    original_text(hdc, frame,
-        viewport,
-        RECT{36, 144, 204, 176},
-        localized(frame, 32),
-        RGB(255, 255, 255),
-        DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+    panel.draw(hdc, viewport.left + (x - 8) * viewport.scale,
+        viewport.top + (y + 10) * viewport.scale,
+        panel.width() * viewport.scale, panel.height() * viewport.scale);
+    original_text(hdc, frame, viewport, RECT{x, y + 14, x + text_width, y + 20 + text_height},
+        message, RGB(255, 255, 255), DT_LEFT | DT_WORDBREAK, style);
 }
 
 // MIDP drawRoundRect(2, top, 236, height, 8, 8) includes the last row and column.
@@ -1072,57 +1121,32 @@ void draw_level_preview(HDC hdc, const RECT& client, const dr::FrameState& frame
     }
 }
 
-struct HelpLine final {
-    std::size_t index;
-    std::wstring_view phone_keys;
-    std::wstring_view desktop_keys;
-};
-
-std::wstring help_text(const dr::FrameState& frame, const HelpLine& line) {
-    auto text = localized(frame, line.index);
-    if (line.phone_keys.empty()) {
-        return text;
-    }
-    const auto first = text.find(line.phone_keys.front());
-    if (first == std::wstring::npos) {
-        return text;
-    }
-    const auto last = text.find(line.phone_keys.back(), first);
-    if (last != std::wstring::npos) {
-        // Simplified Chinese prefixes physical phone number keys with "numeric key".
-        constexpr std::wstring_view numeric_key = L"\u6570\u5b57\u952e";
-        const auto start = std::wstring_view(text).substr(0, first).ends_with(numeric_key)
-            ? first - numeric_key.size() : first;
-        text.replace(start, last - start + 1, line.desktop_keys);
-    }
-    return text;
-}
-
 void draw_help_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    draw_brand(hdc, client, frame, localized(frame, 18));
-    RECT panel{8, 64, 232, 286};
-    fill_rect(hdc, panel, kPanelColor);
-    stroke_rect(hdc, panel, kPanelEdgeColor);
-    constexpr std::array help_lines{
-        HelpLine{29, L"", L""},
-        HelpLine{37, L"46", L"\u2190 / \u2192"},
-        HelpLine{38, L"28", L"\u2191 / \u2193"},
-        HelpLine{119, L"5", L"Space"},
-        HelpLine{118, L"5", L"Backspace"},
-        HelpLine{67, L"*", L"Backspace"},
+    SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, 0xFF000000u);
+    const auto* controls = find_sprite_blob(frame, "ui.f", 3);
+    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
+    const auto viewport = original_menu_viewport(client);
+    present_original_menu(hdc, client, surface, viewport);
+
+    // Original state 33 uses the small font at (120, 10); the MIDP wrapper
+    // subtracts 12 from y. Only the last two paragraphs use the 220px wrapper.
+    constexpr auto style = GameTextStyle::StorySmall;
+    int y = -2;
+    const auto block = [&](const std::wstring& value, int inset, UINT format) {
+        const int height = measure_game_text(hdc, frame, value, kOriginalMenuWidth - 2 * inset,
+            1, format, style).cy;
+        original_text(hdc, frame, viewport, RECT{inset, y, kOriginalMenuWidth - inset, y + height},
+            value, RGB(255, 255, 255), format, style);
+        y += height;
     };
-    constexpr int padding = 12;
-    constexpr UINT format = DT_LEFT | DT_WORDBREAK;
-    int y = panel.top + 12;
-    for (const auto& help_line : help_lines) {
-        const auto message = help_text(frame, help_line);
-        const int height = measure_game_text(hdc, frame, message,
-            panel.right - panel.left - 2 * padding, 1, format).cy;
-        const RECT line{panel.left + padding, y, panel.right - padding, y + height};
-        draw_game_text(hdc, frame, line, message, kTextColor, 1, format);
-        y += height + 8;
-    }
-    draw_footer(hdc, client, frame, localized(frame, 3) + L"  Esc / Enter");
+    const auto title = localized(frame, 18);
+    const int line_height = measure_game_text(hdc, frame, title, 240, 1, DT_SINGLELINE, style).cy;
+    block(title + L"\n\n" + localized(frame, 29) + L"\n" + localized(frame, 37) + L"\n" +
+        localized(frame, 38) + L"\n\n" + localized(frame, 119), 0, DT_CENTER);
+    y += line_height;
+    block(localized(frame, 118), 10, DT_CENTER | DT_WORDBREAK);
+    y += line_height;
+    block(localized(frame, 67), 10, DT_CENTER | DT_WORDBREAK);
 }
 
 std::size_t confirmation_prompt_index(dr::ConfirmationAction action) {
@@ -1469,6 +1493,11 @@ void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameStat
             draw_help_screen(target, rect, frame);
             break;
         case dr::ScreenState::Confirm:
+            if (frame.menu.return_screen == ScreenState::MainMenu &&
+                frame.menu.confirmation_action == ConfirmationAction::ExitGame) {
+                draw_main_menu(target, rect, frame);
+                break;
+            }
             if (frame.active_level) {
                 draw_game_screen(target, rect, frame);
             } else {
