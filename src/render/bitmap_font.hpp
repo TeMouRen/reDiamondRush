@@ -19,10 +19,10 @@ void set_debug_fallback_font(DebugFallbackFont font) noexcept;
 [[nodiscard]] bool debug_nokia_font_available() noexcept;
 [[nodiscard]] std::wstring_view debug_last_resolved_font_face() noexcept;
 struct DebugFontTuning {
-    int size = 12;
-    int weight = 700;
+    int size = 18;
+    int weight = 100;
     int offset_x = 0;
-    int offset_y = 0;
+    int offset_y = -2;
 };
 enum class DebugFontTuningField { Size, Weight, OffsetX, OffsetY };
 [[nodiscard]] DebugFontTuning debug_font_tuning() noexcept;

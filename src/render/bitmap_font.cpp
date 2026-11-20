@@ -21,7 +21,7 @@ constexpr wchar_t kSystemFallbackFont[] = L"Microsoft YaHei UI";
 constexpr wchar_t kNokiaSimplifiedChineseFont[] = L"Nokia Pure S40 HANS";
 bool private_cjk_font_registered = false;
 #ifdef _DEBUG
-DebugFallbackFont selected_debug_fallback_font = DebugFallbackFont::Automatic;
+DebugFallbackFont selected_debug_fallback_font = DebugFallbackFont::MicrosoftYaHeiUi;
 std::wstring last_resolved_debug_font_face;
 DebugFontTuning selected_debug_font_tuning;
 #endif
