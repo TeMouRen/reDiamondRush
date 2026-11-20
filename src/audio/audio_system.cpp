@@ -132,11 +132,14 @@ bool AudioSystem::play(SoundId sound, std::uint64_t now_ms) {
         const auto elapsed = now_ms >= current_started_at_ms_
             ? now_ms - current_started_at_ms_
             : current_started_at_ms_ - now_ms;
-        if (current_priority_ >= requested_priority &&
+        // Mine is requested every tick during two boss deaths. MIDP start() is
+        // idempotent until the sequence ends, not until our SF2 release tail ends.
+        const bool sequence_active = *current_sound_ != SoundId::Mine || backend_->is_sequence_playing();
+        if (sequence_active && current_priority_ >= requested_priority &&
             (current_priority_ != requested_priority || elapsed <= 50)) {
             return false;
         }
-        if (*current_sound_ == sound && is_reusable_short_effect(sound) &&
+        if (sequence_active && *current_sound_ == sound && is_reusable_short_effect(sound) &&
             backend_->is_playing()) {
             // The original reuses the running MIDI player for repeated short effects.
             current_started_at_ms_ = now_ms;

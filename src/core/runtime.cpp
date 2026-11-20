@@ -1254,6 +1254,22 @@ void Runtime::load_active_level() {
         return;
     }
     reset_story();
+    std::vector<SpriteAnimation> angkor_animations;
+    if (frame_.menu.world_index == 0 && *archive_level == 8) {
+        const auto pack = std::find_if(frame_.sprite_packs.begin(), frame_.sprite_packs.end(),
+            [](const SpritePack& candidate) { return candidate.file_name == "b0.f"; });
+        if (pack == frame_.sprite_packs.end() || pack->entries.empty() ||
+            !pack->entries.front().blob || pack->entries.front().blob->animations.size() < 9 ||
+            std::any_of(pack->entries.front().blob->animations.begin(),
+                pack->entries.front().blob->animations.begin() + 9,
+                [](const SpriteAnimation& animation) { return animation.frames.empty(); })) {
+            const std::string error = "Angkor Boss requires b0.f[0] animations 0-8; level was not loaded.";
+            if (std::find(asset_report_.errors.begin(), asset_report_.errors.end(), error) ==
+                asset_report_.errors.end()) asset_report_.errors.push_back(error);
+            return;
+        }
+        angkor_animations = pack->entries.front().blob->animations;
+    }
     std::vector<std::vector<std::uint8_t>> bavaria_animation_durations;
     std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets;
     std::vector<std::vector<std::uint8_t>> tibet_animation_durations;
@@ -1364,7 +1380,8 @@ void Runtime::load_active_level() {
         std::move(bavaria_animation_durations),
         std::move(bavaria_animation_y_offsets),
         std::move(tibet_animation_durations),
-        std::move(tibet_animation_y_offsets));
+        std::move(tibet_animation_y_offsets),
+        std::move(angkor_animations));
     gameplay_->reset_push_hold_counter();
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;

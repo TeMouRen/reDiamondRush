@@ -443,7 +443,6 @@ bool GameplaySession::step_monkey_at(
 
     if (enemy_hit_by_dynamic_hazard(x, y)) {
         remove_enemy_with_effect(source);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
     }
 
@@ -784,7 +783,6 @@ bool GameplaySession::strike_enemy(std::size_t tile) {
     if (level_.base_tiles[tile] == base) {
         object_activity_ticks_[tile] = kObjectActivityTicks;
     }
-    pending_events_.push_back(GameplayEvent::EnemyHurt);
     return true;
 }
 
@@ -843,7 +841,6 @@ bool GameplaySession::step_ice_wasp_at(
 
     if (enemy_hit_by_dynamic_hazard(x, y)) {
         remove_enemy_with_effect(tile);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
     }
 
@@ -1176,7 +1173,6 @@ bool GameplaySession::step_ice_projectile_at(
     case 45:
     case 46:
         remove_enemy_with_effect(target);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         break;
     default:
         break;
@@ -1232,7 +1228,6 @@ bool GameplaySession::step_sword_knights() {
             if (enemy_hit_by_dynamic_hazard(x, y) ||
                 enemy_hit_by_dynamic_hazard(x, static_cast<std::uint16_t>(y + 1))) {
                 remove_enemy_with_effect(bottom);
-                pending_events_.push_back(GameplayEvent::EnemyHurt);
                 changed = true;
             }
         }

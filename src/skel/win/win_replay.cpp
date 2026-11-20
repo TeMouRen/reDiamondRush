@@ -197,7 +197,26 @@ std::string status_line(const FrameState& frame, std::uint64_t tick, std::string
     out << ",\"text_lines\":" << dialogue.reveal_lines << ",\"text_total\":" << dialogue.total_lines
         << ",\"crossing\":" << menu.prologue_crossing_active
         << ",\"hero_hidden\":" << menu.prologue_player_hidden
-        << ",\"effects\":" << frame.gameplay_effects.size() << "}\n";
+        << ",\"effects\":" << frame.gameplay_effects.size();
+    const auto& boss = menu.angkor_boss;
+    if (menu.screen == ScreenState::Game && (boss.active || boss.defeated) && frame.active_level) {
+        out << ",\"boss_phase\":" << +boss.phase << ",\"boss_ticks\":" << boss.phase_ticks
+            << ",\"boss_hp\":" << +boss.health << ",\"boss_anim\":" << +boss.animation
+            << ",\"boss_frame\":" << +boss.animation_frame
+            << ",\"boss_x\":" << boss.anchor_x << ",\"boss_y\":" << boss.anchor_y
+            << ",\"rocks\":[";
+        const auto& level = *frame.active_level;
+        bool first = true;
+        for (std::size_t tile = 0; tile < level.base_tiles.size(); ++tile) {
+            if (level.base_tiles[tile] != 0) continue;
+            if (!first) out << ',';
+            first = false;
+            out << '[' << tile % level.width << ',' << tile / level.width << ','
+                << ((level.state_tiles[tile] & 0x38) >> 3) << ']';
+        }
+        out << ']';
+    }
+    out << "}\n";
     return out.str();
 }
 

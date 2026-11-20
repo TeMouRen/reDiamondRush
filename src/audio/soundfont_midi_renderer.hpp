@@ -13,6 +13,7 @@ namespace dr {
 struct PcmAudio {
     int sample_rate = 44100;
     int channels = 2;
+    std::uint64_t sequence_frames = 0;
     std::vector<std::int16_t> samples;
 };
 

@@ -25,6 +25,7 @@ public:
     bool set_midi_voice(MidiVoice voice) override;
     void stop() override;
     [[nodiscard]] bool is_playing() const override;
+    [[nodiscard]] bool is_sequence_playing() const override;
 
 private:
     [[nodiscard]] bool play_soundfont(std::span<const std::uint8_t> midi);

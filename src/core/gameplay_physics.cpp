@@ -133,6 +133,10 @@ bool GameplaySession::settle_world() {
     const auto max_y = static_cast<std::uint16_t>(
         std::min(static_cast<int>(level_.height) - 2, static_cast<int>(player_y_) + 8));
     const auto player_tile = index(player_x_, player_y_);
+    if (angkor_boss_.active && level_.base_tiles[player_tile] == 50 &&
+        player_motion_ticks_ < 12 && !angkor_boss_.attack_locked) {
+        static_cast<void>(apply_damage(1, opposite_direction(direction_code(player_motion_direction_))));
+    }
     const auto player_water_visual =
         level_.environment_tiles.size() == level_.tile_count()
         ? water_segment_state(level_.environment_tiles[player_tile], 0).visual_state
@@ -200,8 +204,7 @@ bool GameplaySession::settle_world() {
                  : 0);
         const auto player_pixel_x = static_cast<int>(player_x_) * 24 +
             direction_x[player_direction] * player_progress;
-        const auto player_pixel_y = static_cast<int>(player_y_) * 24 +
-            direction_y[player_direction] * player_progress;
+        const auto player_pixel_y = player_collision_pixel_y();
         return std::abs(static_cast<int>(object_pixel_x - player_pixel_x)) < 24 &&
             std::abs(static_cast<int>(object_pixel_y - player_pixel_y)) < 24;
     };
@@ -262,10 +265,9 @@ bool GameplaySession::settle_world() {
                             changed = step_base47_followup_at(x, y) || changed;
                         }
                     };
-                if (falling_state == -1) {
-                    // A populated target-JAR cell always has a state word;
-                    // -1 is only the empty-cell sentinel used by synthetic
-                    // and partially normalized archive data.
+                if (falling_state == -1 && !is_angkor_rock_chute(x, y)) {
+                    // Outside the Angkor chutes -1 denotes uninitialized
+                    // archive data. In a chute it encodes stone angle 7.
                     falling_state = 0;
                 }
                 const auto encoded_fall_chain = static_cast<std::uint8_t>(
@@ -911,14 +913,12 @@ bool GameplaySession::crush_falling_target(std::size_t tile) {
             y,
             0,
             kEnemyDeathEffectSteps);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
     }
     case 11:
     case 45:
     case 46:
         remove_enemy_with_effect(tile);
-        pending_events_.push_back(GameplayEvent::EnemyHurt);
         return true;
     case 10:
         if (level_.state_tiles[tile] <= 0) {
@@ -987,6 +987,8 @@ void GameplaySession::move_object(
     }
     const auto moved_base = level_.base_tiles[source];
     auto moved_state = level_.state_tiles[source];
+    const bool chute_drop = moved_base == 0 && phase == ObjectMotionPhase::FallDown &&
+        is_angkor_rock_chute(source_x, source_y);
     std::int8_t rotation_steps = 0;
     const auto is_rock_transfer = moved_base == 0 || moved_base == 1 ||
         moved_base == 8 || moved_base == 9 || moved_base == 47;
@@ -1040,10 +1042,18 @@ void GameplaySession::move_object(
             // method_351 stores the completed-fall count in bits 17..21;
             // base-8 shattering and later support decisions read that raw
             // field rather than a separate C++ counter.
-            const auto encoded_fall_chain = std::min(
-                31, static_cast<int>(fall_chain));
-            moved_state = (moved_state & ~0x3e0000) |
-                (encoded_fall_chain << 17);
+            if (chute_drop) {
+                // method_351 adds to the whole Java int. For the first
+                // refill -1 + 0x20000 wraps and preserves the low angle bits.
+                const auto packed = static_cast<std::uint32_t>(level_.state_tiles[source]) + 0x20000u;
+                moved_state = static_cast<std::int32_t>((packed & ~7u) | 0x80000003u);
+                fall_chain = static_cast<std::uint8_t>((packed >> 17) & 31u);
+            } else {
+                const auto encoded_fall_chain = std::min(
+                    31, static_cast<int>(fall_chain));
+                moved_state = (moved_state & ~0x3e0000) |
+                    (encoded_fall_chain << 17);
+            }
         }
     }
     level_.base_tiles[destination] = moved_base;
@@ -1052,7 +1062,7 @@ void GameplaySession::move_object(
         ObjectMotionState{phase, progress, fall_chain, rotation_steps};
     object_activity_ticks_[destination] = kObjectActivityTicks;
     level_.base_tiles[source] = kEmpty;
-    level_.state_tiles[source] = -1;
+    level_.state_tiles[source] = chute_drop ? moved_state : -1;
     object_motions_[source] = {};
     object_activity_ticks_[source] = 0;
     // method_351() calls method_345(source), then writes one extra cell at

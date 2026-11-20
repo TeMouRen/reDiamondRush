@@ -48,6 +48,7 @@ public:
     virtual bool set_midi_voice(MidiVoice voice) = 0;
     virtual void stop() = 0;
     [[nodiscard]] virtual bool is_playing() const = 0;
+    [[nodiscard]] virtual bool is_sequence_playing() const { return is_playing(); }
 };
 
 class AudioSystem final {

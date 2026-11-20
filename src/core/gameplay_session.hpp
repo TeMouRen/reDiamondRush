@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/gameplay_events.hpp"
+#include "core/sprite_decoder.hpp"
 #include "core/world_archive.hpp"
 #include "core/water_state.hpp"
 
@@ -161,6 +162,9 @@ struct AngkorBossState final {
     std::uint8_t lane = 0;
     std::uint8_t animation = 0;
     std::uint16_t animation_tick = 0;
+    std::uint16_t animation_frame = 0;
+    std::uint8_t animation_time = 0;
+    std::int16_t marker_y = -1;
     // cGame.field_132 drives the phase-10/11 attack animation separately
     // from field_181.
     std::uint8_t attack_ticks = 0;
@@ -303,7 +307,8 @@ public:
         std::vector<std::vector<std::uint8_t>> bavaria_animation_durations = {},
         std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets = {},
         std::vector<std::vector<std::uint8_t>> tibet_animation_durations = {},
-        std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets = {});
+        std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets = {},
+        std::vector<SpriteAnimation> angkor_animations = {});
 
     [[nodiscard]] MoveResult move(MoveDirection direction);
     [[nodiscard]] bool activate(MoveDirection direction = MoveDirection::Right);
@@ -465,6 +470,7 @@ private:
     [[nodiscard]] bool is_angkor_level5() const noexcept;
     [[nodiscard]] bool step_angkor_level5();
     [[nodiscard]] bool is_angkor_boss() const noexcept;
+    [[nodiscard]] bool is_angkor_rock_chute(int x, int y) const noexcept;
     [[nodiscard]] bool step_angkor_boss();
     [[nodiscard]] bool is_bavaria_boss() const noexcept;
     void reset_bavaria_boss();
@@ -472,6 +478,8 @@ private:
     [[nodiscard]] bool is_tibet_boss() const noexcept;
     [[nodiscard]] bool step_tibet_boss();
     [[nodiscard]] bool boss_hits_player() const noexcept;
+    [[nodiscard]] int player_collision_pixel_y() const noexcept;
+    [[nodiscard]] int angkor_head_top() const noexcept;
     void trigger_angkor_level5_line(std::size_t tile);
     void clear_connected_trigger_group(
         std::size_t tile,
@@ -754,6 +762,7 @@ private:
     std::uint8_t checkpoint_angkor_level5_stage_ = 0;
     std::uint16_t checkpoint_angkor_level5_fire_line_ = 816;
     AngkorBossState angkor_boss_;
+    std::vector<SpriteAnimation> angkor_animations_;
     AngkorBossState checkpoint_angkor_boss_;
     BavariaBossState bavaria_boss_;
     TibetBossState tibet_boss_;

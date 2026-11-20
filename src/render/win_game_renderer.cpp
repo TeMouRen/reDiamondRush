@@ -723,9 +723,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 frame.menu.angkor_boss.animation);
             const auto& animation = angkor_boss->animations[animation_index];
             if (!animation.frames.empty()) {
-                const auto frame_index = source_timed_animation_frame(
-                    animation,
-                    frame.menu.angkor_boss.animation_tick);
+                const auto frame_index = frame.menu.angkor_boss.animation_frame;
                 const auto anchor_x = static_cast<int>(
                     frame.menu.angkor_boss.anchor_x) - camera_pixel_x;
                 const auto anchor_y = static_cast<int>(
@@ -2155,61 +2153,6 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
         draw_gameplay_effects(*raised_reward_scene, true);
     }
 
-    // cGame's boss counter is field_182. Keep the original compact bar shape:
-    // two-pixel border, twelve-pixel segments, and one segment per remaining
-    // hit. It belongs to the gameplay surface, not the player HUD panel.
-    if (frame.menu.angkor_boss.active &&
-        frame.menu.angkor_boss.health > 0) {
-        const auto boss_health = std::min<std::uint8_t>(
-            frame.menu.angkor_boss.health,
-            3);
-        const auto boss_bar_width = static_cast<int>(boss_health) * 14 + 2;
-        const auto boss_bar_left = (board_width - boss_bar_width) / 2;
-        surface.fill(
-            boss_bar_left,
-            5,
-            boss_bar_width,
-            12,
-            0xFF000000u);
-        for (std::uint8_t segment = 0; segment < boss_health; ++segment) {
-            surface.fill(
-                boss_bar_left + 2 + static_cast<int>(segment) * 14,
-                7,
-                12,
-                8,
-                0xFF3BB78Fu);
-        }
-    }
-
-    const auto& tibet = frame.menu.tibet_boss;
-    if (tibet.active && tibet.phase != -1 && tibet.phase != 15 &&
-        tibet.health > 0) {
-        const auto boss_health = std::min<std::uint8_t>(tibet.health, 5);
-        constexpr int boss_bar_width = 5 * 14 + 2;
-        const auto boss_bar_left = (board_width - boss_bar_width) / 2;
-        surface.fill(boss_bar_left, 5, boss_bar_width, 12, 0xFF000000u);
-        for (std::uint8_t segment = 0; segment < boss_health; ++segment) {
-            surface.fill(
-                boss_bar_left + 2 + static_cast<int>(segment) * 14,
-                7,
-                12,
-                8,
-                0xFF3BB78Fu);
-        }
-    }
-
-    const auto& bavaria = frame.menu.bavaria_boss;
-    if (bavaria.active && bavaria.health > 0 && bavaria.phase != -1 &&
-        bavaria.phase != 15 && bavaria.phase != 13 && bavaria.phase != 12) {
-        // method_185(..., 4) keeps the bar's capacity fixed as health falls.
-        constexpr int boss_bar_width = 4 * 14 + 2;
-        const int boss_bar_left = (board_width - boss_bar_width) / 2;
-        surface.fill(boss_bar_left, 5, boss_bar_width, 12, 0xFF000000u);
-        for (int segment = 0; segment < std::min<int>(bavaria.health, 4); ++segment) {
-            surface.fill(boss_bar_left + 2 + segment * 14, 7, 12, 8, 0xFF3BB78Fu);
-        }
-    }
-
     if (frame.menu.story_prologue && frame.menu.prologue_crossing_active &&
         !frame.story.active) {
         blit_anchored(surface,
@@ -2234,6 +2177,30 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
             240 - x, 50, GameTextStyle::MenuMedium);
     } else if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
         paint_board_notice(hdc, canvas, frame, view->board, localized(frame, 13), 120, -1);
+    }
+    // method_153/184 draw boss health over level notices, before the story
+    // and player HUD, and skip the raised chest reward scene entirely.
+    if (!raised_reward_scene) {
+        const auto draw_boss_bar = [&](int capacity, int health) {
+            if (health <= 0) return;
+            const int width = capacity * 14 + 2;
+            const int x = left + (board_width - width) / 2;
+            canvas.fill(x, top + 5, width, 12, 0xFF000000u);
+            for (int i = 0; i < std::min(capacity, health); ++i) {
+                canvas.fill(x + 2 + i * 14, top + 7, 12, 8, 0xFF3BB78Fu);
+            }
+        };
+        const auto& angkor = frame.menu.angkor_boss;
+        const auto& bavaria = frame.menu.bavaria_boss;
+        const auto& tibet = frame.menu.tibet_boss;
+        if (angkor.active && angkor.phase != 0 && angkor.phase != 7 && angkor.phase != 8) {
+            draw_boss_bar(3, angkor.health);
+        } else if (bavaria.active && bavaria.phase != -1 && bavaria.phase != 15 &&
+                   bavaria.phase != 13 && bavaria.phase != 12) {
+            draw_boss_bar(4, bavaria.health);
+        } else if (tibet.active && tibet.phase != -1 && tibet.phase != 15) {
+            draw_boss_bar(5, tibet.health);
+        }
     }
     if ((raised_reward_scene || !frame.story.has_black_bars()) &&
         gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&

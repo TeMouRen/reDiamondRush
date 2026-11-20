@@ -301,7 +301,6 @@ bool GameplaySession::step_retractable_spikes() {
             if (tip != tile && target != kEmpty && target != 28 && target != 32) {
                 if (is_contact_enemy(target)) {
                     remove_enemy_with_effect(tip);
-                    pending_events_.push_back(GameplayEvent::EnemyHurt);
                 } else {
                     level_.base_tiles[tip] = kEmpty;
                     level_.state_tiles[tip] = -1;
@@ -999,7 +998,6 @@ bool GameplaySession::step_falling_icicles() {
                         case 46:
                         case 49:
                             remove_enemy_with_effect(below);
-                            pending_events_.push_back(GameplayEvent::EnemyHurt);
                             break;
                         case 21:
                             shatter = false;

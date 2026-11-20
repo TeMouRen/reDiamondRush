@@ -24,6 +24,10 @@ bool GameplaySession::is_angkor_boss() const noexcept {
     return level_.world_index == 0 && level_.archive_level_index == 8;
 }
 
+bool GameplaySession::is_angkor_rock_chute(int x, int y) const noexcept {
+    return angkor_boss_.active && y == 2 && (x == 12 || x == 15);
+}
+
 bool GameplaySession::is_bavaria_boss() const noexcept {
     return level_.world_index == 1 && level_.archive_level_index == 9;
 }
@@ -384,15 +388,23 @@ void GameplaySession::finish_boss_death_effect_frame() {
     }
 }
 
+int GameplaySession::angkor_head_top() const noexcept {
+    const auto& boss = angkor_boss_;
+    const int offset = boss.animation < angkor_animations_.size() &&
+        boss.animation_frame < angkor_animations_[boss.animation].frames.size()
+        ? angkor_animations_[boss.animation].frames[boss.animation_frame].y : 0;
+    return boss.anchor_y - 40 - offset;
+}
+
 bool GameplaySession::boss_hits_player() const noexcept {
     if (!angkor_boss_.active || angkor_boss_.defeated ||
         !angkor_boss_.attack_active || angkor_boss_.attack_locked) {
         return false;
     }
     const auto boss_x = static_cast<int>(angkor_boss_.anchor_x / kTileSize);
-    const auto player_y_pixels = static_cast<int>(player_y_) * kTileSize;
-    const auto boss_top = angkor_boss_.anchor_y - 40;
-    const auto boss_bottom = angkor_boss_.anchor_y + 256;
+    const auto player_y_pixels = player_collision_pixel_y();
+    const auto boss_top = angkor_head_top();
+    const auto boss_bottom = boss_top + 296;
     return static_cast<int>(player_x_) >= boss_x &&
         static_cast<int>(player_x_) <= boss_x + 1 &&
         player_y_pixels > boss_top && player_y_pixels < boss_bottom;
@@ -406,7 +418,6 @@ bool GameplaySession::step_angkor_boss() {
 
     auto& boss = angkor_boss_;
     ++boss.phase_ticks;
-    ++boss.animation_tick;
     if (boss.auxiliary_active) {
         ++boss.auxiliary_animation_tick;
     }
@@ -428,7 +439,6 @@ bool GameplaySession::step_angkor_boss() {
             static_cast<std::uint16_t>(2));
         if (level_.base_tiles[tile] == kEmpty) {
             level_.base_tiles[tile] = 31;
-            level_.state_tiles[tile] = -1;
             object_motions_[tile] = {};
             object_activity_ticks_[tile] = 0;
         }
@@ -449,9 +459,10 @@ bool GameplaySession::step_angkor_boss() {
                 }
                 // This is cGame.method_273()/method_235(): the boss clears
                 // the two-cell shaft and emits the normal break feedback.
-                level_.base_tiles[tile] = kEmpty;
-                level_.state_tiles[tile] = -1;
-                object_motions_[tile] = {};
+                level_.trigger_tiles[tile] = -1;
+                remove_enemy_with_effect(tile);
+                wake_object_physics_near(static_cast<std::uint16_t>(x),
+                    static_cast<std::uint16_t>(y));
                 object_activity_ticks_[tile] = kObjectActivityWakeTicks;
                 pending_events_.push_back(GameplayEvent::Break);
                 changed = true;
@@ -460,30 +471,16 @@ bool GameplaySession::step_angkor_boss() {
         return changed;
     };
 
-    const auto set_boss_marker = [this](int x, int y, std::uint8_t base) {
-        if (!in_bounds(x, y)) {
-            return;
+    const auto set_marker = [this, &boss, lane_x](int row) {
+        const auto y = row < 0 ? boss.marker_y : row;
+        for (int x = lane_x; x <= lane_x + 1; ++x) {
+            if (in_bounds(x, y)) {
+                const auto tile = index(static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
+                level_.base_tiles[tile] = row < 0 ? kEmpty : 50;
+                object_motions_[tile] = {};
+            }
         }
-        const auto tile = index(
-            static_cast<std::uint16_t>(x),
-            static_cast<std::uint16_t>(y));
-        level_.base_tiles[tile] = base;
-        level_.state_tiles[tile] = -1;
-        object_motions_[tile] = {};
-        object_activity_ticks_[tile] = 0;
-    };
-
-    const auto clear_boss_marker = [this](int x, int y) {
-        if (!in_bounds(x, y)) {
-            return;
-        }
-        const auto tile = index(
-            static_cast<std::uint16_t>(x),
-            static_cast<std::uint16_t>(y));
-        level_.base_tiles[tile] = kEmpty;
-        level_.state_tiles[tile] = -1;
-        object_motions_[tile] = {};
-        object_activity_ticks_[tile] = 0;
+        boss.marker_y = static_cast<std::int16_t>(row);
     };
 
     const auto spawn_boss_rocks = [this] {
@@ -504,7 +501,8 @@ bool GameplaySession::step_angkor_boss() {
                 static_cast<std::uint16_t>(x),
                 static_cast<std::uint16_t>(2));
             level_.base_tiles[source] = 0;
-            level_.state_tiles[source] = -1;
+            // method_280 changes only the base: the new rock inherits the
+            // packed state (including stone angle) from its chute.
             object_motions_[source] = {};
             object_activity_ticks_[source] = kObjectActivityWakeTicks;
             wake_object_physics_near(
@@ -513,10 +511,8 @@ bool GameplaySession::step_angkor_boss() {
         }
     };
 
-    auto set_animation = [&boss](std::uint8_t animation) {
-        boss.animation = animation;
-        boss.animation_tick = 0;
-    };
+    int next_animation = -1;
+    auto set_animation = [&](std::uint8_t animation) { next_animation = animation; };
 
     bool changed = false;
     switch (boss.phase) {
@@ -541,7 +537,7 @@ bool GameplaySession::step_angkor_boss() {
             boss.phase_ticks = 0;
         } else if (boss.phase_ticks > 20) {
             changed = clear_boss_objects(7, 8) || changed;
-            set_boss_marker(lane_x, 8, 50);
+            set_marker(8);
         }
         break;
     case 2:
@@ -552,8 +548,7 @@ bool GameplaySession::step_angkor_boss() {
                 --boss.health;
                 boss.damage_phase = 2;
                 boss.phase = 3;
-                boss.phase_ticks = 0;
-                clear_boss_marker(lane_x, 8);
+                set_marker(-1);
                 set_animation(3);
                 pending_events_.push_back(GameplayEvent::EnemyHurt);
             }
@@ -563,7 +558,7 @@ bool GameplaySession::step_angkor_boss() {
             if (boss.phase_ticks > 30) {
                 boss.phase = 4;
                 boss.phase_ticks = 0;
-                clear_boss_marker(lane_x, 8);
+                set_marker(-1);
                 set_animation(0);
             }
         }
@@ -585,42 +580,36 @@ bool GameplaySession::step_angkor_boss() {
         break;
     case 4:
         boss.attack_active = true;
-        changed = clear_boss_objects(
-            std::clamp(static_cast<int>((boss.anchor_y - 40) / kTileSize), 0, 10),
-            10) || changed;
-        if (boss_hits_player()) {
-            static_cast<void>(apply_damage(
-                1,
-                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
-        }
         if (boss.phase_ticks >= (boss.health <= 1 ? 5 : 10)) {
             boss.phase = 5;
             boss.phase_ticks = 0;
             set_animation(4);
+        } else if (boss.phase_ticks > (boss.health <= 1 ? 2 : 5) && boss.animation != 1) {
+            set_animation(1);
         }
-        break;
-    case 5:
-        boss.attack_active = true;
+        changed = clear_boss_objects(angkor_head_top() / kTileSize, 10) || changed;
         if (boss_hits_player()) {
             static_cast<void>(apply_damage(
                 1,
                 player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
         }
-        // b0.f animation 4 is the 256-pixel vertical strike. In the source,
-        // method_278() changes phase as soon as method_275() reaches the
-        // player's vertical band; its first frame already spans that band.
-        if (boss.phase_ticks >= 1) {
+        break;
+    case 5:
+        boss.attack_active = true;
+        if (angkor_head_top() <= 112) {
             spawn_boss_rocks();
-            set_boss_marker(lane_x, 4, 50);
-            boss.attack_locked = false;
             boss.phase = 10;
-            boss.attack_ticks = 0;
-            boss.damage_phase = 10;
-            set_animation(8);
+            set_marker(4);
+        }
+        changed = clear_boss_objects(angkor_head_top() / kTileSize, 10) || changed;
+        if (boss_hits_player()) {
+            static_cast<void>(apply_damage(
+                1,
+                player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
         }
         break;
     case 7:
-        clear_boss_marker(lane_x, 4);
+        set_marker(-1);
         // method_184() draws gen0.f[3] animation 1 independently of the
         // b0.f Boss animation. method_278() plays Mine at ticks 1 and 17.
         if ((boss.phase_ticks & 111) == 1) {
@@ -656,10 +645,7 @@ bool GameplaySession::step_angkor_boss() {
                 1,
                 player_x_ == static_cast<std::uint16_t>(lane_x) ? 4 : 2));
         }
-        // method_278() tests method_275() against the bottom of the arena;
-        // with b0.f's 256-pixel strike frames this is reached at the first
-        // few negative field_181 values, not after a positive timer.
-        if (boss.phase_ticks <= -5) {
+        if (angkor_head_top() >= 280) {
             boss.phase = 6;
             boss.phase_ticks = 0;
             const auto relative_x = static_cast<int>(player_x_) - 10;
@@ -688,6 +674,7 @@ bool GameplaySession::step_angkor_boss() {
         }
         if (boss.attack_ticks >= 50) {
             boss.phase = 11;
+            set_marker(-1);
             boss.attack_ticks = 0;
             boss.auxiliary_active = true;
             boss.auxiliary_animation = 2;
@@ -698,8 +685,7 @@ bool GameplaySession::step_angkor_boss() {
     case 11:
         --boss.phase_ticks;
         ++boss.attack_ticks;
-        boss.attack_active = true;
-        if (!boss.attack_locked && player_y_ == 4 &&
+        if (boss.attack_ticks < 12 && !boss.attack_locked && player_y_ == 4 &&
             static_cast<int>(player_x_) >= lane_x - 3 &&
             static_cast<int>(player_x_) <= lane_x + 4) {
             static_cast<void>(apply_damage(
@@ -708,8 +694,8 @@ bool GameplaySession::step_angkor_boss() {
             boss.attack_locked = true;
         }
         if (boss.attack_ticks >= 12) {
-            clear_boss_marker(lane_x, 4);
             boss.phase = 9;
+            set_animation(4);
             boss.attack_ticks = 0;
             boss.attack_locked = false;
             boss.auxiliary_active = false;
@@ -721,6 +707,26 @@ bool GameplaySession::step_angkor_boss() {
         break;
     }
 
+    if (next_animation >= 0) {
+        if (boss.animation != next_animation) {
+            boss.animation = static_cast<std::uint8_t>(next_animation);
+            boss.animation_tick = 0;
+            boss.animation_time = 0;
+            boss.animation_frame = 0;
+        }
+    } else if (boss.animation < angkor_animations_.size()) {
+        const auto& frames = angkor_animations_[boss.animation].frames;
+        if (boss.animation_frame < frames.size()) {
+            const auto duration = frames[boss.animation_frame].duration;
+            if (duration != 0) {
+                ++boss.animation_tick;
+                if (++boss.animation_time >= duration) {
+                    boss.animation_time = 0;
+                    boss.animation_frame = static_cast<std::uint16_t>((boss.animation_frame + 1) % frames.size());
+                }
+            }
+        }
+    }
     // method_186's b0.f anchor. These values deliberately use the original
     // 24-pixel arena coordinates rather than a renderer-only approximation.
     switch (boss.phase) {
@@ -735,9 +741,12 @@ bool GameplaySession::step_angkor_boss() {
     case 4:
         boss.anchor_y = 256 - 40 + (boss.phase_ticks * 2 << 1);
         break;
-    case 5:
+    case 5: {
+        const int previous_y = boss.anchor_y;
         boss.anchor_y = 256 - 15;
+        if (angkor_head_top() / kTileSize == 3) boss.anchor_y = previous_y;
         break;
+    }
     case 9:
     case 10:
     case 11:

@@ -162,6 +162,7 @@ std::optional<PcmAudio> SoundFontMidiRenderer::render(
         }
         apply_message(synth, *message);
     }
+    audio.sequence_frames = current_frame;
     render_frames(
         synth,
         audio,

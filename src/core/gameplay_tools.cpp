@@ -762,16 +762,17 @@ bool GameplaySession::strike_tool_target() {
             hit = moving_object_overlaps_tile(
                 target_x, target_y, candidate_x, candidate_y);
         }
-        if (!hit || (candidate_x == player_x_ && candidate_y == player_y_)) {
+        if (!hit) {
             continue;
         }
-        if (ice_hammer) {
-            if (enemy) {
-                pending_events_.push_back(GameplayEvent::EnemyHurt);
-            }
+        // cGame.method_230 plays the contact sound before checking whether
+        // the target can freeze, take damage, or share the hero's tile.
+        if (enemy) {
+            pending_events_.push_back(GameplayEvent::EnemyHurt);
+        }
+        if (ice_hammer && (candidate_x != player_x_ || candidate_y != player_y_)) {
             changed = freeze_object(candidate) || changed;
         } else if (enemy && (candidate_base == 46 || candidate_base == 49)) {
-            pending_events_.push_back(GameplayEvent::EnemyHurt);
             changed = true;
         } else if (enemy) {
             changed = strike_enemy(candidate) || changed;

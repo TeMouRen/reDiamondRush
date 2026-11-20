@@ -25,7 +25,8 @@ GameplaySession::GameplaySession(
     std::vector<std::vector<std::uint8_t>> bavaria_animation_durations,
     std::vector<std::vector<std::int16_t>> bavaria_animation_y_offsets,
     std::vector<std::vector<std::uint8_t>> tibet_animation_durations,
-    std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets)
+    std::vector<std::vector<std::int16_t>> tibet_animation_y_offsets,
+    std::vector<SpriteAnimation> angkor_animations)
     : level_(std::move(level)),
       max_health_(std::max<std::uint8_t>(1, max_health)),
       tool_state_(tool_state),
@@ -37,6 +38,7 @@ GameplaySession::GameplaySession(
     bavaria_animation_y_offsets_ = std::move(bavaria_animation_y_offsets);
     tibet_animation_durations_ = std::move(tibet_animation_durations);
     tibet_animation_y_offsets_ = std::move(tibet_animation_y_offsets);
+    angkor_animations_ = std::move(angkor_animations);
     if (level_.environment_tiles.size() != level_.tile_count()) {
         level_.environment_tiles.assign(level_.tile_count(), 0);
     }
@@ -369,6 +371,14 @@ std::uint8_t GameplaySession::crush_ticks() const noexcept {
 
 std::uint8_t GameplaySession::player_motion_ticks() const noexcept {
     return player_motion_ticks_;
+}
+
+int GameplaySession::player_collision_pixel_y() const noexcept {
+    const int y = static_cast<int>(player_y_) * kTileSize;
+    if (player_turning_) return y;
+    if (player_motion_direction_ == MoveDirection::Up) return y + player_motion_ticks_;
+    if (player_motion_direction_ == MoveDirection::Down) return y - player_motion_ticks_;
+    return y;
 }
 
 bool GameplaySession::player_turning() const noexcept {

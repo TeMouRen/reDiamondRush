@@ -171,6 +171,24 @@ void WinMidiBackend::stop() {
     }
 }
 
+bool WinMidiBackend::is_sequence_playing() const {
+    if (!wave_out_ || !playing_pcm_ || (wave_header_.dwFlags & WHDR_DONE) != 0) {
+        return is_playing();
+    }
+    MMTIME pos{};
+    pos.wType = TIME_SAMPLES;
+    if (waveOutGetPosition(wave_out_, &pos, sizeof(pos)) != MMSYSERR_NOERROR) {
+        return true;
+    }
+    const auto end = playing_pcm_->sequence_frames;
+    switch (pos.wType) {
+    case TIME_SAMPLES: return pos.u.sample < end;
+    case TIME_BYTES: return pos.u.cb < end * playing_pcm_->channels * sizeof(std::int16_t);
+    case TIME_MS: return static_cast<std::uint64_t>(pos.u.ms) * playing_pcm_->sample_rate < end * 1000;
+    default: return true;
+    }
+}
+
 bool WinMidiBackend::is_playing() const {
     if (wave_out_ != nullptr) {
         return (wave_header_.dwFlags & WHDR_DONE) == 0;

@@ -340,6 +340,13 @@ bool GameplaySession::try_push(int x, int y, int dx, int dy) {
     if (player_motion_ticks_ > 0) {
         return false;
     }
+    // The snake occupies both shaft columns from the current head frame down.
+    if (angkor_boss_.active && dx != 0 &&
+        (x + dx == angkor_boss_.anchor_x / kTileSize ||
+         x + dx == angkor_boss_.anchor_x / kTileSize + 1) &&
+        y >= angkor_head_top() / kTileSize) {
+        return false;
+    }
     // Java aBoolean() decrements aXInt for every contact with player-layer
     // 0/8/9/47. Ordinary play resets it to 6 on an idle no-direction frame,
     // so six attempts only brace against the object and the seventh can push.
