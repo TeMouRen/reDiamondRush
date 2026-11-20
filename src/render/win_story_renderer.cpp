@@ -61,7 +61,8 @@ DialogueMeasure dialogue_measure(HDC hdc, const FrameState& frame) {
     }
     const int max_width = frame.story.dialogue.hint ? 220 : 222;
     measure.content_height = std::max(12L, measure_game_text(
-        hdc, frame, measure.text, max_width, 1, DT_WORDBREAK).cy);
+        hdc, frame, measure.text, max_width, 1, DT_WORDBREAK,
+        frame.story.dialogue.hint ? GameTextStyle::Hint : GameTextStyle::Normal).cy);
     return measure;
 }
 
@@ -179,10 +180,10 @@ void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& fra
         if (story.dialogue.hint) {
             story_box(surface, ui, 1, canvas, 6, 197, 226, box_height);
             const auto hint = localized(frame, 30);
-            const int label_width = std::max(1L, measure_game_text(
-                hdc, frame, hint, 200, 1, DT_SINGLELINE).cx) + 10;
-            const int label_height = std::max(12L, measure_game_text(
-                hdc, frame, hint, 200, 1, DT_SINGLELINE).cy) + 4;
+            const auto size = measure_game_text(
+                hdc, frame, hint, 200, 1, DT_SINGLELINE);
+            const int label_width = std::max(1L, size.cx) + 10;
+            const int label_height = std::max(12L, size.cy) + 4;
             story_box(surface, ui, 1, canvas, 16, 192 - label_height,
                 label_width, label_height);
         } else {
@@ -238,12 +239,17 @@ void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport) {
         draw_game_text(hdc, frame,
             RECT{text_x, text_y, text_x + (story.dialogue.hint ? 220 : 222),
                 std::min(canvas.y + 320, text_y + measure.content_height + 3)},
-            measure.text, RGB(255, 255, 255), 1, DT_LEFT | DT_WORDBREAK);
+            measure.text, RGB(255, 255, 255), 1, DT_LEFT | DT_WORDBREAK,
+            story.dialogue.hint ? GameTextStyle::Hint : GameTextStyle::Normal);
         if (story.dialogue.hint) {
+            const auto label = localized(frame, 30);
+            const int label_height = std::max(12L, measure_game_text(
+                hdc, frame, label, 200, 1, DT_SINGLELINE).cy) + 4;
+            const int label_top = 192 - label_height;
             draw_game_text(hdc, frame,
-                RECT{canvas.x + 19, canvas.y + 188, canvas.x + 210, canvas.y + 208},
-                localized(frame, 30), RGB(255, 255, 255),
-                1, DT_LEFT | DT_SINGLELINE);
+                RECT{canvas.x + 19, canvas.y + label_top + label_height - 7,
+                    canvas.x + 210, canvas.y + label_top + label_height + 12},
+                label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE);
         }
     }
     if (story.skip_label) {

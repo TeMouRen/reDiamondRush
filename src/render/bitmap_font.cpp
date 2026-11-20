@@ -52,13 +52,14 @@ struct FontLayout {
 
 class FallbackFont final {
 public:
-    FallbackFont(HDC hdc, int height, bool use_nokia_font)
+    FallbackFont(HDC hdc, int height, bool use_nokia_font, bool small_hint)
         : hdc_(hdc), line_height_(std::max(1, height)), use_nokia_font_(use_nokia_font) {
         // Rasterize system-font text at the game's logical pixel size.
-        int requested_height = height;
+        int requested_height = small_hint ? 16 : height;
         int requested_weight = FW_BOLD;
 #ifdef _DEBUG
-        requested_height = selected_debug_font_tuning.size;
+        requested_height = small_hint ? std::max(1, selected_debug_font_tuning.size - 2)
+                                      : selected_debug_font_tuning.size;
         requested_weight = selected_debug_font_tuning.weight;
 #endif
         requested_height_ = requested_height;
@@ -80,6 +81,9 @@ public:
                 line_height_ = std::max(1, static_cast<int>(metrics.tmHeight));
             }
         }
+        // The X3 hint uses 16-pixel CJK cells on a compact MIDP line grid.
+        // GDI's larger character cell is still needed to rasterize the full glyph.
+        line_advance_ = small_hint ? requested_height + 1 : line_height_;
     }
     ~FallbackFont() {
         if (previous_ != nullptr) {
@@ -94,12 +98,14 @@ public:
 
     [[nodiscard]] HFONT handle() const noexcept { return font_; }
     [[nodiscard]] int line_height() const noexcept { return line_height_; }
+    [[nodiscard]] int line_advance() const noexcept { return line_advance_; }
     [[nodiscard]] bool uses_nokia_font() const noexcept { return use_nokia_font_; }
     [[nodiscard]] int weight() const noexcept { return weight_; }
     [[nodiscard]] int requested_height() const noexcept { return requested_height_; }
 private:
     HDC hdc_;
     int line_height_;
+    int line_advance_;
     bool use_nokia_font_;
     int weight_ = FW_BOLD;
     int requested_height_ = 12;
@@ -172,9 +178,13 @@ const FallbackGlyphBitmap* cached_fallback_glyph(
     return &cache.emplace(key, std::move(glyph)).first->second;
 }
 
+bool uses_chinese_font(const FrameState& frame) {
+    return frame.menu.language_index < frame.available_languages.size() &&
+        frame.available_languages[frame.menu.language_index].locale.rfind("zh", 0) == 0;
+}
+
 const SpriteBlob* font_blob(const FrameState& frame) {
-    if (frame.menu.language_index < frame.available_languages.size() &&
-        frame.available_languages[frame.menu.language_index].locale.rfind("zh", 0) == 0) {
+    if (uses_chinese_font(frame)) {
         return nullptr;
     }
     if (!frame.font_character_map_ready) {
@@ -497,29 +507,31 @@ PrivateFallbackFontRegistration::~PrivateFallbackFontRegistration() {
 
 SIZE measure_game_text(
     HDC hdc, const FrameState& frame, std::wstring_view text,
-    int max_width, int scale, UINT format) {
+    int max_width, int scale, UINT format, GameTextStyle style) {
     if (text.empty()) {
         return {};
     }
     scale = std::max(1, scale);
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame));
+    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame),
+        style == GameTextStyle::Hint && uses_chinese_font(frame));
     const auto layout = layout_text(hdc, frame, text, blob,
-        std::max(1, max_width / scale), fallback.line_height(), format, 0);
+        std::max(1, max_width / scale), fallback.line_advance(), format, 0);
     return {layout.width * scale, layout.height * scale};
 }
 
 void draw_game_text(
     HDC hdc, const FrameState& frame, const RECT& rect, std::wstring_view text,
-    COLORREF color, int scale, UINT format) {
+    COLORREF color, int scale, UINT format, GameTextStyle style) {
     if (text.empty() || rect.right <= rect.left || rect.bottom <= rect.top) {
         return;
     }
     scale = std::max(1, scale);
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame));
+    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame),
+        style == GameTextStyle::Hint && uses_chinese_font(frame));
     RECT draw_rect = rect;
 #ifdef _DEBUG
     if (blob == nullptr) {
@@ -531,7 +543,7 @@ void draw_game_text(
 #endif
     const auto layout = layout_text(hdc, frame, text, blob,
         std::max(1, static_cast<int>(rect.right - rect.left) / scale),
-        fallback.line_height(), format, palette_for(color));
+        fallback.line_advance(), format, palette_for(color));
     const int saved = SaveDC(hdc);
     IntersectClipRect(hdc, rect.left, rect.top, rect.right, rect.bottom);
     SetBkMode(hdc, TRANSPARENT);
@@ -556,7 +568,7 @@ void draw_game_text(
                     top + glyph.offset_y * scale, scale);
             } else if (!glyph.fallback.empty()) {
                 const auto* fallback_glyph = cached_fallback_glyph(
-                    hdc, fallback.handle(), layout.line_height, fallback.requested_height(),
+                    hdc, fallback.handle(), blob ? layout.line_height : fallback.line_height(), fallback.requested_height(),
                     fallback.weight(), fallback.uses_nokia_font(),
                     glyph.fallback, glyph.advance);
                 if (fallback_glyph != nullptr) {
