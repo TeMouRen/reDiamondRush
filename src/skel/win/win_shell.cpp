@@ -3,6 +3,7 @@
 #include "render/win_renderer.hpp"
 #include "skel/win/win_midi_backend.hpp"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <stdexcept>
@@ -19,13 +20,27 @@ namespace {
 constexpr UINT kMidiVoiceCommand = 1000;
 constexpr UINT kLanguageCommand = 1100;
 constexpr UINT kSoundCommand = 1200;
+constexpr UINT kFontCommand = 2000;
 #ifdef _DEBUG
-constexpr UINT kDebugFontCommand = 1300;
 constexpr UINT kDebugFontStatusCommand = 1303;
 constexpr UINT kDebugFontTuneCommand = 1310;
 constexpr UINT kDebugFontResetCommand = 1318;
 #endif
 constexpr std::array kMidiVoiceNames{L"3110c Firmware", L"Lloyd Bank"};
+
+UINT external_font_command_count() {
+    return static_cast<UINT>(std::min<std::size_t>(
+        external_font_families().size(), 0xefff - kFontCommand));
+}
+
+std::wstring font_menu_label(const std::wstring& name) {
+    std::wstring label;
+    for (const auto c : name) {
+        if (c == L'&') label.push_back(c);
+        label.push_back(c);
+    }
+    return label;
+}
 
 std::string format_last_error(const char* prefix) {
     const DWORD error = GetLastError();
@@ -222,7 +237,7 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         return 0;
     case WM_ENTERMENULOOP:
 #ifdef _DEBUG
-        refresh_debug_font_checks();
+        refresh_debug_font_menu();
 #endif
         release_gameplay_keys();
         return 0;
@@ -307,9 +322,6 @@ void WinShell::attach_settings_menu() {
     auto settings = own_menu(CreatePopupMenu());
     auto languages = own_menu(CreatePopupMenu());
     auto voices = own_menu(CreatePopupMenu());
-#ifdef _DEBUG
-    auto fonts = own_menu(CreatePopupMenu());
-#endif
 
     const auto& options = runtime_.frame().available_languages;
     for (std::size_t i = 0; i < options.size(); ++i) {
@@ -326,15 +338,18 @@ void WinShell::attach_settings_menu() {
     append_submenu(settings.get(), languages, L"&Language", !options.empty());
     append_submenu(settings.get(), voices, L"&MIDI Voice");
     append_menu_item(settings.get(), MF_STRING, kSoundCommand, L"&Sound");
-    append_submenu(bar.get(), settings, L"&Settings");
+    auto fonts = own_menu(CreatePopupMenu());
+    if (external_font_command_count() > 0) {
+        font_menu_ = fonts.get();
+        append_menu_item(font_menu_, MF_STRING, kFontCommand, L"System default (Microsoft YaHei UI)");
+        for (UINT i = 0; i < external_font_command_count(); ++i) {
+            const auto label = font_menu_label(external_font_families()[i]);
+            append_menu_item(font_menu_, MF_STRING, kFontCommand + i + 1, label.c_str());
+        }
+    }
 #ifdef _DEBUG
-    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand,
-                     L"Automatic (language default)");
-    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand + 1,
-                     L"Microsoft YaHei UI");
-    append_menu_item(fonts.get(), MF_STRING, kDebugFontCommand + 2,
-                     L"Nokia Pure S40 HANS (致美)");
-    append_menu_item(fonts.get(), MF_SEPARATOR, 0, L"");
+    font_tuning_menu_ = fonts.get();
+    if (font_menu_) append_menu_item(fonts.get(), MF_SEPARATOR, 0, L"");
     for (UINT command = kDebugFontTuneCommand; command < kDebugFontResetCommand; ++command) {
         append_menu_item(fonts.get(), MF_STRING, command, L"");
     }
@@ -342,9 +357,10 @@ void WinShell::attach_settings_menu() {
     append_menu_item(fonts.get(), MF_SEPARATOR, 0, L"");
     append_menu_item(fonts.get(), MF_STRING | MF_DISABLED | MF_GRAYED,
                      kDebugFontStatusCommand, L"Resolved face: (not rendered yet)");
-    debug_font_menu_ = fonts.get();
-    append_submenu(bar.get(), fonts, L"&Font");
+    if (!font_menu_) append_submenu(settings.get(), fonts, L"Font &tuning");
 #endif
+    append_submenu(bar.get(), settings, L"&Settings");
+    if (font_menu_) append_submenu(bar.get(), fonts, L"&Font");
     refresh_settings_checks();
     if (!SetMenu(window_, bar.get())) {
         throw std::runtime_error(format_last_error("Could not attach Windows settings menu"));
@@ -365,27 +381,27 @@ void WinShell::refresh_settings_checks() const {
     CheckMenuRadioItem(midi_voice_menu_, kMidiVoiceCommand,
                        kMidiVoiceCommand + static_cast<UINT>(kMidiVoiceNames.size() - 1),
                        kMidiVoiceCommand + frame.menu.midi_voice, MF_BYCOMMAND);
+    refresh_font_checks();
+}
+
+void WinShell::refresh_font_checks() const {
+    if (font_menu_) {
+        CheckMenuRadioItem(font_menu_, kFontCommand, kFontCommand + external_font_command_count(),
+            kFontCommand + static_cast<UINT>(fallback_font_index()), MF_BYCOMMAND);
+    }
 #ifdef _DEBUG
-    refresh_debug_font_checks();
+    refresh_debug_font_menu();
 #endif
 }
 
 #ifdef _DEBUG
-void WinShell::refresh_debug_font_checks() const {
-    CheckMenuRadioItem(debug_font_menu_, kDebugFontCommand, kDebugFontCommand + 2,
-        kDebugFontCommand + static_cast<UINT>(debug_fallback_font()), MF_BYCOMMAND);
-    EnableMenuItem(debug_font_menu_, kDebugFontCommand + 2,
-        MF_BYCOMMAND | (debug_nokia_font_available() ? MF_ENABLED : MF_GRAYED));
-    refresh_debug_font_menu();
+void WinShell::refresh_debug_font_menu() const {
     std::wstring status = L"Resolved face: ";
     const auto face = debug_last_resolved_font_face();
     status += face.empty() ? L"(not rendered yet)" : std::wstring(face);
-    ModifyMenuW(debug_font_menu_, kDebugFontStatusCommand,
+    ModifyMenuW(font_tuning_menu_, kDebugFontStatusCommand,
         MF_BYCOMMAND | MF_STRING | MF_DISABLED | MF_GRAYED,
         kDebugFontStatusCommand, status.c_str());
-}
-
-void WinShell::refresh_debug_font_menu() const {
     const auto tuning = debug_font_tuning();
     const std::array<std::wstring, 8> labels{
         L"Size: " + std::to_wstring(tuning.size) + L" logical [-]",
@@ -398,7 +414,7 @@ void WinShell::refresh_debug_font_menu() const {
         L"Y offset: " + std::to_wstring(tuning.offset_y) + L" logical [+]",
     };
     for (std::size_t index = 0; index < labels.size(); ++index) {
-        ModifyMenuW(debug_font_menu_, kDebugFontTuneCommand + static_cast<UINT>(index),
+        ModifyMenuW(font_tuning_menu_, kDebugFontTuneCommand + static_cast<UINT>(index),
             MF_BYCOMMAND | MF_STRING, kDebugFontTuneCommand + static_cast<UINT>(index),
             labels[index].c_str());
     }
@@ -406,14 +422,13 @@ void WinShell::refresh_debug_font_menu() const {
 #endif
 
 bool WinShell::handle_settings_command(UINT command) {
-#ifdef _DEBUG
-    if (command >= kDebugFontCommand && command <= kDebugFontCommand + 2) {
-        set_debug_fallback_font(
-            static_cast<DebugFallbackFont>(command - kDebugFontCommand));
-        refresh_debug_font_checks();
+    if (font_menu_ && command >= kFontCommand && command - kFontCommand <= external_font_command_count()) {
+        select_fallback_font(command - kFontCommand);
+        refresh_font_checks();
         InvalidateRect(window_, nullptr, FALSE);
         return true;
     }
+#ifdef _DEBUG
     if (command >= kDebugFontTuneCommand && command < kDebugFontResetCommand) {
         const UINT adjustment = command - kDebugFontTuneCommand;
         const auto field = static_cast<DebugFontTuningField>(adjustment / 2);

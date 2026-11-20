@@ -80,7 +80,7 @@ target_compile_definitions(diamond_rush_win PRIVATE
   WIN32_LEAN_AND_MEAN
 )
 
-target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm Msimg32)
+target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm Msimg32 Dwrite)
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/resources")
   add_custom_command(TARGET diamond_rush_win POST_BUILD

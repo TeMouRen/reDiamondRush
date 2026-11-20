@@ -30,8 +30,8 @@ private:
     void create_window();
     void attach_settings_menu();
     void refresh_settings_checks() const;
+    void refresh_font_checks() const;
 #ifdef _DEBUG
-    void refresh_debug_font_checks() const;
     void refresh_debug_font_menu() const;
 #endif
     [[nodiscard]] bool handle_settings_command(UINT command);
@@ -51,8 +51,9 @@ private:
     HMENU settings_menu_ = nullptr;
     HMENU language_menu_ = nullptr;
     HMENU midi_voice_menu_ = nullptr;
+    HMENU font_menu_ = nullptr;
 #ifdef _DEBUG
-    HMENU debug_font_menu_ = nullptr;
+    HMENU font_tuning_menu_ = nullptr;
 #endif
     Runtime runtime_;
     std::chrono::steady_clock::time_point last_tick_;

@@ -2,6 +2,9 @@
 
 #include "render/win_render_private.hpp"
 
+#include <dwrite.h>
+#include <wrl/client.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -25,12 +28,13 @@ bool uses_chinese_font(const FrameState& frame) {
 namespace {
 
 constexpr wchar_t kSystemFallbackFont[] = L"Microsoft YaHei UI";
-constexpr wchar_t kNokiaSimplifiedChineseFont[] = L"Nokia Pure S40 HANS";
-bool private_cjk_font_registered = false;
+std::vector<std::wstring> font_families;
+std::size_t selected_font = 0;
 #ifdef _DEBUG
-DebugFallbackFont selected_debug_fallback_font = DebugFallbackFont::MicrosoftYaHeiUi;
 std::wstring last_resolved_debug_font_face;
 DebugFontTuning selected_debug_font_tuning;
+#else
+constexpr DebugFontTuning selected_debug_font_tuning{};
 #endif
 
 struct FontGlyph {
@@ -59,16 +63,18 @@ struct FontLayout {
 
 class FallbackFont final {
 public:
-    FallbackFont(HDC hdc, int height, bool use_nokia_font, bool chinese, GameTextStyle style)
-        : hdc_(hdc), line_height_(std::max(1, height)), use_nokia_font_(use_nokia_font) {
+    FallbackFont(HDC hdc, int height, bool chinese, GameTextStyle style)
+        : hdc_(hdc), line_height_(std::max(1, height)) {
         if (!chinese) style = GameTextStyle::Normal;
         // Rasterize system-font text at the game's logical pixel size.
-        int base_size = 18;
-        int requested_height = height;
-        int requested_weight = FW_BOLD;
-#ifdef _DEBUG
-        base_size = requested_height = selected_debug_font_tuning.size;
-        requested_weight = selected_debug_font_tuning.weight;
+        const int base_size = selected_debug_font_tuning.size;
+        int requested_height = base_size;
+        int requested_weight = selected_debug_font_tuning.weight;
+#ifndef _DEBUG
+        if (!chinese) {
+            requested_height = height;
+            requested_weight = FW_BOLD;
+        }
 #endif
         // On the X3 the medium and small Han cells advance by 20 and 16 pixels.
         if (style != GameTextStyle::Normal) {
@@ -79,7 +85,7 @@ public:
         font_ = CreateFontW(-requested_height, 0, 0, 0, requested_weight, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             chinese ? ANTIALIASED_QUALITY : NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-            use_nokia_font ? kNokiaSimplifiedChineseFont : kSystemFallbackFont);
+            selected_font ? font_families[selected_font - 1].c_str() : kSystemFallbackFont);
         if (font_ != nullptr) {
             previous_ = SelectObject(hdc_, font_);
 #ifdef _DEBUG
@@ -110,14 +116,12 @@ public:
     [[nodiscard]] HFONT handle() const noexcept { return font_; }
     [[nodiscard]] int line_height() const noexcept { return line_height_; }
     [[nodiscard]] int line_advance() const noexcept { return line_advance_; }
-    [[nodiscard]] bool uses_nokia_font() const noexcept { return use_nokia_font_; }
     [[nodiscard]] int weight() const noexcept { return weight_; }
     [[nodiscard]] int requested_height() const noexcept { return requested_height_; }
 private:
     HDC hdc_;
     int line_height_;
     int line_advance_;
-    bool use_nokia_font_;
     int weight_ = FW_BOLD;
     int requested_height_ = 12;
     HFONT font_ = nullptr;
@@ -166,11 +170,11 @@ bool rasterize_outline(HDC dc, const std::wstring& text, std::uint32_t* pixels,
 
 const FallbackGlyphBitmap* cached_fallback_glyph(
     HDC hdc, HFONT font, int font_height, int requested_height, int weight,
-    bool use_nokia_font, bool chinese, COLORREF color,
+    bool chinese, COLORREF color,
     const std::wstring& text, int width) {
-    using Key = std::tuple<int, int, int, bool, bool, COLORREF, std::wstring>;
+    using Key = std::tuple<int, int, int, std::size_t, bool, COLORREF, std::wstring>;
     static std::map<Key, FallbackGlyphBitmap> cache;
-    const Key key{font_height, requested_height, weight, use_nokia_font, chinese, color, text};
+    const Key key{font_height, requested_height, weight, selected_font, chinese, color, text};
     if (const auto found = cache.find(key); found != cache.end()) {
         return &found->second;
     }
@@ -233,20 +237,6 @@ const SpriteBlob* font_blob(const FrameState& frame) {
         return nullptr;
     }
     return blob;
-}
-
-bool use_nokia_fallback(const FrameState& frame) {
-#ifdef _DEBUG
-    if (selected_debug_fallback_font == DebugFallbackFont::NokiaPureS40Hans) {
-        return private_cjk_font_registered;
-    }
-    if (selected_debug_fallback_font == DebugFallbackFont::MicrosoftYaHeiUi) {
-        return false;
-    }
-#endif
-    return private_cjk_font_registered &&
-        frame.menu.language_index < frame.available_languages.size() &&
-        frame.available_languages[frame.menu.language_index].locale == "zh-CN";
 }
 
 std::size_t palette_for(COLORREF color) {
@@ -477,19 +467,23 @@ void draw_glyph(HDC hdc, const FontGlyph& glyph, int left, int top, int scale) {
 
 }  // namespace
 
+const std::vector<std::wstring>& external_font_families() noexcept {
+    return font_families;
+}
+
+std::size_t fallback_font_index() noexcept {
+    return selected_font;
+}
+
+void select_fallback_font(std::size_t index) noexcept {
+    if (index > font_families.size()) return;
+    selected_font = index;
 #ifdef _DEBUG
-void set_debug_fallback_font(DebugFallbackFont font) noexcept {
-    selected_debug_fallback_font = font;
+    last_resolved_debug_font_face.clear();
+#endif
 }
 
-DebugFallbackFont debug_fallback_font() noexcept {
-    return selected_debug_fallback_font;
-}
-
-bool debug_nokia_font_available() noexcept {
-    return private_cjk_font_registered;
-}
-
+#ifdef _DEBUG
 std::wstring_view debug_last_resolved_font_face() noexcept {
     return last_resolved_debug_font_face;
 }
@@ -525,20 +519,70 @@ void reset_debug_font_tuning() noexcept {
 #endif
 
 PrivateFallbackFontRegistration::PrivateFallbackFontRegistration(
-    const std::filesystem::path& font_path)
-    : font_path_(font_path) {
+    const std::filesystem::path& font_directory) {
+    if (font_directory.empty()) return;
     std::error_code error;
-    if (!font_path_.empty() && std::filesystem::is_regular_file(font_path_, error)) {
-        registered_ = AddFontResourceExW(font_path_.c_str(), FR_PRIVATE, nullptr) != 0;
-        private_cjk_font_registered = registered_;
+    std::vector<std::filesystem::path> paths;
+    for (std::filesystem::directory_iterator it(font_directory, error), end;
+         !error && it != end; it.increment(error)) {
+        const auto& entry = *it;
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error)) continue;
+        const auto ext = entry.path().extension().wstring();
+        if (_wcsicmp(ext.c_str(), L".ttf") == 0 || _wcsicmp(ext.c_str(), L".otf") == 0 ||
+            _wcsicmp(ext.c_str(), L".ttc") == 0) {
+            paths.push_back(entry.path());
+        }
     }
+    if (paths.empty()) return;
+    std::sort(paths.begin(), paths.end());
+
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDWriteFactory> factory;
+    ComPtr<IDWriteGdiInterop> interop;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
+        FAILED(factory->GetGdiInterop(&interop))) return;
+
+    for (const auto& path : paths) {
+        ComPtr<IDWriteFontFile> file;
+        BOOL supported = FALSE;
+        DWRITE_FONT_FILE_TYPE file_type{};
+        DWRITE_FONT_FACE_TYPE face_type{};
+        UINT32 face_count = 0;
+        if (FAILED(factory->CreateFontFileReference(path.c_str(), nullptr, &file)) ||
+            FAILED(file->Analyze(&supported, &file_type, &face_type, &face_count)) ||
+            !supported) continue;
+        std::vector<std::wstring> families;
+        for (UINT32 i = 0; i < face_count; ++i) {
+            ComPtr<IDWriteFontFace> face;
+            LOGFONTW description{};
+            if (SUCCEEDED(factory->CreateFontFace(face_type, 1, file.GetAddressOf(), i,
+                    DWRITE_FONT_SIMULATIONS_NONE, &face)) &&
+                SUCCEEDED(interop->ConvertFontFaceToLOGFONT(face.Get(), &description)) &&
+                description.lfFaceName[0] != L'\0') {
+                families.emplace_back(description.lfFaceName);
+            }
+        }
+        if (families.empty() || AddFontResourceExW(path.c_str(), FR_PRIVATE, nullptr) == 0) continue;
+        registered_files_.push_back(path);
+        font_families.insert(font_families.end(), families.begin(), families.end());
+    }
+    const auto compare = [](const std::wstring& a, const std::wstring& b) {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE);
+    };
+    std::sort(font_families.begin(), font_families.end(),
+        [&](const auto& a, const auto& b) { return compare(a, b) == CSTR_LESS_THAN; });
+    font_families.erase(std::unique(font_families.begin(), font_families.end(),
+        [&](const auto& a, const auto& b) { return compare(a, b) == CSTR_EQUAL; }), font_families.end());
 }
 
 PrivateFallbackFontRegistration::~PrivateFallbackFontRegistration() {
-    if (registered_) {
-        RemoveFontResourceExW(font_path_.c_str(), FR_PRIVATE, nullptr);
-        private_cjk_font_registered = false;
+    for (const auto& path : registered_files_) {
+        RemoveFontResourceExW(path.c_str(), FR_PRIVATE, nullptr);
     }
+    font_families.clear();
+    selected_font = 0;
 }
 
 SIZE measure_game_text(
@@ -550,8 +594,7 @@ SIZE measure_game_text(
     scale = std::max(1, scale);
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame),
-        uses_chinese_font(frame), style);
+    FallbackFont fallback(hdc, std::max(1, font_height), uses_chinese_font(frame), style);
     const auto layout = layout_text(hdc, frame, text, blob,
         std::max(1, max_width / scale), fallback.line_advance(), format, 0);
     return {layout.width * scale, layout.height * scale};
@@ -567,16 +610,18 @@ void draw_game_text(
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
     const bool chinese = uses_chinese_font(frame);
-    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame), chinese, style);
+    FallbackFont fallback(hdc, std::max(1, font_height), chinese, style);
     RECT draw_rect = rect;
-#ifdef _DEBUG
-    if (blob == nullptr) {
+    if (blob == nullptr
+#ifndef _DEBUG
+        && chinese
+#endif
+    ) {
         draw_rect.left += selected_debug_font_tuning.offset_x * scale;
         draw_rect.right += selected_debug_font_tuning.offset_x * scale;
         draw_rect.top += selected_debug_font_tuning.offset_y * scale;
         draw_rect.bottom += selected_debug_font_tuning.offset_y * scale;
     }
-#endif
     const auto layout = layout_text(hdc, frame, text, blob,
         std::max(1, static_cast<int>(rect.right - rect.left) / scale),
         fallback.line_advance(), format, palette_for(color));
@@ -607,7 +652,7 @@ void draw_game_text(
                 if (!glyph_dc) glyph_dc.reset(CreateCompatibleDC(hdc));
                 const auto* fallback_glyph = glyph_dc ? cached_fallback_glyph(
                     glyph_dc.get(), fallback.handle(), blob ? layout.line_height : fallback.line_height(),
-                    fallback.requested_height(), fallback.weight(), fallback.uses_nokia_font(),
+                    fallback.requested_height(), fallback.weight(),
                     chinese, color, glyph.fallback, glyph.advance) : nullptr;
                 if (fallback_glyph != nullptr) {
                     const auto previous_bitmap = SelectObject(glyph_dc.get(), fallback_glyph->bitmap.get());

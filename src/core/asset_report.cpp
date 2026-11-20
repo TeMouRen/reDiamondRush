@@ -78,7 +78,8 @@ TargetManifestSummary target_manifest(const std::filesystem::path& root) {
             continue;
         }
         const auto relative = entry.path().lexically_relative(root).generic_string();
-        if (relative.rfind("soundfonts/", 0) == 0 ||
+        // Optional Windows fonts and sound banks are separate from the JAR.
+        if (relative.starts_with("fonts/") || relative.starts_with("soundfonts/") ||
             relative == "NokiaPureS40HANS_Rg.ttf") {
             continue;
         }

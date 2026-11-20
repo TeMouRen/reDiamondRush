@@ -355,6 +355,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     const auto* color_barrier = find_sprite_blob(frame, "gen2.f", 4);
     const auto* color_switch = find_sprite_blob(frame, "gen3.f", 9);
     const auto* breakable_object = find_sprite_blob(frame, "gen0.f", 7);
+    const auto breakable_palette = frame.menu.world_index == 2 ? 1u : 0u;
     const auto* mine = find_sprite_blob(frame, "gen0.f", 3);
     // cGame.loadGenSprite(5) stores gen0.f entry 5 in field_320[58].
     // method_192() selects its two static compositions for base 8.
@@ -655,7 +656,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                         animation.frames.size() - 1);
                     blit_anchored(
                         surface,
-                        cached_animation_frame(breakable_object, 0, frame_index, 0),
+                        cached_animation_frame(breakable_object, 0, frame_index, breakable_palette),
                         tile_x,
                         tile_y);
                 } else if (trigger_code >= 80) {
@@ -1382,13 +1383,14 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
                 }
             } else if (base == 30 && breakable_object != nullptr &&
                        !breakable_object->animations.empty() &&
+                       !breakable_object->animations.front().frames.empty() &&
                        index < level.state_tiles.size()) {
                 const auto& animation = breakable_object->animations.front();
                 const auto break_state = std::max(0, level.state_tiles[index]);
                 const auto frame_index = std::min<std::size_t>(
                     static_cast<std::size_t>(std::max(0, break_state - 1) * 7 / 16),
                     animation.frames.size() - 1);
-                sprite = cached_animation_frame(breakable_object, 0, frame_index, 0);
+                sprite = cached_animation_frame(breakable_object, 0, frame_index, breakable_palette);
             } else if (base == 47 && ice_web != nullptr &&
                        !ice_web->animations.empty() &&
                        !ice_web->animations.front().frames.empty()) {

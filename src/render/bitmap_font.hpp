@@ -1,29 +1,29 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "render/win_renderer.hpp"
 
 namespace dr::win {
 
-#ifdef _DEBUG
-enum class DebugFallbackFont {
-    Automatic,
-    MicrosoftYaHeiUi,
-    NokiaPureS40Hans,
-};
+[[nodiscard]] const std::vector<std::wstring>& external_font_families() noexcept;
+// Index zero uses the system fallback; other indices are one-based in the list.
+[[nodiscard]] std::size_t fallback_font_index() noexcept;
+void select_fallback_font(std::size_t index) noexcept;
 
-void set_debug_fallback_font(DebugFallbackFont font) noexcept;
-[[nodiscard]] DebugFallbackFont debug_fallback_font() noexcept;
-[[nodiscard]] bool debug_nokia_font_available() noexcept;
+#ifdef _DEBUG
 [[nodiscard]] std::wstring_view debug_last_resolved_font_face() noexcept;
+#endif
 struct DebugFontTuning {
     int size = 18;
     int weight = 100;
     int offset_x = 0;
     int offset_y = -2;
 };
+#ifdef _DEBUG
 enum class DebugFontTuningField { Size, Weight, OffsetX, OffsetY };
 [[nodiscard]] DebugFontTuning debug_font_tuning() noexcept;
 void adjust_debug_font_tuning(DebugFontTuningField field, int direction) noexcept;
@@ -32,14 +32,13 @@ void reset_debug_font_tuning() noexcept;
 
 class PrivateFallbackFontRegistration final {
 public:
-    explicit PrivateFallbackFontRegistration(const std::filesystem::path& font_path);
+    explicit PrivateFallbackFontRegistration(const std::filesystem::path& font_directory);
     ~PrivateFallbackFontRegistration();
     PrivateFallbackFontRegistration(const PrivateFallbackFontRegistration&) = delete;
     PrivateFallbackFontRegistration& operator=(const PrivateFallbackFontRegistration&) = delete;
 
 private:
-    std::filesystem::path font_path_;
-    bool registered_ = false;
+    std::vector<std::filesystem::path> registered_files_;
 };
 
 // ui.f[1] uses its original three palettes. The color chooses the nearest
