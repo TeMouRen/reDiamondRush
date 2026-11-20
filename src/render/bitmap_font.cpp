@@ -8,13 +8,20 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace dr::win {
+bool uses_chinese_font(const FrameState& frame) {
+    return frame.menu.language_index < frame.available_languages.size() &&
+        frame.available_languages[frame.menu.language_index].locale.rfind("zh", 0) == 0;
+}
+
 namespace {
 
 constexpr wchar_t kSystemFallbackFont[] = L"Microsoft YaHei UI";
@@ -52,21 +59,26 @@ struct FontLayout {
 
 class FallbackFont final {
 public:
-    FallbackFont(HDC hdc, int height, bool use_nokia_font, bool small_hint)
+    FallbackFont(HDC hdc, int height, bool use_nokia_font, bool chinese, GameTextStyle style)
         : hdc_(hdc), line_height_(std::max(1, height)), use_nokia_font_(use_nokia_font) {
+        if (!chinese) style = GameTextStyle::Normal;
         // Rasterize system-font text at the game's logical pixel size.
-        int requested_height = small_hint ? 16 : height;
+        int base_size = 18;
+        int requested_height = height;
         int requested_weight = FW_BOLD;
 #ifdef _DEBUG
-        requested_height = small_hint ? std::max(1, selected_debug_font_tuning.size - 2)
-                                      : selected_debug_font_tuning.size;
+        base_size = requested_height = selected_debug_font_tuning.size;
         requested_weight = selected_debug_font_tuning.weight;
 #endif
+        // On the X3 the medium and small Han cells advance by 20 and 16 pixels.
+        if (style != GameTextStyle::Normal) {
+            requested_height = base_size + (style == GameTextStyle::MenuMedium ? 2 : -2);
+        }
         requested_height_ = requested_height;
         weight_ = requested_weight;
         font_ = CreateFontW(-requested_height, 0, 0, 0, requested_weight, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+            chinese ? ANTIALIASED_QUALITY : NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
             use_nokia_font ? kNokiaSimplifiedChineseFont : kSystemFallbackFont);
         if (font_ != nullptr) {
             previous_ = SelectObject(hdc_, font_);
@@ -81,9 +93,8 @@ public:
                 line_height_ = std::max(1, static_cast<int>(metrics.tmHeight));
             }
         }
-        // The X3 hint uses 16-pixel CJK cells on a compact MIDP line grid.
-        // GDI's larger character cell is still needed to rasterize the full glyph.
-        line_advance_ = small_hint ? requested_height + 1 : line_height_;
+        // MIDP getHeight() measures 22/18 on the X3 independently of GDI padding.
+        line_advance_ = style == GameTextStyle::Normal ? line_height_ : requested_height + 2;
     }
     ~FallbackFont() {
         if (previous_ != nullptr) {
@@ -116,16 +127,50 @@ private:
 struct FallbackGlyphBitmap {
     int width = 0;
     int height = 0;
-    std::vector<std::uint8_t> pixels;
+    std::unique_ptr<std::remove_pointer_t<HBITMAP>, decltype(&DeleteObject)> bitmap{nullptr, DeleteObject};
 };
+
+// TextOut can select a limited embedded strike at small sizes. Use the outline's
+// native coverage when the selected face contains the glyph, retaining TextOut's
+// font linking for characters only available through a Windows fallback face.
+bool rasterize_outline(HDC dc, const std::wstring& text, std::uint32_t* pixels,
+                       int width, int height) {
+    WORD index{};
+    if (text.size() != 1 ||
+        GetGlyphIndicesW(dc, text.data(), 1, &index, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR ||
+        index == 0xffff) return false;
+    const MAT2 identity{{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+    GLYPHMETRICS glyph{};
+    constexpr UINT format = GGO_GLYPH_INDEX | GGO_GRAY8_BITMAP;
+    const DWORD bytes = GetGlyphOutlineW(dc, index, format, &glyph, 0, nullptr, &identity);
+    TEXTMETRICW metrics{};
+    if (bytes == GDI_ERROR || !GetTextMetricsW(dc, &metrics)) return false;
+    if (bytes == 0) return true;
+    std::vector<std::uint8_t> mask(bytes);
+    if (GetGlyphOutlineW(dc, index, format, &glyph, bytes, mask.data(), &identity) == GDI_ERROR) {
+        return false;
+    }
+    const int stride = (static_cast<int>(glyph.gmBlackBoxX) + 3) & ~3;
+    const int top = metrics.tmAscent - glyph.gmptGlyphOrigin.y;
+    for (int y = 0; y < static_cast<int>(glyph.gmBlackBoxY); ++y) {
+        if (top + y < 0 || top + y >= height) continue;
+        for (int x = 0; x < static_cast<int>(glyph.gmBlackBoxX); ++x) {
+            const int dst_x = glyph.gmptGlyphOrigin.x + x;
+            if (dst_x < 0 || dst_x >= width) continue;
+            const auto gray = (mask[y * stride + x] * 255u + 32u) / 64u;
+            pixels[(top + y) * width + dst_x] = gray * 0x010101u;
+        }
+    }
+    return true;
+}
 
 const FallbackGlyphBitmap* cached_fallback_glyph(
     HDC hdc, HFONT font, int font_height, int requested_height, int weight,
-    bool use_nokia_font,
+    bool use_nokia_font, bool chinese, COLORREF color,
     const std::wstring& text, int width) {
-    using Key = std::tuple<int, int, int, bool, std::wstring>;
+    using Key = std::tuple<int, int, int, bool, bool, COLORREF, std::wstring>;
     static std::map<Key, FallbackGlyphBitmap> cache;
-    const Key key{font_height, requested_height, weight, use_nokia_font, text};
+    const Key key{font_height, requested_height, weight, use_nokia_font, chinese, color, text};
     if (const auto found = cache.find(key); found != cache.end()) {
         return &found->second;
     }
@@ -133,12 +178,7 @@ const FallbackGlyphBitmap* cached_fallback_glyph(
     FallbackGlyphBitmap glyph;
     glyph.width = std::max(1, width);
     glyph.height = std::max(1, font_height);
-    glyph.pixels.resize(static_cast<std::size_t>(glyph.width) * glyph.height);
-
-    HDC bitmap_dc = CreateCompatibleDC(hdc);
-    if (bitmap_dc == nullptr) {
-        return nullptr;
-    }
+    const auto pixel_count = static_cast<std::size_t>(glyph.width) * glyph.height;
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = glyph.width;
@@ -147,40 +187,36 @@ const FallbackGlyphBitmap* cached_fallback_glyph(
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
     void* dib_bits = nullptr;
-    HBITMAP bitmap = CreateDIBSection(
-        hdc, &info, DIB_RGB_COLORS, &dib_bits, nullptr, 0);
-    if (bitmap == nullptr || dib_bits == nullptr) {
-        if (bitmap != nullptr) {
-            DeleteObject(bitmap);
-        }
-        DeleteDC(bitmap_dc);
+    glyph.bitmap.reset(CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &dib_bits, nullptr, 0));
+    if (!glyph.bitmap || !dib_bits) {
         return nullptr;
     }
 
     auto* pixels = static_cast<std::uint32_t*>(dib_bits);
-    std::fill(pixels, pixels + glyph.pixels.size(), 0xFF000000u);
-    const auto old_bitmap = SelectObject(bitmap_dc, bitmap);
-    const auto old_font = SelectObject(bitmap_dc, font);
-    SetBkMode(bitmap_dc, TRANSPARENT);
-    SetTextColor(bitmap_dc, RGB(255, 255, 255));
-    SetTextAlign(bitmap_dc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
-    TextOutW(bitmap_dc, 0, 0, text.data(), static_cast<int>(text.size()));
-    for (std::size_t index = 0; index < glyph.pixels.size(); ++index) {
+    std::fill_n(pixels, pixel_count, 0u);
+    const auto old_bitmap = SelectObject(hdc, glyph.bitmap.get());
+    const auto old_font = SelectObject(hdc, font);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+    if (!chinese || !rasterize_outline(hdc, text, pixels, glyph.width, glyph.height)) {
+        TextOutW(hdc, 0, 0, text.data(), static_cast<int>(text.size()));
+        GdiFlush();
+    }
+    SelectObject(hdc, old_font);
+    SelectObject(hdc, old_bitmap);
+    for (std::size_t index = 0; index < pixel_count; ++index) {
         const auto pixel = pixels[index];
         const auto brightness = (((pixel >> 16) & 0xFFu) +
             ((pixel >> 8) & 0xFFu) + (pixel & 0xFFu)) / 3;
-        glyph.pixels[index] = brightness >= 128 ? 1 : 0;
+        // The X3 screen captures contain 16 coverage levels including the background.
+        const auto alpha = ((brightness + 8) / 17) * 17;
+        pixels[index] = (alpha << 24) | ((GetRValue(color) * alpha / 255) << 16)
+            | ((GetGValue(color) * alpha / 255) << 8) | (GetBValue(color) * alpha / 255);
     }
-    SelectObject(bitmap_dc, old_font);
-    SelectObject(bitmap_dc, old_bitmap);
-    DeleteObject(bitmap);
-    DeleteDC(bitmap_dc);
+    // Cached DIBs own GDI handles; bound their number as debug settings change.
+    if (cache.size() >= 512) cache.clear();
     return &cache.emplace(key, std::move(glyph)).first->second;
-}
-
-bool uses_chinese_font(const FrameState& frame) {
-    return frame.menu.language_index < frame.available_languages.size() &&
-        frame.available_languages[frame.menu.language_index].locale.rfind("zh", 0) == 0;
 }
 
 const SpriteBlob* font_blob(const FrameState& frame) {
@@ -515,7 +551,7 @@ SIZE measure_game_text(
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
     FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame),
-        style == GameTextStyle::Hint && uses_chinese_font(frame));
+        uses_chinese_font(frame), style);
     const auto layout = layout_text(hdc, frame, text, blob,
         std::max(1, max_width / scale), fallback.line_advance(), format, 0);
     return {layout.width * scale, layout.height * scale};
@@ -530,8 +566,8 @@ void draw_game_text(
     scale = std::max(1, scale);
     const auto* blob = font_blob(frame);
     const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame),
-        style == GameTextStyle::Hint && uses_chinese_font(frame));
+    const bool chinese = uses_chinese_font(frame);
+    FallbackFont fallback(hdc, std::max(1, font_height), use_nokia_fallback(frame), chinese, style);
     RECT draw_rect = rect;
 #ifdef _DEBUG
     if (blob == nullptr) {
@@ -545,6 +581,7 @@ void draw_game_text(
         std::max(1, static_cast<int>(rect.right - rect.left) / scale),
         fallback.line_advance(), format, palette_for(color));
     const int saved = SaveDC(hdc);
+    std::unique_ptr<std::remove_pointer_t<HDC>, decltype(&DeleteDC)> glyph_dc(nullptr, DeleteDC);
     IntersectClipRect(hdc, rect.left, rect.top, rect.right, rect.bottom);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, color);
@@ -567,32 +604,17 @@ void draw_game_text(
                 draw_glyph(hdc, glyph, left + glyph.offset_x * scale,
                     top + glyph.offset_y * scale, scale);
             } else if (!glyph.fallback.empty()) {
-                const auto* fallback_glyph = cached_fallback_glyph(
-                    hdc, fallback.handle(), blob ? layout.line_height : fallback.line_height(), fallback.requested_height(),
-                    fallback.weight(), fallback.uses_nokia_font(),
-                    glyph.fallback, glyph.advance);
+                if (!glyph_dc) glyph_dc.reset(CreateCompatibleDC(hdc));
+                const auto* fallback_glyph = glyph_dc ? cached_fallback_glyph(
+                    glyph_dc.get(), fallback.handle(), blob ? layout.line_height : fallback.line_height(),
+                    fallback.requested_height(), fallback.weight(), fallback.uses_nokia_font(),
+                    chinese, color, glyph.fallback, glyph.advance) : nullptr;
                 if (fallback_glyph != nullptr) {
-                    SetDCBrushColor(hdc, color);
-                    for (int y = 0; y < fallback_glyph->height; ++y) {
-                        for (int x = 0; x < fallback_glyph->width;) {
-                            if (fallback_glyph->pixels[
-                                    static_cast<std::size_t>(y) * fallback_glyph->width + x] == 0) {
-                                ++x;
-                                continue;
-                            }
-                            int end = x + 1;
-                            while (end < fallback_glyph->width &&
-                                fallback_glyph->pixels[
-                                    static_cast<std::size_t>(y) * fallback_glyph->width + end] != 0) {
-                                ++end;
-                            }
-                            const RECT pixels{
-                                left + x * scale, top + y * scale,
-                                left + end * scale, top + (y + 1) * scale};
-                            FillRect(hdc, &pixels, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-                            x = end;
-                        }
-                    }
+                    const auto previous_bitmap = SelectObject(glyph_dc.get(), fallback_glyph->bitmap.get());
+                    const int w = fallback_glyph->width, h = fallback_glyph->height;
+                    AlphaBlend(hdc, left, top, w * scale, h * scale, glyph_dc.get(), 0, 0, w, h,
+                        BLENDFUNCTION{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
+                    SelectObject(glyph_dc.get(), previous_bitmap);
                 } else {
                     TextOutW(hdc, left, top, glyph.fallback.data(),
                         static_cast<int>(glyph.fallback.size()));

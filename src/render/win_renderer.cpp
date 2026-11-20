@@ -383,13 +383,14 @@ void original_text(
     const RECT& logical_rect,
     const std::wstring& value,
     COLORREF color,
-    UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE) {
+    UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    GameTextStyle style = GameTextStyle::Normal) {
     const RECT physical{
         viewport.left + logical_rect.left * viewport.scale,
         viewport.top + logical_rect.top * viewport.scale,
         viewport.left + logical_rect.right * viewport.scale,
         viewport.top + logical_rect.bottom * viewport.scale};
-    draw_game_text(hdc, frame, physical, value, color, viewport.scale, format);
+    draw_game_text(hdc, frame, physical, value, color, viewport.scale, format, style);
 }
 
 std::optional<dr::DecodedImage> decode_original_png(std::span<const std::uint8_t> bytes) {
@@ -556,13 +557,13 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     const std::size_t first = menu.save_ready ? 0 : 1;
     const int visible_rows = static_cast<int>(lines.size() - first);
     const auto viewport = original_menu_viewport(client);
-    // The X3 photo gives a 23-pixel row pitch. YaHei at size 18 measures
-    // 24 pixels including vertical padding. Keep the old bitmap minimum.
-    int row_step = 15;
+    const bool chinese = uses_chinese_font(frame);
+    int row_step = chinese ? 1 : 15;
     for (std::size_t index = first; index < lines.size(); ++index) {
         auto& line = lines[index];
-        const auto size = measure_game_text(hdc, frame, line.label, kOriginalMenuWidth);
-        row_step = std::max(row_step, static_cast<int>(size.cy) - 1);
+        const auto size = measure_game_text(hdc, frame, line.label, kOriginalMenuWidth,
+            1, DT_SINGLELINE, GameTextStyle::MenuMedium);
+        row_step = std::max(row_step, static_cast<int>(size.cy) + (chinese ? 1 : -1));
         line.half_width = static_cast<int>(size.cx) / 2;
     }
     const int first_y = kOriginalMenuHeight - (visible_rows + 1) * row_step - 3;
@@ -595,9 +596,12 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     for (std::size_t index = first; index < lines.size(); ++index) {
         const auto& line = lines[index];
         const int y = first_y + static_cast<int>(index - first) * row_step;
+        // MIDP draws at row center + 1, then the font wrapper subtracts 12.
+        const int text_y = chinese ? y + row_step / 2 - 11 : y;
         original_text(hdc, frame, viewport,
-            RECT{0, y, kOriginalMenuWidth, y + row_step}, line.label,
-            RGB(255, 255, 255));
+            RECT{0, text_y, kOriginalMenuWidth, y + row_step}, line.label,
+            RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE | (chinese ? 0 : DT_VCENTER),
+            GameTextStyle::MenuMedium);
     }
 }
 

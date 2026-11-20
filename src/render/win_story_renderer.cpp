@@ -62,7 +62,7 @@ DialogueMeasure dialogue_measure(HDC hdc, const FrameState& frame) {
     const int max_width = frame.story.dialogue.hint ? 220 : 222;
     measure.content_height = std::max(12L, measure_game_text(
         hdc, frame, measure.text, max_width, 1, DT_WORDBREAK,
-        frame.story.dialogue.hint ? GameTextStyle::Hint : GameTextStyle::Normal).cy);
+        GameTextStyle::StorySmall).cy);
     return measure;
 }
 
@@ -181,7 +181,7 @@ void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& fra
             story_box(surface, ui, 1, canvas, 6, 197, 226, box_height);
             const auto hint = localized(frame, 30);
             const auto size = measure_game_text(
-                hdc, frame, hint, 200, 1, DT_SINGLELINE);
+                hdc, frame, hint, 200, 1, DT_SINGLELINE, GameTextStyle::StorySmall);
             const int label_width = std::max(1L, size.cx) + 10;
             const int label_height = std::max(12L, size.cy) + 4;
             story_box(surface, ui, 1, canvas, 16, 192 - label_height,
@@ -240,23 +240,23 @@ void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport) {
             RECT{text_x, text_y, text_x + (story.dialogue.hint ? 220 : 222),
                 std::min(canvas.y + 320, text_y + measure.content_height + 3)},
             measure.text, RGB(255, 255, 255), 1, DT_LEFT | DT_WORDBREAK,
-            story.dialogue.hint ? GameTextStyle::Hint : GameTextStyle::Normal);
+            GameTextStyle::StorySmall);
         if (story.dialogue.hint) {
             const auto label = localized(frame, 30);
-            const int label_height = std::max(12L, measure_game_text(
-                hdc, frame, label, 200, 1, DT_SINGLELINE).cy) + 4;
-            const int label_top = 192 - label_height;
+            // Original label position is (19, 200) with the system font's -12 adjustment.
+            const int label_y = canvas.y + (uses_chinese_font(frame) ? 188 : 185);
             draw_game_text(hdc, frame,
-                RECT{canvas.x + 19, canvas.y + label_top + label_height - 7,
-                    canvas.x + 210, canvas.y + label_top + label_height + 12},
-                label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE);
+                RECT{canvas.x + 19, label_y, canvas.x + 210, canvas.y + 207},
+                label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE, GameTextStyle::StorySmall);
         }
     }
     if (story.skip_label) {
+        const auto label = localized(frame, 65);
+        const int label_y = uses_chinese_font(frame) ? 318 - measure_game_text(
+            hdc, frame, label, 128, 1, DT_SINGLELINE, GameTextStyle::StorySmall).cy : 302;
         draw_game_text(hdc, frame,
-            RECT{canvas.x + 2, canvas.y + 302, canvas.x + 130, canvas.y + 320},
-            localized(frame, 65), RGB(255, 255, 255),
-            1, DT_LEFT | DT_SINGLELINE);
+            RECT{canvas.x + 2, canvas.y + label_y, canvas.x + 130, canvas.y + 320},
+            label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE, GameTextStyle::StorySmall);
     }
     if (saved_dc != 0) {
         RestoreDC(hdc, saved_dc);
