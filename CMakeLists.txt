@@ -32,6 +32,7 @@ add_executable(diamond_rush_win WIN32
   src/audio/audio_system.cpp
   src/audio/soundfont_midi_renderer.cpp
   src/core/asset_report.cpp
+  src/core/ending.cpp
   src/core/game_frame.cpp
   src/core/level_flow.cpp
   src/core/menu_flow.cpp
@@ -55,6 +56,7 @@ add_executable(diamond_rush_win WIN32
   src/render/win_board_bosses.cpp
   src/render/win_board_objects.cpp
   src/render/win_board_triggers.cpp
+  src/render/win_ending_renderer.cpp
   src/render/win_game_renderer.cpp
   src/render/win_renderer.cpp
   src/render/win_story_renderer.cpp

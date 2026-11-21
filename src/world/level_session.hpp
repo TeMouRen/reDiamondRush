@@ -395,6 +395,9 @@ public:
     [[nodiscard]] bool chest_opening() const noexcept;
     [[nodiscard]] bool chest_searching() const noexcept;
     [[nodiscard]] bool chest_displaying_reward() const noexcept;
+    [[nodiscard]] bool celebrating_world_treasure() const noexcept {
+        return treasure_completion_ticks_.has_value();
+    }
     [[nodiscard]] std::uint8_t chest_action_ticks() const noexcept;
     [[nodiscard]] std::uint8_t chest_search_animation() const noexcept;
     [[nodiscard]] std::optional<std::uint8_t> chest_reward_base() const noexcept;

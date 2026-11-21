@@ -501,14 +501,27 @@ void draw_original_splash(
     }
 }
 
-void blit_centered(SoftwareSurface& surface, const dr::RenderedSprite* sprite, int center_x, int center_y) {
-    if (sprite == nullptr) {
-        return;
+void draw_seal_backdrop(SoftwareSurface& surface, const FrameState& frame, int offset_y) {
+    const auto* floor = find_sprite_blob(frame, "0.f", 3);
+    if (floor != nullptr && !floor->modules_by_palette.empty() &&
+        !floor->modules_by_palette[0].empty()) {
+        const auto& tile = floor->modules_by_palette[0][0];
+        for (int y = (offset_y > 0 ? offset_y - tile.height : offset_y);
+             y < kOriginalMenuHeight; y += tile.height) {
+            for (int x = 0; x < kOriginalMenuWidth; x += tile.width) {
+                surface.blit(tile, x, y);
+            }
+        }
     }
-    surface.blit(
-        sprite->image,
-        center_x - static_cast<int>(sprite->image.width) / 2,
-        center_y - static_cast<int>(sprite->image.height) / 2);
+    blit_anchored(surface, cached_composition(find_sprite_blob(frame, "mmv.f", 0), 0, 0),
+                  60, 76 + offset_y);
+}
+
+void draw_seal_treasure(SoftwareSurface& surface, const FrameState& frame,
+                        std::size_t world, int center_x, int center_y) {
+    // The three gem compositions share the original 28x27 bounds.
+    blit_anchored(surface, cached_composition(find_sprite_blob(frame, "mmv.f", 3 - world), 0, 0),
+                  center_x - 14, center_y - 13);
 }
 
 void draw_brand(HDC hdc, const RECT& client, const FrameState& frame, const std::wstring& section) {
@@ -640,20 +653,6 @@ void draw_main_menu(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     }
 }
 
-void draw_seal_backdrop(SoftwareSurface& surface, const FrameState& frame) {
-    const auto* floor = find_sprite_blob(frame, "0.f", 3);
-    if (floor != nullptr && !floor->modules_by_palette.empty() &&
-        !floor->modules_by_palette[0].empty()) {
-        const auto& tile = floor->modules_by_palette[0][0];
-        for (int y = 0; y < kOriginalMenuHeight; y += tile.height) {
-            for (int x = 0; x < kOriginalMenuWidth; x += tile.width) {
-                surface.blit(tile, x, y);
-            }
-        }
-    }
-    blit_anchored(surface, cached_composition(find_sprite_blob(frame, "mmv.f", 0), 0, 0), 60, 76);
-}
-
 void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame) {
     const auto& menu = frame.menu;
     SoftwareSurface surface(kOriginalMenuWidth, kOriginalMenuHeight, 0xFF0B392Bu);
@@ -666,17 +665,41 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
             blit_anchored(surface, cached_composition(wheel, world + 1, 0), 60, 76);
         }
     }
-    constexpr std::array<std::pair<int, int>, 3> item_positions{{
-        {96, 113}, {144, 113}, {120, 159}}};
-    constexpr std::array<std::size_t, 3> world_icon_entries{3, 2, 1};
-    for (std::size_t index = 0; index < item_positions.size(); ++index) {
-        if ((menu.world_treasure_mask & (1u << index)) == 0) continue;
-        const auto* icon = find_sprite_blob(frame, "mmv.f", world_icon_entries[index]);
-        blit_centered(
-            surface,
-            cached_composition(icon, 0, 0),
-            item_positions[index].first,
-            item_positions[index].second);
+    const auto& gem = menu.world_seal_gem;
+    for (std::size_t world = 0; world < kSealGemPositions.size(); ++world) {
+        if ((menu.world_treasure_mask & (1u << world)) != 0 && (!gem || gem->world != world)) {
+            const auto [x, y] = kSealGemPositions[world];
+            draw_seal_treasure(surface, frame, world, x, y);
+        }
+    }
+    const auto viewport = original_menu_viewport(client);
+    constexpr auto font = GameTextStyle::StorySmall;
+    const auto* controls = find_sprite_blob(frame, "ui.f", 3);
+    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
+    constexpr COLORREF white = RGB(255, 255, 255);
+    const auto draw_back_label = [&] {
+        original_text(hdc, frame, viewport, RECT{0, 302, 218, 320}, localized(frame, 36), white,
+            DT_RIGHT | DT_SINGLELINE, font);
+    };
+    if (gem) {
+        const auto [x, y] = kSealGemPositions[gem->world];
+        const int age = static_cast<int>(menu.visual_tick - gem->started_at);
+        const int steps = std::min(age, gem->flash_start()) + 1;
+        draw_seal_treasure(surface, frame, gem->world,
+            std::min(x, gem->start + steps * gem->x_step),
+            std::min(y, gem->start + steps * gem->y_step));
+        const int flash = age - gem->flash_start();
+        const bool flashing = flash >= 0 && flash < gem->flash_ticks && flash % 2 == 1;
+        if (flashing) {
+            surface.fill(0, 0, kOriginalMenuWidth, kOriginalMenuHeight, 838860u * flash);
+        } else if (age >= gem->sparkle_start()) {
+            blit_anchored(surface, cached_animation_frame(find_sprite_blob(frame, "cm.f", 7),
+                gem->sparkle_animation, age - gem->sparkle_start(), 0), x - 12, y - 12);
+        }
+        present_original_menu(hdc, client, surface, viewport);
+        if (!flashing) draw_back_label();
+        return;
     }
     const auto selected = std::min<std::size_t>(menu.selected_item, 3);
     const auto* pointer = find_sprite_blob(frame, "mmv.f", 4);
@@ -707,7 +730,6 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
     }
     const auto prompt = action + L" " + localized(frame, 77) + L"\n" +
         localized(frame, destination_ids[selected]);
-    constexpr auto font = GameTextStyle::StorySmall;
     constexpr UINT format = DT_CENTER | DT_WORDBREAK;
     const auto size = measure_game_text(hdc, frame, prompt, 220, 1, format, font);
     const auto line_height = measure_game_text(hdc, frame, L"5", 220, 1, DT_SINGLELINE, font).cy;
@@ -715,15 +737,9 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
     draw_framed_panel(surface, find_sprite_blob(frame, "demoui.f", 0), 0, {0, 0},
         (240 - size.cx) / 2 - 3, 240 - line_height / 2 - 3, size.cx + 6, size.cy + 5,
         0xFF6C490Bu);
-    const auto* controls = find_sprite_blob(frame, "ui.f", 3);
-    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
-    blit_anchored(surface, cached_composition(controls, 0, 0), 223, 308);
-    const auto viewport = original_menu_viewport(client);
     present_original_menu(hdc, client, surface, viewport);
-    constexpr COLORREF white = RGB(255, 255, 255);
     original_text(hdc, frame, viewport, RECT{10, 228, 230, 302}, prompt, white, format, font);
-    original_text(hdc, frame, viewport, RECT{0, 302, 218, 320}, localized(frame, 36), white,
-        DT_RIGHT | DT_SINGLELINE, font);
+    draw_back_label();
 }
 
 void draw_shop_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
@@ -1534,6 +1550,12 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
             break;
         case dr::ScreenState::LevelComplete:
             draw_level_result(target, frame);
+            break;
+        case dr::ScreenState::Ending:
+            draw_ending_screen(target, rect, frame);
+            break;
+        case dr::ScreenState::Credits:
+            draw_credits_screen(target, rect, frame);
             break;
         case dr::ScreenState::GameOver:
             draw_game_screen(target, rect, frame);

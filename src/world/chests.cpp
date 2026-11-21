@@ -118,8 +118,7 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
         health_ = max_health_;
     }
     if (base >= 51 && base <= 53) {
-        // cGame.method_321() resets frameCounter when a world treasure is
-        // collected; method_236() returns to the level result after tick 140.
+        // The original holds the treasure pose for 140 ticks before returning to the seal.
         treasure_completion_ticks_ = std::uint16_t{0};
     }
     if (from_chest && !chest_reward_reopens_on_level_entry(base)) {

@@ -52,6 +52,8 @@ private:
     void navigate_world_map(int direction);
     void move_on_world_map(std::size_t destination, bool reveal = false);
     void update_world_map_move();
+    void begin_world_seal(std::size_t world);
+    void update_world_seal();
     void handle_action();
     void begin_confirmation(ConfirmationAction action, ScreenState return_screen);
     void execute_confirmation();
@@ -82,6 +84,8 @@ private:
     void play_gameplay_events(std::uint64_t now_ms);
     void persist_immediate_level_progress();
     void complete_active_level();
+    void begin_ending();
+    void update_ending();
     void load_save_record();
     bool store_save_record();
     void load_preferences();
@@ -100,6 +104,7 @@ private:
     AssetReport asset_report_;
     StoryPlayer story_;
     std::vector<std::string> default_text_;
+    std::string game_version_;
     std::string language_locale_;
     SaveSystem save_;
     InputState input_;
@@ -120,6 +125,9 @@ private:
     bool player_has_support_ = true;
     std::size_t immediate_progress_applied_count_ = 0;
     std::size_t immediate_save_applied_count_ = 0;
+    std::optional<std::uint64_t> world_treasure_save_retry_at_;
+    std::uint64_t ending_started_at_ = 0;
+    std::uint64_t ending_updated_at_ = 0;
 };
 
 }  // namespace dr

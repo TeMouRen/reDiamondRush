@@ -33,8 +33,7 @@ std::string normalized_locale(std::string_view locale) {
     return normalized;
 }
 
-std::string load_game_name(const std::filesystem::path& resource_root) {
-    constexpr std::string_view field = "MIDlet-Name: ";
+std::string load_midlet_property(const std::filesystem::path& resource_root, std::string_view field) {
     std::ifstream manifest(resource_root / "META-INF" / "MANIFEST.MF");
     for (std::string line; std::getline(manifest, line) && !line.empty();) {
         if (line.starts_with(field)) {
@@ -178,7 +177,8 @@ Runtime::Runtime(
         return;
     }
 
-    frame_.game_name = load_game_name(resource_root);
+    frame_.game_name = load_midlet_property(resource_root, "MIDlet-Name: ");
+    game_version_ = load_midlet_property(resource_root, "MIDlet-Version: ");
     std::string language_error;
     if (const auto fallback = TextCatalog::load_exact(resource_root, "xx", language_error)) {
         default_text_ = fallback->entries();
@@ -332,6 +332,15 @@ void Runtime::tick(double dt_seconds) {
     }
     if (menu.screen == ScreenState::LevelSelect && menu.world_map_move) {
         update_world_map_move();
+    }
+    if (menu.screen == ScreenState::Ending || menu.screen == ScreenState::Credits) {
+        update_ending();
+    } else if (menu.screen == ScreenState::WorldSelect && menu.world_seal_gem) {
+        update_world_seal();
+    }
+    if (world_treasure_save_retry_at_ && menu.visual_tick >= *world_treasure_save_retry_at_) {
+        world_treasure_save_retry_at_ = menu.visual_tick + 20;
+        store_save_record();
     }
     if (frame_.menu.screen == ScreenState::Game && gameplay_) {
         gameplay_step_accumulator_ += clamped_dt;
@@ -511,6 +520,8 @@ std::wstring Runtime::screen_label() const {
     case ScreenState::Game: return L"game";
     case ScreenState::Pause: return L"pause";
     case ScreenState::LevelComplete: return L"level complete";
+    case ScreenState::Ending: return L"ending";
+    case ScreenState::Credits: return L"credits";
     case ScreenState::GameOver: return L"game over";
     case ScreenState::Help: return L"help";
     case ScreenState::Confirm: return L"confirm";

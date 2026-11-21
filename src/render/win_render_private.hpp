@@ -212,6 +212,9 @@ const RenderedSprite* cached_animation_frame(
     std::uint8_t transform = 0);
 void blit_anchored(
     SoftwareSurface& surface, const RenderedSprite* sprite, int anchor_x, int anchor_y);
+void draw_seal_backdrop(SoftwareSurface& surface, const FrameState& frame, int offset_y = 0);
+void draw_seal_treasure(SoftwareSurface& surface, const FrameState& frame,
+                        std::size_t world, int center_x, int center_y);
 void blit_ui_number_right(
     SoftwareSurface& surface,
     int right,
@@ -236,5 +239,7 @@ void draw_story_surface(SoftwareSurface& surface, const FrameState& frame,
 void draw_story_text(HDC hdc, const StoryTextLayout& text);
 void draw_game_screen(HDC hdc, const RECT& client, const FrameState& frame);
 void draw_game_debug_panel(HDC hdc, const RECT& client, const FrameState& frame);
+void draw_ending_screen(HDC hdc, const RECT& client, const FrameState& frame);
+void draw_credits_screen(HDC hdc, const RECT& client, const FrameState& frame);
 
 }  // namespace dr::win

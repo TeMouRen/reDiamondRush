@@ -479,17 +479,28 @@ void Runtime::persist_immediate_level_progress() {
     }
     if (has_pending_save) {
         // The original sets byte 2 before saving the collected treasure immediately.
+        const bool world_treasure = gameplay_->celebrating_world_treasure();
         frame_.menu.world_treasure_mask = world_treasure_mask(*save_record_, worlds_);
+        if (world_treasure) {
+            frame_.menu.world_treasure_mask |= static_cast<std::uint8_t>(1u << frame_.menu.world_index);
+        }
         save_record_->bytes[2] |= frame_.menu.world_treasure_mask;
         if (store_save_record()) {
             immediate_save_applied_count_ =
                 gameplay_->immediate_saved_markers().size();
+        } else if (world_treasure) {
+            // Gameplay keeps retrying until it leaves the level for the seal.
+            world_treasure_save_retry_at_ = frame_.menu.visual_tick + 20;
         }
     }
 }
 
 void Runtime::complete_active_level() {
     auto& menu = frame_.menu;
+    if (gameplay_ && gameplay_->celebrating_world_treasure()) {
+        begin_world_seal(menu.world_index);
+        return;
+    }
     menu.result_started_at = menu.visual_tick;
     menu.result_revealed = false;
     menu.new_result_awards = 0;
@@ -580,6 +591,7 @@ bool Runtime::store_save_record() {
     // A failed replacement leaves any previous save available to continue.
     if (stored) {
         frame_.menu.save_ready = true;
+        world_treasure_save_retry_at_.reset();
     }
     return stored;
 }
@@ -595,6 +607,7 @@ bool Runtime::rebuild_new_game() {
         return false;
     }
     save_record_ = std::move(new_record);
+    world_treasure_save_retry_at_.reset();
     reset_story();
     auto& menu = frame_.menu;
     menu.story_prologue = false;

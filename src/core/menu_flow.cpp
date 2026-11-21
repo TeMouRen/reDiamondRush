@@ -36,6 +36,11 @@ int handset_key(int key) noexcept {
 
 void Runtime::on_key_down(int vk_code) {
     vk_code = handset_key(vk_code);
+    if (frame_.menu.screen == ScreenState::Ending || frame_.menu.world_seal_gem ||
+        (frame_.menu.screen == ScreenState::Game && gameplay_ &&
+         gameplay_->celebrating_world_treasure())) {
+        return;
+    }
     if (frame_.menu.screen == ScreenState::Game && story_.active()) {
         if (vk_code == 0x20 || vk_code == 0x0D || vk_code == 0x58 || vk_code == 0x5A) {
             if (!input_.action) {
@@ -241,6 +246,30 @@ void Runtime::on_key_up(int vk_code) {
     }
 }
 
+void Runtime::begin_world_seal(std::size_t world) {
+    auto& menu = frame_.menu;
+    reset_story();
+    audio_.stop();
+    gameplay_.reset();
+    frame_.active_level.reset();
+    frame_.active_map.reset();
+    menu.screen = ScreenState::WorldSelect;
+    menu.selected_item = world;
+    menu.world_seal_gem = WorldSealGem{world, menu.visual_tick};
+}
+
+void Runtime::update_world_seal() {
+    auto& menu = frame_.menu;
+    const auto& gem = *menu.world_seal_gem;
+    if (menu.visual_tick - gem.started_at < static_cast<std::uint64_t>(gem.duration())) {
+        return;
+    }
+    menu.world_seal_gem.reset();
+    if ((menu.world_treasure_mask & 0x07u) == 0x07u) {
+        begin_ending();
+    }
+}
+
 void Runtime::handle_press(int vk_code) {
     if (frame_.menu.screen == ScreenState::LevelSelect && frame_.menu.world_map_move) {
         return;
@@ -399,6 +428,8 @@ void Runtime::handle_navigation(int direction) {
             (static_cast<int>(menu.selected_item) + direction + 6) % 6);
         break;
     case ScreenState::LevelComplete:
+    case ScreenState::Ending:
+    case ScreenState::Credits:
     case ScreenState::GameOver:
     case ScreenState::Help:
         break;
@@ -556,6 +587,9 @@ void Runtime::handle_action() {
             break;
         }
         return_to_world_map(menu.selected_item, menu.selected_item != menu.level_index);
+        break;
+    case ScreenState::Ending:
+    case ScreenState::Credits:
         break;
     case ScreenState::GameOver:
         restore_checkpoint();

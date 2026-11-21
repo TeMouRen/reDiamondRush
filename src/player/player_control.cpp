@@ -18,7 +18,7 @@ bool Runtime::gameplay_input_gated() const noexcept {
         gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
         gameplay_->health() == 0 || gameplay_->entering() ||
         gameplay_->exiting() || gameplay_->combat_gate_cutscene_active() ||
-        gameplay_->chest_opening() || gameplay_->actioning();
+        gameplay_->chest_opening() || gameplay_->celebrating_world_treasure() || gameplay_->actioning();
 }
 
 void Runtime::process_gameplay_input(bool gated_before_step) {

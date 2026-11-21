@@ -6,6 +6,7 @@
 #include <optional>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "world/world_map.hpp"
@@ -27,6 +28,8 @@ enum class ScreenState : std::uint8_t {
     Game,
     Pause,
     LevelComplete,
+    Ending,
+    Credits,
     GameOver,
     Help,
     Confirm,
@@ -63,6 +66,34 @@ struct WorldMapMove final {
     }
     [[nodiscard]] int duration() const noexcept {
         return walk_start() + (pixels + walk_step - 1) / walk_step;
+    }
+};
+
+inline constexpr std::array<std::pair<int, int>, 3> kSealGemPositions{{
+    {96, 113}, {144, 113}, {120, 159}}};
+
+struct WorldSealGem final {
+    static constexpr int start = 10;
+    static constexpr int x_step = 3;
+    static constexpr int y_step = 2;
+    static constexpr int flash_ticks = 20;
+    static constexpr std::size_t sparkle_animation = 5;
+    static constexpr int sparkle_ticks = 22; // cm.f entry 7, animation 5
+
+    std::size_t world;
+    std::uint64_t started_at;
+
+    [[nodiscard]] int flash_start() const noexcept {
+        const auto [x, y] = kSealGemPositions[world];
+        // The handset moves the gem before drawing each frame and flashes on arrival.
+        return std::max((x - start + x_step - 1) / x_step,
+                        (y - start + y_step - 1) / y_step) - 1;
+    }
+    [[nodiscard]] int sparkle_start() const noexcept {
+        return flash_start() + flash_ticks;
+    }
+    [[nodiscard]] int duration() const noexcept {
+        return sparkle_start() + sparkle_ticks;
     }
 };
 
@@ -108,6 +139,7 @@ struct MenuFrame final {
     std::size_t total_special_collected = 0;
     std::size_t total_special_collectibles = 0;
     std::uint8_t world_treasure_mask = 0;
+    std::optional<WorldSealGem> world_seal_gem;
     static constexpr std::array<std::size_t, 3> seal_requirements{0, 10, 25};
     [[nodiscard]] bool seal_destination_available(std::size_t destination) const noexcept {
         return destination == 3 || (destination < seal_requirements.size() &&
@@ -189,6 +221,18 @@ struct LanguageOption final {
     std::string display_name;
 };
 
+enum class EndingPhase { Seal, Flash, Shake, Still, Rain, Congratulations };
+
+struct EndingFrame {
+    EndingPhase phase = EndingPhase::Seal;
+    bool wheel_visible = true;
+    std::uint32_t flash_color = 0;
+    int offset_y = 0;
+    std::uint64_t rain_ticks = 0;
+    int credits_scroll = 0;
+    std::vector<std::string> credits_lines;
+};
+
 struct FrameState {
     std::uint32_t clear_color = 0x00233A5A;
     std::optional<DecodedImage> ui_sprite;
@@ -217,6 +261,7 @@ struct FrameState {
     bool font_character_map_ready = false;
     MenuFrame menu;
     StoryFrame story;
+    EndingFrame ending;
 };
 
 }  // namespace dr
