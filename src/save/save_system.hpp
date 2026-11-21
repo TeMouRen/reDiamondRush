@@ -15,6 +15,9 @@
 namespace dr {
 
 struct SavedLevel final {
+    static constexpr std::uint8_t cleared_flag = 0x02;
+    static constexpr std::uint8_t unlocked_flag = 0x40;
+
     std::uint8_t special_collected_count = 0;
     std::uint8_t special_collectible_total = 0;
     std::uint8_t flags = 0;

@@ -956,6 +956,7 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                 continue;
             }
             const auto [node_x, node_y] = point_for(node->x, node->y);
+            const bool unlocked = frame.world_level_unlocked(node->value);
             visited_levels[node->value] = true;
             // Match Java's x-major/y-minor visitation and original link order;
             // reversing an edge also reverses the dotted path's phase.
@@ -967,17 +968,21 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                     continue;
                 }
                 const bool secret_path = node->kind == 1 || target->kind == 1;
-                // Windows selection permits every linked level, so render
-                // every selectable node and its paths in the open state.
-                const std::size_t path_composition = secret_path ? 8u : 2u;
+                const bool target_unlocked = frame.world_level_unlocked(target->value);
+                if (secret_path && !unlocked && !target_unlocked) {
+                    continue;
+                }
+                const bool path_unlocked = unlocked && target_unlocked;
+                const std::size_t path_composition = secret_path
+                    ? (path_unlocked ? 8u : 4u) : (path_unlocked ? 2u : 3u);
                 const auto [target_x, target_y] = point_for(target->x, target->y);
                 draw_path(node_x + 6, node_y + 6, target_x + 6, target_y + 6,
                           path_composition);
             }
-            if (node->kind > 1) {
+            const bool secret_level = node->kind == 1;
+            if (node->kind > 1 || (secret_level && !unlocked)) {
                 continue;
             }
-            const bool secret_level = node->kind == 1;
             const int icon_offset = secret_level ? 2 : 0;
             const auto archive_level = static_cast<std::size_t>(node->value);
             const bool all_collected =
@@ -985,12 +990,12 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                 archive_level < frame.world_level_special_collectible_totals.size() &&
                 frame.world_level_special_collected_counts[archive_level] ==
                     frame.world_level_special_collectible_totals[archive_level];
-            if (all_collected) {
+            if (unlocked && all_collected) {
                 draw_map_frame(map_icons, secret_level ? 18u : 17u,
                                node_x + icon_offset, node_y + icon_offset);
             }
             const std::size_t node_composition =
-                secret_level ? 9u : node->link_count > 2 ? 13u : 0u;
+                secret_level ? 9u : !unlocked ? 1u : node->link_count > 2 ? 13u : 0u;
             draw_map_frame(map_icons, node_composition,
                            node_x + icon_offset, node_y + icon_offset);
             constexpr std::array<std::uint8_t, 3> treasure_levels{8, 9, 10};

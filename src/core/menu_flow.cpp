@@ -422,7 +422,7 @@ void Runtime::navigate_world_map(int direction) {
             map.nodes.begin(), map.nodes.end(), [&](const WorldMapNode& node) {
                 return node.x == link.x && node.y == link.y;
             });
-        if (found == map.nodes.end()) {
+        if (found == map.nodes.end() || !frame_.world_level_unlocked(found->value)) {
             continue;
         }
         const int dx = static_cast<int>(found->x) - static_cast<int>(current.x);
@@ -507,7 +507,7 @@ void Runtime::handle_action() {
         buy_shop_item();
         break;
     case ScreenState::LevelSelect:
-        enter_level(menu.level_index);
+        enter_level();
         break;
     case ScreenState::LevelPreview:
         if (menu.selected_item == 0) {
@@ -554,11 +554,7 @@ void Runtime::handle_action() {
             menu.result_revealed = true;
             break;
         }
-        gameplay_.reset();
-        menu.screen = ScreenState::LevelSelect;
-        menu.selected_item = menu.level_index;
-        frame_.active_level.reset();
-        sync_world_map_progress();
+        return_to_world_map(menu.selected_item);
         break;
     case ScreenState::GameOver:
         restore_checkpoint();
@@ -605,11 +601,7 @@ void Runtime::execute_confirmation() {
     case ConfirmationAction::ReturnToMap:
         reset_story();
         menu.story_prologue = false;
-        gameplay_.reset();
-        frame_.active_level.reset();
-        menu.screen = ScreenState::LevelSelect;
-        menu.selected_item = menu.level_index;
-        sync_world_map_progress();
+        return_to_world_map(menu.level_index);
         break;
     case ConfirmationAction::ReturnToMenu:
         return_to_menu();

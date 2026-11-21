@@ -168,7 +168,11 @@ struct FrameState {
     std::optional<DecodedImage> ui_sprite;
     std::array<std::vector<std::uint8_t>, 3> splash_images;
     std::vector<SpritePack> sprite_packs;
-    std::vector<std::uint8_t> world_level_flags;
+    std::vector<bool> world_levels_unlocked;
+    [[nodiscard]] bool world_level_unlocked(std::size_t archive_level) const noexcept {
+        return archive_level == 0 || (archive_level < world_levels_unlocked.size() &&
+            world_levels_unlocked[archive_level]);
+    }
     std::vector<std::uint8_t> world_level_special_collected_counts;
     std::vector<std::uint8_t> world_level_special_collectible_totals;
     std::optional<WorldMap> world_map;

@@ -156,6 +156,7 @@ void GameplaySession::restore_checkpoint_state() {
     rock_physics_tick_.reset();
     entering_ = false;
     exiting_ = false;
+    used_secret_exit_ = false;
     entrance_steps_remaining_ = 0;
     transition_ticks_ = 0;
     completed_ = false;

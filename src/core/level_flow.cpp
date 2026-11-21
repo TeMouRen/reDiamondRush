@@ -17,6 +17,69 @@ bool is_treasure_level(std::size_t world_index, std::size_t level_index) noexcep
         (world_index == 2 && level_index == 10);
 }
 
+const WorldMapNode* linked_node(const WorldMap& map, const WorldMapLink& link) {
+    const auto node = std::find_if(map.nodes.begin(), map.nodes.end(),
+        [&](const WorldMapNode& candidate) { return candidate.x == link.x && candidate.y == link.y; });
+    return node == map.nodes.end() ? nullptr : &*node;
+}
+
+bool unlock_level(GameSaveRecord& save, std::size_t world_index, std::size_t level) {
+    auto& world = save.worlds[world_index];
+    if (level >= world.levels.size() || (world.levels[level].flags & SavedLevel::unlocked_flag)) {
+        return false;
+    }
+    auto& flags = world.levels[level].flags;
+    flags |= SavedLevel::unlocked_flag;
+    save.bytes[world.level_offsets[level] + 2] = flags;
+    return true;
+}
+
+std::optional<std::size_t> next_node_after_clear(const WorldMap& map, const WorldMapNode& node) {
+    if (node.value == 0 || node.links.size() > 1) {
+        for (const auto& link : node.links) {
+            const auto* next = linked_node(map, link);
+            if (next && next->value == node.value + 1) {
+                return static_cast<std::size_t>(next - map.nodes.data());
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+void restore_legacy_unlocks(GameSaveRecord& save, const std::vector<WorldMap>& maps) {
+    for (std::size_t w = 0; w < std::min(maps.size(), save.worlds.size()); ++w) {
+        const auto& map = maps[w];
+        const auto& levels = save.worlds[w].levels;
+        if (std::any_of(levels.begin(), levels.end(), [](const SavedLevel& level) {
+                return (level.flags & SavedLevel::unlocked_flag) != 0;
+            })) {
+            continue;
+        }
+        for (const auto& node : map.nodes) {
+            if (node.value >= levels.size() || !(levels[node.value].flags & SavedLevel::cleared_flag)) {
+                continue;
+            }
+            // Older port saves could clear stages out of order. Make each cleared
+            // stage reachable by opening its earlier links back to the start.
+            for (const auto* route = &node; route && route->value != 0;) {
+                unlock_level(save, w, route->value);
+                const auto* previous = route;
+                route = nullptr;
+                for (const auto& link : previous->links) {
+                    const auto* neighbor = linked_node(map, link);
+                    if (neighbor && neighbor->value < previous->value) {
+                        route = neighbor;
+                        break;
+                    }
+                }
+            }
+            if (const auto next = next_node_after_clear(map, node)) {
+                unlock_level(save, w, map.nodes[*next].value);
+            }
+        }
+    }
+}
+
 std::uint8_t world_treasure_mask(const GameSaveRecord& save, const std::vector<WorldArchive>& worlds) {
     std::uint8_t mask = save.bytes[2] & 7u;
     // Older port saves cleared the treasure chest coordinate without setting byte 2.
@@ -71,7 +134,7 @@ bool Runtime::prologue_completed(const GameSaveRecord& save) {
     // Older port saves never wrote the demo flag.
     return std::any_of(save.worlds.begin(), save.worlds.end(), [](const SavedWorld& world) {
         return std::any_of(world.levels.begin(), world.levels.end(),
-            [](const SavedLevel& level) { return (level.flags & 2u) != 0; });
+            [](const SavedLevel& level) { return (level.flags & SavedLevel::cleared_flag) != 0; });
     });
 }
 
@@ -84,9 +147,10 @@ void Runtime::load_save_record() {
         const auto stored_bytes = save_.load(kSaveFileName, load_error);
         if (stored_bytes) {
             std::string stored_parse_error;
-            const auto stored_record = parse_game_save(*stored_bytes, stored_parse_error);
+            auto stored_record = parse_game_save(*stored_bytes, stored_parse_error);
             if (stored_record) {
-                save_record_ = stored_record;
+                restore_legacy_unlocks(*stored_record, maps_);
+                save_record_ = std::move(stored_record);
             } else {
                 asset_report_.errors.push_back("stored save validation: " + stored_parse_error);
             }
@@ -130,15 +194,9 @@ void Runtime::enter_world(std::size_t world_index) {
     sync_world_map_progress();
 }
 
-void Runtime::enter_level(std::size_t level_index) {
-    if (level_index >= level_count_for_current_world()) {
-        return;
-    }
-    reset_story();
-    frame_.menu.story_prologue = false;
-    frame_.menu.level_index = level_index;
+void Runtime::enter_level() {
     const auto archive_level = selected_archive_level();
-    if (!archive_level) {
+    if (!archive_level || !frame_.world_level_unlocked(*archive_level)) {
         return;
     }
     frame_.menu.archive_level_index = *archive_level;
@@ -287,7 +345,7 @@ void Runtime::finish_prologue() {
         store_save_record();
     }
     enter_world(0);
-    enter_level(0);
+    enter_level();
 }
 
 void Runtime::step_story(std::uint64_t now_ms) {
@@ -433,22 +491,22 @@ void Runtime::complete_active_level() {
     menu.result_started_at = menu.visual_tick;
     menu.result_revealed = false;
     menu.new_result_awards = 0;
+    menu.selected_item = menu.level_index;
     reset_story();
     audio_.stop();
-    static_cast<void>(audio_.play(
-        SoundId::LevelClear,
-        static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
+    menu.screen = ScreenState::LevelComplete;
     if (!gameplay_ || !save_record_ ||
         frame_.menu.world_index >= save_record_->worlds.size()) {
-        frame_.menu.screen = ScreenState::LevelComplete;
         return;
     }
     const auto archive_level = selected_archive_level();
     if (!archive_level ||
         *archive_level >= save_record_->worlds[frame_.menu.world_index].levels.size()) {
-        frame_.menu.screen = ScreenState::LevelComplete;
         return;
     }
+    const auto& map = *frame_.active_map;
+    const auto& node = map.nodes[menu.level_index];
+    const bool secret_exit = node.kind == 0 && gameplay_->used_secret_exit();
 
     save_record_->player_lives = gameplay_->lives();
     save_record_->max_health = gameplay_->max_health();
@@ -459,9 +517,6 @@ void Runtime::complete_active_level() {
     save_record_->bytes[9] = save_record_->tool_state;
     save_record_->bytes[10] = save_record_->diving_gear ? 1 : 0;
 
-    const auto before_diamonds = save_record_->bytes.size() >= 8
-        ? static_cast<std::size_t>(save_record_->bytes[4] | (save_record_->bytes[5] << 8))
-        : 0;
     std::string progress_error;
     if (!apply_level_progress(
             *save_record_,
@@ -469,16 +524,31 @@ void Runtime::complete_active_level() {
             *archive_level,
             gameplay_->processed_markers(),
             gameplay_->special_collectible_markers(),
-            gameplay_->diamonds_collected(),
+            secret_exit ? 0 : gameplay_->diamonds_collected(),
             progress_error)) {
         frame_.menu.save_ready = false;
-        frame_.menu.screen = ScreenState::LevelComplete;
         return;
     }
-    const auto after_diamonds = static_cast<std::size_t>(
-        save_record_->bytes[4] | (save_record_->bytes[5] << 8));
+    if (secret_exit) {
+        for (const auto& link : node.links) {
+            const auto* next = linked_node(map, link);
+            if (next && next->kind == 1 && next->value > node.value &&
+                next->value < save_record_->worlds[menu.world_index].levels.size()) {
+                unlock_level(*save_record_, menu.world_index, next->value);
+                menu.selected_item = static_cast<std::size_t>(next - map.nodes.data());
+            }
+        }
+        store_save_record();
+        return_to_world_map(menu.selected_item);
+        return;
+    }
+
+    static_cast<void>(audio_.play(
+        SoundId::LevelClear,
+        static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
     auto& world = save_record_->worlds[menu.world_index];
     auto& flags = world.levels[*archive_level].flags;
+    flags |= SavedLevel::cleared_flag;
     const auto earned = menu.earned_result_awards();
     for (std::size_t row = 0; row < earned.size(); ++row) {
         const auto bit = static_cast<std::uint8_t>(4u << row);
@@ -490,12 +560,12 @@ void Runtime::complete_active_level() {
     }
     save_record_->bytes[world.level_offsets[*archive_level] + 2] = flags;
     save_record_->bytes[3] = save_record_->player_lives;
-    frame_.menu.total_collected += after_diamonds - before_diamonds;
-    frame_.menu.total_special_collected = save_record_->special_collectibles_collected;
-    frame_.menu.player_lives = save_record_->player_lives;
+    if (const auto next = next_node_after_clear(map, node);
+        next && unlock_level(*save_record_, menu.world_index, map.nodes[*next].value)) {
+        menu.selected_item = *next;
+    }
     store_save_record();
-    frame_.menu.screen = ScreenState::LevelComplete;
-    frame_.menu.selected_item = 0;
+    sync_world_map_progress();
 }
 
 bool Runtime::store_save_record() {
@@ -537,18 +607,18 @@ bool Runtime::rebuild_new_game() {
 }
 
 void Runtime::sync_world_map_progress() {
-    frame_.world_level_flags.clear();
+    frame_.world_levels_unlocked.clear();
     frame_.world_level_special_collected_counts.clear();
     frame_.world_level_special_collectible_totals.clear();
     if (!save_record_ || frame_.menu.world_index >= save_record_->worlds.size()) {
         return;
     }
     const auto& levels = save_record_->worlds[frame_.menu.world_index].levels;
-    frame_.world_level_flags.reserve(levels.size());
+    frame_.world_levels_unlocked.reserve(levels.size());
     frame_.world_level_special_collected_counts.reserve(levels.size());
     frame_.world_level_special_collectible_totals.reserve(levels.size());
     for (const auto& level : levels) {
-        frame_.world_level_flags.push_back(level.flags);
+        frame_.world_levels_unlocked.push_back((level.flags & SavedLevel::unlocked_flag) != 0);
         frame_.world_level_special_collected_counts.push_back(level.special_collected_count);
         frame_.world_level_special_collectible_totals.push_back(level.special_collectible_total);
     }
@@ -558,11 +628,15 @@ void Runtime::sync_world_map_progress() {
     frame_.menu.player_lives = save_record_->player_lives;
 }
 
-std::size_t Runtime::level_count_for_current_world() const {
-    if (frame_.menu.world_index >= maps_.size() || !map_ready_[frame_.menu.world_index]) {
-        return 0;
-    }
-    return maps_[frame_.menu.world_index].nodes.size();
+void Runtime::return_to_world_map(std::size_t node_index) {
+    gameplay_.reset();
+    frame_.active_level.reset();
+    auto& menu = frame_.menu;
+    menu.screen = ScreenState::LevelSelect;
+    menu.level_index = node_index;
+    menu.selected_item = node_index;
+    menu.archive_level_index = selected_archive_level().value_or(0);
+    sync_world_map_progress();
 }
 
 std::optional<std::size_t> Runtime::selected_archive_level() const {

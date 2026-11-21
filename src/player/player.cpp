@@ -205,6 +205,7 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     const auto exit_trigger = static_cast<std::uint8_t>(
         level_.trigger_tiles[player_tile] & 0xff);
     if (exit_trigger == kExitTrigger || exit_trigger == kAutoWalkExitTrigger) {
+        used_secret_exit_ = exit_trigger == kAutoWalkExitTrigger;
         if (!play_door_transitions_) {
             completed_ = true;
             return MoveResult::Completed;

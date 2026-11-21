@@ -57,7 +57,7 @@ private:
     void refresh_shop_state();
     void buy_shop_item();
     void enter_world(std::size_t world_index);
-    void enter_level(std::size_t level_index);
+    void enter_level();
     void load_active_level();
     [[nodiscard]] static bool prologue_completed(const GameSaveRecord& save);
     void start_prologue();
@@ -87,7 +87,7 @@ private:
     [[nodiscard]] bool select_language(std::size_t index, bool persist);
     [[nodiscard]] bool rebuild_new_game();
     void return_to_menu();
-    [[nodiscard]] std::size_t level_count_for_current_world() const;
+    void return_to_world_map(std::size_t node_index);
     [[nodiscard]] std::optional<std::size_t> selected_archive_level() const;
     [[nodiscard]] std::wstring screen_label() const;
     void update_clear_color();

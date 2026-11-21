@@ -354,6 +354,7 @@ public:
     [[nodiscard]] const std::vector<std::pair<std::uint8_t, std::uint8_t>>&
         immediate_saved_markers() const noexcept;
     [[nodiscard]] bool completed() const noexcept;
+    [[nodiscard]] bool used_secret_exit() const noexcept { return used_secret_exit_; }
     [[nodiscard]] bool dead() const noexcept;
     [[nodiscard]] std::uint8_t health() const noexcept;
     [[nodiscard]] std::uint8_t max_health() const noexcept;
@@ -804,6 +805,7 @@ private:
     bool play_door_transitions_ = false;
     bool entering_ = false;
     bool exiting_ = false;
+    bool used_secret_exit_ = false;
     std::uint16_t entrance_steps_remaining_ = 0;
     std::uint8_t transition_ticks_ = 0;
     MoveDirection transition_direction_ = MoveDirection::Right;

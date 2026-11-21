@@ -410,11 +410,7 @@ bool apply_level_progress(
             error)) {
         return false;
     }
-    auto& level = save.worlds[world_index].levels[level_index];
-    level.flags = static_cast<std::uint8_t>(level.flags | 2u);
-    const auto record = static_cast<std::size_t>(
-        save.worlds[world_index].level_offsets[level_index]);
-    save.bytes[record + 2] = level.flags;
+    const auto& level = save.worlds[world_index].levels[level_index];
     const auto new_special_collectibles = static_cast<std::size_t>(
         level.special_collected_count) -
         previous_special_collectibles;
