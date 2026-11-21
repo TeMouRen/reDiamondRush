@@ -12,10 +12,10 @@ public:
     void draw_terrain();
     void draw_bosses();
     void draw_objects();
-    void draw_angkor_traps();
+    void draw_angkor_traps(bool wide_view);
     void draw_lit_seal();
     void draw_player();
-    void draw_water(bool advance_splash = true);
+    void draw_water();
     void draw_ice_beams();
     void draw_foreground();
     void draw_effects_and_reward(const SpriteBlob* gameplay_ui);

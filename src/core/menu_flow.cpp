@@ -36,13 +36,6 @@ int handset_key(int key) noexcept {
 
 void Runtime::on_key_down(int vk_code) {
     vk_code = handset_key(vk_code);
-    auto& screen = frame_.menu.screen;
-    if (screen == ScreenState::LevelOverview) {
-        if (vk_code == 'M' || vk_code == 0x1B) {
-            screen = ScreenState::Game;
-        }
-        return;
-    }
     if (frame_.menu.screen == ScreenState::Ending || frame_.menu.world_seal_gem ||
         (frame_.menu.screen == ScreenState::Game && gameplay_ &&
          gameplay_->celebrating_world_treasure())) {
@@ -67,17 +60,6 @@ void Runtime::on_key_down(int vk_code) {
     }
     if (frame_.menu.screen == ScreenState::Game && gameplay_ &&
         gameplay_->prologue_player_hidden()) {
-        return;
-    }
-    if (vk_code == 'M' && screen == ScreenState::Game && gameplay_ &&
-        frame_.active_level && !gameplay_->has_story_request() &&
-        !gameplay_->entering() && !gameplay_->exiting() &&
-        !gameplay_->combat_gate_cutscene_active()) {
-        input_ = {};
-        no_keys_pressed_ = true;
-        gameplay_action_pending_ = false;
-        gameplay_suicide_pending_ = false;
-        screen = ScreenState::LevelOverview;
         return;
     }
     switch (vk_code) {
@@ -456,7 +438,6 @@ void Runtime::handle_navigation(int direction) {
         menu.selected_item = static_cast<std::size_t>(
             (static_cast<int>(menu.selected_item) + direction + 2) % 2);
         break;
-    case ScreenState::LevelOverview:
     case ScreenState::Game:
         break;
     }
@@ -607,7 +588,6 @@ void Runtime::handle_action() {
         }
         return_to_world_map(menu.selected_item, menu.selected_item != menu.level_index);
         break;
-    case ScreenState::LevelOverview:
     case ScreenState::Ending:
     case ScreenState::Credits:
         break;

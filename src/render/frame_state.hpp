@@ -26,7 +26,6 @@ enum class ScreenState : std::uint8_t {
     LevelSelect,
     LevelPreview,
     Game,
-    LevelOverview,
     Pause,
     LevelComplete,
     Ending,

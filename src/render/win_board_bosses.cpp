@@ -186,7 +186,7 @@ void BoardPainter::draw_bosses() {
     draw_angkor_boss_openings();
 }
 
-void BoardPainter::draw_angkor_traps() {
+void BoardPainter::draw_angkor_traps(bool wide_view) {
     const auto* angkor_level5_flame = find_sprite_blob(frame, "mm0.f", 0);
     const auto* angkor_level5_pillar = find_sprite_blob(frame, "mm0.f", 1);
     const auto* angkor_level5_flash = find_sprite_blob(frame, "mm0.f", 2);
@@ -221,7 +221,7 @@ void BoardPainter::draw_angkor_traps() {
 
         // cGame.method_187() draws the two mirrored pillars at world x=10 and
         // x=14, anchored to y=42, only while the camera is in their corridor.
-        if (camera_pixel_y + 0 < 1008 && camera_pixel_y + 0 > 592) {
+        if (wide_view || (camera_pixel_y < 1008 && camera_pixel_y > 592)) {
             draw_pillar(10 * tile_size, 0);
             draw_pillar(14 * tile_size, 1);
         }

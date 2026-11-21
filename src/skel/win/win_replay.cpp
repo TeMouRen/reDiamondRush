@@ -149,7 +149,6 @@ std::string_view screen_name(ScreenState screen) {
     case ScreenState::LevelSelect: return "level-select";
     case ScreenState::LevelPreview: return "level-preview";
     case ScreenState::Game: return "game";
-    case ScreenState::LevelOverview: return "level-overview";
     case ScreenState::Pause: return "pause";
     case ScreenState::LevelComplete: return "level-complete";
     case ScreenState::Ending: return "ending";

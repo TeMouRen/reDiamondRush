@@ -1352,17 +1352,27 @@ HDC FramePainter::BufferedCanvas::ensure(HDC reference, int width, int height) {
     return dc_;
 }
 
-CanvasViewport game_canvas_viewport(const RECT& client) {
-    int width = std::max(1L, client.right - client.left);
-    int height = std::max(1L, client.bottom - client.top);
 #ifdef _DEBUG
+RECT debug_game_area(const RECT& client) {
+    RECT area = client;
     // Tools occupy shell space, never pixels of the original game canvas.
-    if (width >= 480) {
-        width -= 220;
+    if (area.right - area.left >= 480) {
+        area.right -= 220;
     } else {
-        height = std::max(1, height - 64);
+        area.bottom = std::max(area.top + 1, area.bottom - 64);
     }
+    return area;
+}
 #endif
+
+CanvasViewport game_canvas_viewport(const RECT& client) {
+#ifdef _DEBUG
+    const auto area = debug_game_area(client);
+#else
+    const auto& area = client;
+#endif
+    const int width = std::max(1L, area.right - area.left);
+    const int height = std::max(1L, area.bottom - area.top);
     const int integer_scale = std::min(width / CanvasViewport::kWidth,
                                        height / CanvasViewport::kHeight);
     int output_width = CanvasViewport::kWidth * integer_scale;
@@ -1489,14 +1499,22 @@ void paint_asset_browser(HDC hdc, const RECT& client, const dr::FrameState& fram
 
 void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
                                const FrameState& frame, const AssetBrowserView& browser,
-                               bool native_capture) {
+                               bool native_capture, bool debug_wide_view) {
     const int width = std::max(1L, client.right - client.left);
     const int height = std::max(1L, client.bottom - client.top);
     const HDC back_buffer = window_canvas_.ensure(hdc, width, height);
     const HDC output = back_buffer != nullptr ? back_buffer : hdc;
     fill_rect(output, client, RGB(7, 9, 10));
-    const bool overview = !browser.active && frame.menu.screen == ScreenState::LevelOverview;
-    const bool native_canvas = browser.active || overview;
+#ifdef _DEBUG
+    const bool wide_view = !browser.active && !native_capture &&
+        debug_wide_view_active(frame, debug_wide_view);
+    const auto area = wide_view ? debug_game_area(client) : client;
+#else
+    (void)debug_wide_view;
+    constexpr bool wide_view = false;
+    const auto& area = client;
+#endif
+    const bool native_canvas = browser.active || wide_view;
     const HDC target = native_canvas ? output :
         logical_canvas_.ensure(hdc, CanvasViewport::kWidth, CanvasViewport::kHeight);
     if (target == nullptr) {
@@ -1505,15 +1523,16 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         }
         return;
     }
-    const RECT rect = native_canvas ? client
+    const RECT rect = native_canvas ? area
         : RECT{0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight};
     const auto previous_font = SelectObject(
         target,
         ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
 
-    if (!overview) {
-        fill_rect(target, rect, to_colorref(frame.clear_color));
-    }
+    const COLORREF clear = to_colorref(frame.clear_color);
+    HBRUSH brush = CreateSolidBrush(clear);
+    FillRect(target, &rect, brush);
+    DeleteObject(brush);
 
     SetBkMode(target, TRANSPARENT);
     if (browser.active) {
@@ -1547,10 +1566,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
             break;
         case dr::ScreenState::Game:
         case dr::ScreenState::Pause:
-            draw_game_screen(target, rect, frame);
-            break;
-        case dr::ScreenState::LevelOverview:
-            draw_level_overview(target, rect, frame);
+            draw_game_screen(target, rect, frame, wide_view);
             break;
         case dr::ScreenState::LevelComplete:
             draw_level_result(target, frame);
@@ -1587,7 +1603,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         }
     }
 
-    if (!native_canvas) {
+    if (!browser.active) {
         draw_global_notice(target, rect, frame);
     }
 
@@ -1602,22 +1618,23 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
             viewport.bounds.bottom - viewport.bounds.top,
             target, 0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight, SRCCOPY);
         SetStretchBltMode(output, previous_mode);
-#ifdef _DEBUG
-        if (!native_capture && frame.active_level && (frame.menu.screen == ScreenState::Game ||
-            frame.menu.screen == ScreenState::Pause ||
-            frame.menu.screen == ScreenState::LevelComplete ||
-            frame.menu.screen == ScreenState::GameOver ||
-            frame.menu.screen == ScreenState::Confirm)) {
-            const auto old_debug_font = SelectObject(output,
-                ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
-            SetBkMode(output, TRANSPARENT);
-            draw_game_debug_panel(output, client, frame);
-            if (old_debug_font != nullptr) {
-                SelectObject(output, old_debug_font);
-            }
-        }
-#endif
     }
+#ifdef _DEBUG
+    if (!browser.active && !native_capture && frame.active_level &&
+        (frame.menu.screen == ScreenState::Game ||
+         frame.menu.screen == ScreenState::Pause ||
+         frame.menu.screen == ScreenState::LevelComplete ||
+         frame.menu.screen == ScreenState::GameOver ||
+         frame.menu.screen == ScreenState::Confirm)) {
+        const auto old_debug_font = SelectObject(output,
+            ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(output, TRANSPARENT);
+        draw_game_debug_panel(output, client, frame, debug_wide_view);
+        if (old_debug_font != nullptr) {
+            SelectObject(output, old_debug_font);
+        }
+    }
+#endif
     if (output != hdc) {
         BitBlt(hdc, client.left, client.top, width, height, output, 0, 0, SRCCOPY);
     }

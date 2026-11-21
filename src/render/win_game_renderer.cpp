@@ -199,10 +199,12 @@ void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayo
 }
 
 void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
-                        const RECT& board, const SpriteBlob* gameplay_ui, bool raised_reward) {
+                        const RECT& board, const RECT& screen,
+                        const SpriteBlob* gameplay_ui, bool raised_reward) {
     const int left = board.left;
     const int top = board.top;
     const int board_width = board.right - left;
+    const int board_center = left + board_width / 2;
     constexpr std::array<std::size_t, 3> worlds{1, 4, 64};
     if (!raised_reward && frame.menu.world_index < worlds.size() &&
         !frame.menu.story_prologue && frame.menu.gameplay_tick < 60 &&
@@ -211,11 +213,11 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
         const int x = remaining < 20 ? (remaining - 10) * 12 :
             remaining >= 50 ? (60 - remaining) * 16 : 120;
         paint_board_notice(hdc, canvas, frame, board, localized(frame, worlds[frame.menu.world_index]),
-            x, 15, GameTextStyle::MenuMedium);
+            board_center - 120 + x, 15, GameTextStyle::MenuMedium);
         paint_board_notice(hdc, canvas, frame, board, level_label(frame),
-            240 - x, 50, GameTextStyle::MenuMedium);
+            board_center + 120 - x, 50, GameTextStyle::MenuMedium);
     } else if (!raised_reward && frame.menu.checkpoint_notice_active) {
-        paint_board_notice(hdc, canvas, frame, board, localized(frame, 13), 120, -1);
+        paint_board_notice(hdc, canvas, frame, board, localized(frame, 13), board_center, -1);
     }
     // method_153/184 draw boss health over level notices, before the story
     // and player HUD, and skip the raised chest reward scene entirely.
@@ -246,41 +248,43 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
         !gameplay_ui->modules_by_palette.empty() &&
         gameplay_ui->modules_by_palette.front().size() > 18) {
         const auto& modules = gameplay_ui->modules_by_palette.front();
+        const int hud_left = (screen.left + screen.right - render::CanvasViewport::kWidth) / 2;
+        const int hud_bottom = screen.bottom;
         blit_anchored(
             canvas,
             cached_composition(gameplay_ui, 20, 0),
-            120,
-            0);
+            hud_left + 120,
+            screen.top);
         blit_ui_number_right(
-            canvas, 91, 18, frame.menu.player_lives, modules);
+            canvas, hud_left + 91, screen.top + 18, frame.menu.player_lives, modules);
         blit_ui_number_right(
-            canvas, 167, 18, frame.menu.gold_keys, modules);
+            canvas, hud_left + 167, screen.top + 18, frame.menu.gold_keys, modules);
         blit_ui_number_right(
-            canvas, 207, 18, frame.menu.silver_keys, modules);
+            canvas, hud_left + 207, screen.top + 18, frame.menu.silver_keys, modules);
 
         blit_anchored(
             canvas,
             cached_composition(gameplay_ui, 0, 0),
-            120,
-            320);
+            hud_left + 120,
+            hud_bottom);
         blit_anchored(
             canvas,
             cached_composition(gameplay_ui, 1, 0),
-            120,
-            320);
+            hud_left + 120,
+            hud_bottom);
         if (frame.menu.has_compass) {
             blit_anchored(
                 canvas,
                 cached_composition(gameplay_ui, 2, 0),
-                122,
-                320);
+                hud_left + 122,
+                hud_bottom);
             // Every heading composition also supplies the top of the dial.
             const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
             blit_anchored(
                 canvas,
                 cached_composition(gameplay_ui, 3u + direction, 0),
-                122,
-                320);
+                hud_left + 122,
+                hud_bottom);
         }
 
         const auto health_palette_offset = frame.menu.player_health <= 1 ? 1u : 0u;
@@ -288,23 +292,24 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
         const auto empty_module = 13u + health_palette_offset;
         const auto filled_module = 15u + health_palette_offset;
         const auto end_module = 17u + health_palette_offset;
-        int health_x = 87 -
+        int health_x = hud_left + 87 -
             (static_cast<int>(frame.menu.player_max_health) - 4) *
             modules[start_module].width / 2;
-        canvas.blit(modules[start_module], health_x, 291);
+        const int health_y = hud_bottom - 29;
+        canvas.blit(modules[start_module], health_x, health_y);
         health_x += modules[start_module].width;
         for (std::uint8_t unit = 0; unit < frame.menu.player_max_health; ++unit) {
             canvas.blit(
                 modules[unit < frame.menu.player_health ? filled_module : empty_module],
                 health_x,
-                291);
+                health_y);
             health_x += modules[filled_module].width;
         }
-        canvas.blit(modules[end_module], health_x, 291);
+        canvas.blit(modules[end_module], health_x, health_y);
         blit_ui_number_right(
-            canvas, 190, 308, frame.menu.collected, modules);
+            canvas, hud_left + 190, hud_bottom - 12, frame.menu.collected, modules);
         blit_ui_number_right(
-            canvas, 227, 308, frame.menu.special_collected, modules);
+            canvas, hud_left + 227, hud_bottom - 12, frame.menu.special_collected, modules);
     }
     std::optional<StoryTextLayout> story_text;
     if (!raised_reward && frame.story.active) {
@@ -335,17 +340,23 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
 }  // namespace
 
 std::optional<render::GameBoardView> render::game_board_view(
-    const RECT&, const dr::FrameState& frame) {
+    const RECT& client, const dr::FrameState& frame, bool wide_view) {
     if (!frame.active_level || frame.active_level->width == 0 ||
         frame.active_level->height == 0) {
         return std::nullopt;
     }
     const auto& level = *frame.active_level;
     constexpr int tile_size = GameBoardView::kTileSize;
-    constexpr int board_width = 240;
-    constexpr int board_height = 240;
-    constexpr int visible_columns = 10;
-    constexpr int visible_rows = 10;
+    constexpr int hud_margin = 40;
+    const int visible_columns = wide_view ? std::clamp(
+        static_cast<int>(client.right - client.left) / tile_size, 1, static_cast<int>(level.width)) : 10;
+    const int visible_rows = wide_view ? std::clamp(
+        static_cast<int>(client.bottom - client.top - 2 * hud_margin) / tile_size,
+        1, static_cast<int>(level.height)) : 10;
+    const int board_width = visible_columns * tile_size;
+    const int board_height = visible_rows * tile_size;
+    const int left = wide_view ? client.left + (client.right - client.left - board_width) / 2 : 0;
+    const int top = wide_view ? client.top + (client.bottom - client.top - board_height) / 2 : hud_margin;
     // Turning changes facing only. A turn is not a one-tile movement, so its
     // input lock must never be reused as a world-pixel interpolation offset.
     const auto player_offset = static_cast<int>(frame.menu.player_motion_ticks);
@@ -366,22 +377,18 @@ std::optional<render::GameBoardView> render::game_board_view(
     const int maximum_camera_y = std::max(
         0,
         static_cast<int>(level.height) * tile_size - board_height);
+    const int focus_x = frame.menu.combat_gate_cutscene_active
+        ? frame.menu.combat_camera_focus_x : player_world_x;
+    const int focus_y = frame.menu.combat_gate_cutscene_active
+        ? frame.menu.combat_camera_focus_y : player_world_y;
+    const int center_x = wide_view ? (visible_columns / 2) * tile_size : 108;
+    const int center_y = wide_view ? (visible_rows / 2) * tile_size : 108;
     const int camera_pixel_x = frame.story.active && frame.story.camera_x
         ? *frame.story.camera_x
-        : std::clamp(
-            frame.menu.combat_gate_cutscene_active
-            ? static_cast<int>(frame.menu.combat_camera_focus_x) -
-                108
-            : player_world_x - 108,
-            0, maximum_camera_x);
+        : std::clamp(focus_x - center_x, 0, maximum_camera_x);
     int camera_pixel_y = frame.story.active && frame.story.camera_y
         ? *frame.story.camera_y
-        : std::clamp(
-            frame.menu.combat_gate_cutscene_active
-            ? static_cast<int>(frame.menu.combat_camera_focus_y) -
-                108
-            : player_world_y - 108,
-            0, maximum_camera_y);
+        : std::clamp(focus_y - center_y, 0, maximum_camera_y);
     if (frame.menu.bavaria_boss.active && frame.menu.bavaria_boss.shake_ticks > 0) {
         // cGame.method_153(): shake the world camera, leaving the HUD fixed.
         const auto shake_ticks = static_cast<std::uint64_t>(
@@ -398,24 +405,35 @@ std::optional<render::GameBoardView> render::game_board_view(
         camera_pixel_y -= std::min(std::max(camera_pixel_y, 0), shake_y);
     }
     return GameBoardView{
-        RECT{0, 40, board_width, 40 + board_height},
+        RECT{left, top, left + board_width, top + board_height},
         visible_columns, visible_rows, player_world_x, player_world_y,
         camera_pixel_x, camera_pixel_y};
 }
 
 #ifdef _DEBUG
+bool render::debug_wide_view_active(const FrameState& frame, bool enabled) {
+    return enabled && frame.menu.screen == ScreenState::Game && frame.active_level &&
+        !frame.story.active;
+}
+
 RECT render::debug_teleport_toggle_bounds(const RECT& client) {
     if (client.right - client.left >= 480) {
         return RECT{client.right - 210, client.top + 94,
             client.right - 10, client.top + 128};
     }
-    return RECT{std::max(client.left + 8L, client.right - 122), client.bottom - 46,
-        client.right - 8, client.bottom - 12};
+    return RECT{client.right - 122, client.bottom - 58, client.right - 8, client.bottom - 32};
+}
+
+RECT render::debug_wide_view_toggle_bounds(const RECT& client) {
+    auto bounds = debug_teleport_toggle_bounds(client);
+    const int gap = client.right - client.left >= 480 ? 8 : 2;
+    OffsetRect(&bounds, 0, bounds.bottom - bounds.top + gap);
+    return bounds;
 }
 #endif
 
-void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) {
-    const auto view = render::game_board_view(client, frame);
+void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, bool wide_view) {
+    const auto view = render::game_board_view(client, frame, wide_view);
     if (!view) {
         return;
     }
@@ -424,7 +442,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     board.draw_terrain();
     board.draw_bosses();
     board.draw_objects();
-    board.draw_angkor_traps();
+    board.draw_angkor_traps(wide_view);
     board.draw_lit_seal();
     board.draw_player();
     board.draw_water();
@@ -435,17 +453,19 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
     board.draw_effects_and_reward(gameplay_ui);
     board.draw_prologue_crossing();
 
-    SoftwareSurface canvas(240, 320, 0xFF000000u);
-    canvas.blit(board.image(), 0, 40);
-    draw_game_overlays(hdc, canvas, frame, view->board, gameplay_ui, board.has_raised_reward());
+    SoftwareSurface canvas(client.right, client.bottom, 0xFF000000u);
+    canvas.blit(board.image(), view->board.left, view->board.top);
+    draw_game_overlays(hdc, canvas, frame, view->board, client, gameplay_ui, board.has_raised_reward());
 }
 
-void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& frame) {
 #ifdef _DEBUG
+void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& frame,
+                           bool debug_wide_view) {
     const bool sidebar = client.right - client.left >= 480;
+    const auto game_area = render::debug_game_area(client);
     const RECT panel = sidebar
-        ? RECT{client.right - 220, client.top, client.right, client.bottom}
-        : RECT{client.left, client.bottom - 64, client.right, client.bottom};
+        ? RECT{game_area.right, client.top, client.right, client.bottom}
+        : RECT{client.left, game_area.bottom, client.right, client.bottom};
     fill_rect(hdc, panel, kPanelColor);
     if (sidebar) {
         draw_game_text(hdc, frame,
@@ -470,19 +490,16 @@ void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& fr
                 L" Y=" + std::to_wstring(frame.menu.player_y),
             kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
     }
-    const auto teleport_toggle = render::debug_teleport_toggle_bounds(client);
-    fill_rect(hdc, teleport_toggle, frame.menu.debug_teleport_enabled
-        ? RGB(38, 89, 68) : RGB(34, 47, 59));
-    stroke_rect(hdc, teleport_toggle, frame.menu.debug_teleport_enabled
-        ? RGB(104, 208, 155) : kPanelEdgeColor);
-    draw_game_text(hdc, frame, teleport_toggle,
-        frame.menu.debug_teleport_enabled ? L"Teleport ON" : L"Teleport OFF",
-        kTextColor, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-#else
-    (void)hdc;
-    (void)client;
-    (void)frame;
-#endif
+    const auto draw_toggle = [&](const RECT& bounds, bool enabled, const wchar_t* label) {
+        fill_rect(hdc, bounds, enabled ? RGB(38, 89, 68) : RGB(34, 47, 59));
+        stroke_rect(hdc, bounds, enabled ? RGB(104, 208, 155) : kPanelEdgeColor);
+        draw_game_text(hdc, frame, bounds, label, kTextColor, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    };
+    draw_toggle(render::debug_teleport_toggle_bounds(client), frame.menu.debug_teleport_enabled,
+        frame.menu.debug_teleport_enabled ? L"Teleport ON" : L"Teleport OFF");
+    draw_toggle(render::debug_wide_view_toggle_bounds(client), debug_wide_view,
+        debug_wide_view ? L"Wide View ON" : L"Wide View OFF");
 }
+#endif
 
 }  // namespace dr::win

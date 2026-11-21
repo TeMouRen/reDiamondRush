@@ -237,9 +237,12 @@ struct StoryTextLayout {
 void draw_story_surface(SoftwareSurface& surface, const FrameState& frame,
                         const StoryTextLayout& text);
 void draw_story_text(HDC hdc, const StoryTextLayout& text);
-void draw_game_screen(HDC hdc, const RECT& client, const FrameState& frame);
-void draw_level_overview(HDC hdc, const RECT& client, const FrameState& frame);
-void draw_game_debug_panel(HDC hdc, const RECT& client, const FrameState& frame);
+void draw_game_screen(HDC hdc, const RECT& client, const FrameState& frame,
+                      bool wide_view = false);
+#ifdef _DEBUG
+void draw_game_debug_panel(HDC hdc, const RECT& client, const FrameState& frame,
+                           bool debug_wide_view);
+#endif
 void draw_ending_screen(HDC hdc, const RECT& client, const FrameState& frame);
 void draw_credits_screen(HDC hdc, const RECT& client, const FrameState& frame);
 

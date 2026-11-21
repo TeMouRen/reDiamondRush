@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -139,7 +140,6 @@ int WinShell::run() {
     create_window();
 
     MSG message{};
-    bool overview_visible = false;
     while (true) {
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) {
@@ -152,12 +152,7 @@ int WinShell::run() {
         if (!update_frame()) {
             continue;
         }
-        const bool show_overview = !asset_browser_active_ &&
-            runtime_.frame().menu.screen == ScreenState::LevelOverview;
-        if (!show_overview || !overview_visible) {
-            InvalidateRect(window_, nullptr, FALSE);
-        }
-        overview_visible = show_overview;
+        InvalidateRect(window_, nullptr, FALSE);
         Sleep(16);
     }
 }
@@ -196,19 +191,28 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         RECT client{};
         GetClientRect(hwnd, &client);
         const POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        const auto toggle = render::debug_teleport_toggle_bounds(client);
-        if (PtInRect(&toggle, mouse)) {
+        const auto wide_view_toggle = render::debug_wide_view_toggle_bounds(client);
+        const auto teleport_toggle = render::debug_teleport_toggle_bounds(client);
+        const bool hit_wide_view = PtInRect(&wide_view_toggle, mouse);
+        if (hit_wide_view || PtInRect(&teleport_toggle, mouse)) {
             // A double-click's second down is WM_LBUTTONDBLCLK. Treat a
             // double-click on the switch as one toggle, not two.
             if (message == WM_LBUTTONDOWN) {
-                runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
+                if (hit_wide_view) {
+                    debug_wide_view_ = !debug_wide_view_;
+                } else {
+                    runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
         if (message == WM_LBUTTONDBLCLK && frame.menu.debug_teleport_enabled) {
-            const auto canvas_mouse = render::canvas_point(client, mouse);
-            const auto view = render::game_board_view(client, frame);
+            const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
+            const auto canvas_mouse = wide_view ? std::optional{mouse}
+                : render::canvas_point(client, mouse);
+            const auto view = render::game_board_view(
+                wide_view ? render::debug_game_area(client) : client, frame, wide_view);
             if (canvas_mouse && view && PtInRect(&view->board, *canvas_mouse)) {
                 const int world_pixel_x =
                     canvas_mouse->x - view->board.left + view->camera_pixel_x;
@@ -631,9 +635,14 @@ void WinShell::paint() {
     HDC hdc = BeginPaint(window_, &ps);
     RECT client{};
     GetClientRect(window_, &client);
+#ifdef _DEBUG
+    const bool debug_wide_view = debug_wide_view_;
+#else
+    constexpr bool debug_wide_view = false;
+#endif
     painter_.paint_frame(hdc, client, ui_font_, runtime_.frame(), {
         asset_browser_active_, asset_browser_compositions_, asset_pack_index_,
-        asset_entry_index_, asset_palette_index_, asset_item_index_});
+        asset_entry_index_, asset_palette_index_, asset_item_index_}, false, debug_wide_view);
     EndPaint(window_, &ps);
 }
 

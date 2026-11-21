@@ -309,10 +309,9 @@ Runtime::Runtime(
 }
 
 void Runtime::tick(double dt_seconds) {
-    const auto& menu = frame_.menu;
-    const auto clamped_dt = menu.screen == ScreenState::LevelOverview
-        ? 0.0 : std::clamp(dt_seconds, 0.0, 0.25);
+    const auto clamped_dt = std::clamp(dt_seconds, 0.0, 0.25);
     elapsed_seconds_ += clamped_dt;
+    const auto& menu = frame_.menu;
     const auto game_is_paused = menu.screen == ScreenState::Pause ||
         ((menu.screen == ScreenState::Confirm || menu.screen == ScreenState::Help) &&
          menu.return_screen == ScreenState::Pause);
@@ -519,7 +518,6 @@ std::wstring Runtime::screen_label() const {
     case ScreenState::LevelSelect: return L"level select";
     case ScreenState::LevelPreview: return L"level preview";
     case ScreenState::Game: return L"game";
-    case ScreenState::LevelOverview: return L"level map";
     case ScreenState::Pause: return L"pause";
     case ScreenState::LevelComplete: return L"level complete";
     case ScreenState::Ending: return L"ending";
