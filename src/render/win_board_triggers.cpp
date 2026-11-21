@@ -153,8 +153,15 @@ void BoardPainter::draw_trigger(GameplayTriggerLayer wanted_layer, const Visible
                exit_arrows != nullptr &&
                !exit_arrows->modules_by_palette.empty() &&
                exit_arrows->modules_by_palette.front().size() >= 2) {
+        // cGame.method_134 uses the archive level for the sign art, even
+        // when the actual exit movement points in a different direction.
+        const auto stage = level.archive_level_index;
+        const bool left_arrow =
+            (level.world_index == 0 && (stage == 4 || stage == 7)) ||
+            (level.world_index == 1 && stage == 8) ||
+            (level.world_index == 2 && (stage == 1 || stage == 2 || stage == 6 || stage == 7));
         surface.blit(
-            exit_arrows->modules_by_palette.front()[0],
+            exit_arrows->modules_by_palette.front()[left_arrow ? 1 : 0],
             tile_x,
             tile_y);
     } else if (trigger_code == 34 || trigger_code == 37) {
