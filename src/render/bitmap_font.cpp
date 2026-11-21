@@ -61,10 +61,27 @@ struct FontLayout {
     int height = 0;
 };
 
+class FontSelection final {
+public:
+    FontSelection(HDC hdc, HFONT font)
+        : hdc_(hdc), previous_(font != nullptr ? SelectObject(hdc, font) : nullptr) {}
+    ~FontSelection() {
+        if (previous_ != nullptr) {
+            SelectObject(hdc_, previous_);
+        }
+    }
+    FontSelection(const FontSelection&) = delete;
+    FontSelection& operator=(const FontSelection&) = delete;
+
+private:
+    HDC hdc_;
+    HGDIOBJ previous_;
+};
+
 class FallbackFont final {
 public:
-    FallbackFont(HDC hdc, int height, bool chinese, GameTextStyle style)
-        : hdc_(hdc), line_height_(std::max(1, height)) {
+    FallbackFont(int height, bool chinese, GameTextStyle style)
+        : line_height_(std::max(1, height)) {
         if (!chinese) style = GameTextStyle::Normal;
         // Rasterize system-font text at the game's logical pixel size.
         const int base_size = selected_debug_font_tuning.size;
@@ -86,26 +103,26 @@ public:
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             chinese ? ANTIALIASED_QUALITY : NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
             selected_font ? font_families[selected_font - 1].c_str() : kSystemFallbackFont);
-        if (font_ != nullptr) {
-            previous_ = SelectObject(hdc_, font_);
-#ifdef _DEBUG
-            std::array<wchar_t, LF_FACESIZE> face{};
-            if (GetTextFaceW(hdc_, static_cast<int>(face.size()), face.data()) > 0) {
-                last_resolved_debug_font_face = face.data();
-            }
-#endif
-            TEXTMETRICW metrics{};
-            if (GetTextMetricsW(hdc_, &metrics)) {
-                line_height_ = std::max(1, static_cast<int>(metrics.tmHeight));
-            }
-        }
         // MIDP getHeight() measures 22/18 on the X3 independently of GDI padding.
-        line_advance_ = style == GameTextStyle::Normal ? line_height_ : requested_height + 2;
+        line_advance_ = style == GameTextStyle::Normal ? 0 : requested_height + 2;
+    }
+
+    void read_selected_metrics(HDC hdc) {
+        if (font_ == nullptr) {
+            return;
+        }
+#ifdef _DEBUG
+        std::array<wchar_t, LF_FACESIZE> face{};
+        if (GetTextFaceW(hdc, static_cast<int>(face.size()), face.data()) > 0) {
+            last_resolved_debug_font_face = face.data();
+        }
+#endif
+        TEXTMETRICW metrics{};
+        if (GetTextMetricsW(hdc, &metrics)) {
+            line_height_ = std::max(1, static_cast<int>(metrics.tmHeight));
+        }
     }
     ~FallbackFont() {
-        if (previous_ != nullptr) {
-            SelectObject(hdc_, previous_);
-        }
         if (font_ != nullptr) {
             DeleteObject(font_);
         }
@@ -115,17 +132,17 @@ public:
 
     [[nodiscard]] HFONT handle() const noexcept { return font_; }
     [[nodiscard]] int line_height() const noexcept { return line_height_; }
-    [[nodiscard]] int line_advance() const noexcept { return line_advance_; }
+    [[nodiscard]] int line_advance() const noexcept {
+        return line_advance_ == 0 ? line_height_ : line_advance_;
+    }
     [[nodiscard]] int weight() const noexcept { return weight_; }
     [[nodiscard]] int requested_height() const noexcept { return requested_height_; }
 private:
-    HDC hdc_;
     int line_height_;
     int line_advance_;
     int weight_ = FW_BOLD;
     int requested_height_ = 12;
     HFONT font_ = nullptr;
-    HGDIOBJ previous_ = nullptr;
 };
 
 struct FallbackGlyphBitmap {
@@ -585,47 +602,55 @@ PrivateFallbackFontRegistration::~PrivateFallbackFontRegistration() {
     selected_font = 0;
 }
 
-SIZE measure_game_text(
-    HDC hdc, const FrameState& frame, std::wstring_view text,
-    int max_width, int scale, UINT format, GameTextStyle style) {
-    if (text.empty()) {
-        return {};
-    }
-    scale = std::max(1, scale);
-    const auto* blob = font_blob(frame);
-    const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    FallbackFont fallback(hdc, std::max(1, font_height), uses_chinese_font(frame), style);
-    const auto layout = layout_text(hdc, frame, text, blob,
-        std::max(1, max_width / scale), fallback.line_advance(), format, 0);
-    return {layout.width * scale, layout.height * scale};
-}
+namespace {
 
-void draw_game_text(
-    HDC hdc, const FrameState& frame, const RECT& rect, std::wstring_view text,
-    COLORREF color, int scale, UINT format, GameTextStyle style) {
-    if (text.empty() || rect.right <= rect.left || rect.bottom <= rect.top) {
+struct PreparedText {
+    PreparedText(HDC hdc, const FrameState& frame, std::wstring_view text,
+                 int max_width, COLORREF color, int scale, UINT format,
+                 GameTextStyle style)
+        : scale(std::max(1, scale)), format(format), color(color),
+          chinese(uses_chinese_font(frame)), blob(font_blob(frame)),
+          fallback(blob != nullptr ? blob->modules_by_palette[0][0].height : 12, chinese, style) {
+        const FontSelection selected(hdc, fallback.handle());
+        fallback.read_selected_metrics(hdc);
+        layout = layout_text(hdc, frame, text, blob, std::max(1, max_width / this->scale),
+            fallback.line_advance(), format, palette_for(color));
+        if (blob == nullptr
+#ifndef _DEBUG
+            && chinese
+#endif
+        ) {
+            offset.x = selected_debug_font_tuning.offset_x * this->scale;
+            offset.y = selected_debug_font_tuning.offset_y * this->scale;
+        }
+    }
+
+    [[nodiscard]] SIZE size() const { return {layout.width * scale, layout.height * scale}; }
+    void draw(HDC hdc, const RECT& rect) const;
+
+    int scale;
+    UINT format;
+    COLORREF color;
+    bool chinese;
+    const SpriteBlob* blob;
+    FallbackFont fallback;
+    FontLayout layout;
+    POINT offset{};
+};
+
+void PreparedText::draw(HDC hdc, const RECT& rect) const {
+    if (rect.right <= rect.left || rect.bottom <= rect.top) {
         return;
     }
-    scale = std::max(1, scale);
-    const auto* blob = font_blob(frame);
-    const int font_height = blob != nullptr ? blob->modules_by_palette[0][0].height : 12;
-    const bool chinese = uses_chinese_font(frame);
-    FallbackFont fallback(hdc, std::max(1, font_height), chinese, style);
-    RECT draw_rect = rect;
-    if (blob == nullptr
-#ifndef _DEBUG
-        && chinese
-#endif
-    ) {
-        draw_rect.left += selected_debug_font_tuning.offset_x * scale;
-        draw_rect.right += selected_debug_font_tuning.offset_x * scale;
-        draw_rect.top += selected_debug_font_tuning.offset_y * scale;
-        draw_rect.bottom += selected_debug_font_tuning.offset_y * scale;
-    }
-    const auto layout = layout_text(hdc, frame, text, blob,
-        std::max(1, static_cast<int>(rect.right - rect.left) / scale),
-        fallback.line_advance(), format, palette_for(color));
     const int saved = SaveDC(hdc);
+    if (saved == 0) {
+        return;
+    }
+    if (fallback.handle() != nullptr) {
+        SelectObject(hdc, fallback.handle());
+    }
+    RECT draw_rect = rect;
+    OffsetRect(&draw_rect, offset.x, offset.y);
     std::unique_ptr<std::remove_pointer_t<HDC>, decltype(&DeleteDC)> glyph_dc(nullptr, DeleteDC);
     IntersectClipRect(hdc, rect.left, rect.top, rect.right, rect.bottom);
     SetBkMode(hdc, TRANSPARENT);
@@ -669,8 +694,51 @@ void draw_game_text(
         }
         top += (layout.line_height + layout.line_spacing) * scale;
     }
-    if (saved != 0) {
-        RestoreDC(hdc, saved);
+    RestoreDC(hdc, saved);
+}
+
+}  // namespace
+
+struct GameTextLayout::Data : PreparedText {
+    using PreparedText::PreparedText;
+};
+
+GameTextLayout::GameTextLayout() = default;
+GameTextLayout::GameTextLayout(HDC hdc, const FrameState& frame, std::wstring_view text,
+                               int max_width, COLORREF color, int scale, UINT format,
+                               GameTextStyle style) {
+    if (!text.empty()) {
+        data_ = std::make_unique<Data>(hdc, frame, text, max_width, color, scale, format, style);
+    }
+}
+GameTextLayout::~GameTextLayout() = default;
+GameTextLayout::GameTextLayout(GameTextLayout&&) noexcept = default;
+GameTextLayout& GameTextLayout::operator=(GameTextLayout&&) noexcept = default;
+
+SIZE GameTextLayout::size() const {
+    return data_ ? data_->size() : SIZE{};
+}
+
+void GameTextLayout::draw(HDC hdc, const RECT& rect) const {
+    if (data_) {
+        data_->draw(hdc, rect);
+    }
+}
+
+SIZE measure_game_text(
+    HDC hdc, const FrameState& frame, std::wstring_view text,
+    int max_width, int scale, UINT format, GameTextStyle style) {
+    if (text.empty()) {
+        return {};
+    }
+    return PreparedText(hdc, frame, text, max_width, RGB(255, 255, 255), scale, format, style).size();
+}
+
+void draw_game_text(
+    HDC hdc, const FrameState& frame, const RECT& rect, std::wstring_view text,
+    COLORREF color, int scale, UINT format, GameTextStyle style) {
+    if (!text.empty() && rect.right > rect.left && rect.bottom > rect.top) {
+        PreparedText(hdc, frame, text, rect.right - rect.left, color, scale, format, style).draw(hdc, rect);
     }
 }
 

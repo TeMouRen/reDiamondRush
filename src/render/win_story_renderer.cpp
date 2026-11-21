@@ -48,24 +48,6 @@ std::wstring dialogue_text(const FrameState& frame) {
     return utf8_text(dialogue.text_token);
 }
 
-struct DialogueMeasure {
-    std::wstring text;
-    int content_height = 0;
-};
-
-DialogueMeasure dialogue_measure(HDC hdc, const FrameState& frame) {
-    DialogueMeasure measure;
-    measure.text = dialogue_text(frame);
-    if (measure.text.empty()) {
-        return measure;
-    }
-    const int max_width = frame.story.dialogue.hint ? 220 : 222;
-    measure.content_height = std::max(12L, measure_game_text(
-        hdc, frame, measure.text, max_width, 1, DT_WORDBREAK,
-        GameTextStyle::StorySmall).cy);
-    return measure;
-}
-
 void module_at(SoftwareSurface& surface, const StoryCanvas& canvas,
                const SpriteBlob* blob,
                std::size_t palette, std::size_t module, int x, int y,
@@ -147,7 +129,39 @@ void paint_frame(SoftwareSurface& surface, const FrameState& frame,
 
 }  // namespace
 
-void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& frame) {
+StoryTextLayout::StoryTextLayout(HDC hdc, const FrameState& frame) {
+    const auto& story = frame.story;
+    if (!story.active) {
+        return;
+    }
+    constexpr auto color = RGB(255, 255, 255);
+    constexpr auto style = GameTextStyle::StorySmall;
+    if (story.dialogue.visible) {
+        const auto& dialogue = story.dialogue;
+        const int width = dialogue.hint ? 220 : 222;
+        const int x = dialogue.hint ? 8 : dialogue.x + 2;
+        const int y = dialogue.hint ? 212 : dialogue.y + 15;
+        const auto value = dialogue_text(frame);
+        body = GameTextLayout(hdc, frame, value, width, color, 1, DT_LEFT | DT_WORDBREAK, style);
+        content_height = value.empty() ? 0 : std::max(12L, body.size().cy);
+        body_bounds = RECT{x, y, x + width, std::min(320, y + content_height + 3)};
+        if (dialogue.hint) {
+            const int label_y = uses_chinese_font(frame) ? 188 : 185;
+            hint_label_bounds = RECT{19, label_y, 210, 207};
+            hint_label = GameTextLayout(hdc, frame, localized(frame, 30),
+                210 - 19, color, 1, DT_LEFT | DT_SINGLELINE, style);
+        }
+    }
+    if (story.skip_label) {
+        skip_label = GameTextLayout(hdc, frame, localized(frame, 65),
+            128, color, 1, DT_LEFT | DT_SINGLELINE, style);
+        const int y = uses_chinese_font(frame) ? 318 - skip_label.size().cy : 302;
+        skip_label_bounds = RECT{2, y, 130, 320};
+    }
+}
+
+void draw_story_surface(SoftwareSurface& surface, const FrameState& frame,
+                        const StoryTextLayout& text) {
     const auto& story = frame.story;
     if (!story.active) {
         return;
@@ -183,13 +197,10 @@ void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& fra
 
     const auto* ui = find_sprite_blob(frame, "demoui.f", 0);
     if (story.dialogue.visible) {
-        const auto measured = dialogue_measure(hdc, frame);
-        const int box_height = measured.content_height + (story.dialogue.hint ? 6 : 2);
+        const int box_height = text.content_height + (story.dialogue.hint ? 6 : 2);
         if (story.dialogue.hint) {
             story_box(surface, ui, 1, canvas, 6, 197, 226, box_height);
-            const auto hint = localized(frame, 30);
-            const auto size = measure_game_text(
-                hdc, frame, hint, 200, 1, DT_SINGLELINE, GameTextStyle::StorySmall);
+            const auto size = text.hint_label.size();
             const int label_width = std::max(1L, size.cx) + 10;
             const int label_height = std::max(12L, size.cy) + 4;
             story_box(surface, ui, 1, canvas, 16, 192 - label_height,
@@ -230,45 +241,16 @@ void draw_story_surface(HDC hdc, SoftwareSurface& surface, const FrameState& fra
     }
 }
 
-void draw_story_text(HDC hdc, const FrameState& frame, const RECT& viewport) {
-    const auto& story = frame.story;
-    if (!story.active) {
+void draw_story_text(HDC hdc, const StoryTextLayout& text) {
+    const int saved_dc = SaveDC(hdc);
+    if (saved_dc == 0) {
         return;
     }
-    const StoryCanvas canvas{
-        viewport.left + (viewport.right - viewport.left - 240) / 2,
-        viewport.top + (viewport.bottom - viewport.top - 320) / 2};
-    const int saved_dc = SaveDC(hdc);
-    IntersectClipRect(hdc, canvas.x, canvas.y, canvas.x + 240, canvas.y + 320);
-    if (story.dialogue.visible) {
-        const auto measure = dialogue_measure(hdc, frame);
-        const int text_x = canvas.x + (story.dialogue.hint ? 8 : story.dialogue.x + 2);
-        const int text_y = canvas.y + (story.dialogue.hint ? 212 : story.dialogue.y + 15);
-        draw_game_text(hdc, frame,
-            RECT{text_x, text_y, text_x + (story.dialogue.hint ? 220 : 222),
-                std::min(canvas.y + 320, text_y + measure.content_height + 3)},
-            measure.text, RGB(255, 255, 255), 1, DT_LEFT | DT_WORDBREAK,
-            GameTextStyle::StorySmall);
-        if (story.dialogue.hint) {
-            const auto label = localized(frame, 30);
-            // Original label position is (19, 200) with the system font's -12 adjustment.
-            const int label_y = canvas.y + (uses_chinese_font(frame) ? 188 : 185);
-            draw_game_text(hdc, frame,
-                RECT{canvas.x + 19, label_y, canvas.x + 210, canvas.y + 207},
-                label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE, GameTextStyle::StorySmall);
-        }
-    }
-    if (story.skip_label) {
-        const auto label = localized(frame, 65);
-        const int label_y = uses_chinese_font(frame) ? 318 - measure_game_text(
-            hdc, frame, label, 128, 1, DT_SINGLELINE, GameTextStyle::StorySmall).cy : 302;
-        draw_game_text(hdc, frame,
-            RECT{canvas.x + 2, canvas.y + label_y, canvas.x + 130, canvas.y + 320},
-            label, RGB(255, 255, 255), 1, DT_LEFT | DT_SINGLELINE, GameTextStyle::StorySmall);
-    }
-    if (saved_dc != 0) {
-        RestoreDC(hdc, saved_dc);
-    }
+    IntersectClipRect(hdc, 0, 0, 240, 320);
+    text.body.draw(hdc, text.body_bounds);
+    text.hint_label.draw(hdc, text.hint_label_bounds);
+    text.skip_label.draw(hdc, text.skip_label_bounds);
+    RestoreDC(hdc, saved_dc);
 }
 
 }  // namespace dr::win

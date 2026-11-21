@@ -292,11 +292,16 @@ void GameplaySession::set_combat_gate_targets(std::uint8_t group, bool open) {
     }
 }
 
+bool GameplaySession::living_boss_locks_combat_gate() const noexcept {
+    // Tibet advances the gate as it enters phase 15, before clearing active.
+    return (angkor_boss_.active && angkor_boss_.health > 0) ||
+        (bavaria_boss_.active && bavaria_boss_.health > 0) ||
+        (tibet_boss_.active && tibet_boss_.phase != 15 && tibet_boss_.health > 0);
+}
+
 void GameplaySession::advance_combat_gate() {
-    // i.alVoid()/cGame.method_327() keeps the encounter group locked until
-    // the special boss is dead, even if ordinary enemies are removed.
-    if ((angkor_boss_.active && angkor_boss_.health > 0) ||
-        (bavaria_boss_.active && bavaria_boss_.health > 0)) {
+    // A living boss keeps the encounter group locked when ordinary enemies die.
+    if (living_boss_locks_combat_gate()) {
         return;
     }
     if (active_combat_gate_ < 0 || active_combat_gate_ > 255) {

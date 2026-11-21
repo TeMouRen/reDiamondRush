@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "core/runtime.hpp"
+#include "render/win_renderer.hpp"
 
 namespace dr::win {
 
@@ -56,6 +57,7 @@ private:
     HMENU font_tuning_menu_ = nullptr;
 #endif
     Runtime runtime_;
+    render::FramePainter painter_;
     std::chrono::steady_clock::time_point last_tick_;
     bool asset_browser_active_ = false;
     bool asset_browser_compositions_ = false;

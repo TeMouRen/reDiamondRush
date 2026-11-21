@@ -97,6 +97,9 @@ void GameplaySession::restore_checkpoint_state() {
         // i.restoreCheckpoint() case 5 calls yVoid(), not a boss snapshot.
         reset_bavaria_boss();
         bavaria_boss_.shake_ticks = 0;
+    } else if (is_tibet_boss()) {
+        // Checkpoint restore for this encounter only restores the boss's HP.
+        tibet_boss_.health = 5;
     }
     if (is_angkor_level5() && in_bounds(18, 63)) {
         // cGame.method_347() removes the pressure boulder when restoring a

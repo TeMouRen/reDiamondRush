@@ -451,6 +451,7 @@ private:
     void initialize_combat_gates();
     void activate_combat_gate(std::size_t tile);
     void set_combat_gate_targets(std::uint8_t group, bool open);
+    [[nodiscard]] bool living_boss_locks_combat_gate() const noexcept;
     void advance_combat_gate();
     [[nodiscard]] MoveResult step_combat_gate_cutscene();
     [[nodiscard]] bool try_push(int x, int y, int dx, int dy);

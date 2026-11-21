@@ -487,7 +487,7 @@ void Runtime::tick(double dt_seconds) {
             if (input_turn_cooldown_ticks_ > 0) {
                 --input_turn_cooldown_ticks_;
             }
-            sync_gameplay_frame();
+            update_player_pose();
             if (player_direction_active) {
                 // Java updates nBoolean after UVoid() has committed the
                 // current direction, not before the world pass. Refresh
@@ -495,6 +495,9 @@ void Runtime::tick(double dt_seconds) {
                 refresh_player_support();
             }
             post_update_player_animation();
+            if (result != MoveResult::Restored) {
+                publish_gameplay_frame();
+            }
             play_gameplay_events(now_ms);
             persist_immediate_level_progress();
             if (result == MoveResult::Completed) {
@@ -540,8 +543,9 @@ bool Runtime::debug_teleport_player(int x, int y) {
     set_player_animation(static_cast<std::uint8_t>(
         frame_.menu.player_facing == 0 ? 0 : frame_.menu.player_facing - 1));
     frame_.menu.player_animation_started_at = frame_.menu.visual_tick;
-    sync_gameplay_frame();
+    update_player_pose();
     post_update_player_animation();
+    publish_gameplay_frame();
     return true;
 }
 #endif
@@ -784,7 +788,7 @@ void Runtime::handle_press(int vk_code) {
             }
 
             if (gameplay_->suicide()) {
-                sync_gameplay_frame();
+                update_player_pose();
                 play_gameplay_events(now_ms);
             }
         }
@@ -997,11 +1001,8 @@ void Runtime::handle_action() {
         } else if (menu.selected_item == 1) {
             if (menu.save_ready) {
                 begin_confirmation(ConfirmationAction::NewGame, ScreenState::MainMenu);
-            } else {
-                rebuild_new_game();
-                if (menu.save_ready) {
-                    start_prologue();
-                }
+            } else if (rebuild_new_game()) {
+                start_prologue();
             }
         } else if (menu.selected_item == 2) {
             menu.return_screen = ScreenState::MainMenu;
@@ -1041,7 +1042,7 @@ void Runtime::handle_action() {
                 break;
             }
             gameplay_step_accumulator_ = 0.0;
-            sync_gameplay_frame();
+            update_player_pose();
             play_gameplay_events(static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0));
         }
         break;
@@ -1107,9 +1108,11 @@ void Runtime::execute_confirmation() {
     menu.confirmation_action = ConfirmationAction::None;
     switch (action) {
     case ConfirmationAction::NewGame:
-        rebuild_new_game();
-        if (menu.save_ready) {
+        if (rebuild_new_game()) {
             start_prologue();
+        } else {
+            menu.screen = menu.return_screen;
+            menu.selected_item = menu.return_selected_item;
         }
         break;
     case ConfirmationAction::RestartLevel:
@@ -1388,7 +1391,8 @@ void Runtime::load_active_level() {
     gameplay_step_accumulator_ = 0.0;
     frame_.menu.player_facing = 1;
     set_player_animation(0);
-    sync_gameplay_frame();
+    update_player_pose();
+    publish_gameplay_frame();
     play_level_theme();
     frame_.menu.screen = ScreenState::Game;
 }
@@ -1566,7 +1570,7 @@ void Runtime::process_gameplay_input(bool gated_before_step) {
             input_ = {};
             gameplay_action_pending_ = false;
             gameplay_suicide_pending_ = false;
-            sync_gameplay_frame();
+            update_player_pose();
         }
         return;
     }
@@ -1648,7 +1652,7 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
         gameplay_->begin_player_turn(direction);
         gameplay_->mark_player_input_committed_after_world_step();
         frame_.menu.last_move_blocked = false;
-        sync_gameplay_frame();
+        update_player_pose();
         return true;
     }
     const bool player_was_frozen = gameplay_->player_frozen();
@@ -1683,9 +1687,13 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
         }
     }
     frame_.menu.last_move_blocked = result == MoveResult::Blocked;
-    sync_gameplay_frame();
+    update_player_pose();
     play_gameplay_events(static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0));
-    persist_immediate_level_progress();
+    // A move that changes screens bypasses the tick's frame publication.
+    if (result == MoveResult::Completed || result == MoveResult::Died) {
+        publish_gameplay_frame();
+        persist_immediate_level_progress();
+    }
     if (result == MoveResult::Completed) {
         complete_active_level();
     } else if (result == MoveResult::Died) {
@@ -1751,9 +1759,10 @@ void Runtime::persist_immediate_level_progress() {
         // The original sets byte 2 before saving the collected treasure immediately.
         frame_.menu.world_treasure_mask = world_treasure_mask(*save_record_, worlds_);
         save_record_->bytes[2] |= frame_.menu.world_treasure_mask;
-        store_save_record();
-        immediate_save_applied_count_ =
-            gameplay_->immediate_saved_markers().size();
+        if (store_save_record()) {
+            immediate_save_applied_count_ =
+                gameplay_->immediate_saved_markers().size();
+        }
     }
 }
 
@@ -1782,7 +1791,8 @@ void Runtime::restore_checkpoint() {
     reset_story();
     gameplay_step_accumulator_ = 0.0;
     frame_.menu.last_move_blocked = false;
-    sync_gameplay_frame();
+    update_player_pose();
+    publish_gameplay_frame();
     play_level_theme();
     frame_.menu.screen = ScreenState::Game;
     frame_.menu.selected_item = 0;
@@ -1795,8 +1805,9 @@ void Runtime::finish_checkpoint_restore() {
     // cGame.method_347() displays animation 2 during the restore effect but
     // writes field_233 direction 2, so the next right input must not turn first.
     frame_.menu.player_facing = 2;
-    sync_gameplay_frame();
+    update_player_pose();
     set_player_animation(2);
+    publish_gameplay_frame();
     frame_.menu.screen = ScreenState::Game;
     frame_.menu.selected_item = 0;
 }
@@ -1808,7 +1819,7 @@ void Runtime::play_level_theme() {
         static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0)));
 }
 
-void Runtime::sync_gameplay_frame() {
+void Runtime::publish_gameplay_frame() {
     if (!gameplay_) {
         return;
     }
@@ -1888,32 +1899,36 @@ void Runtime::sync_gameplay_frame() {
     frame_.ice_beams = gameplay_->ice_beams();
     frame_.water_flows = gameplay_->water_flows();
     frame_.water_flow_directions = gameplay_->water_flow_directions();
-    if (frame_.menu.player_burn_ticks > 0) {
+    update_compass_target();
+}
+
+void Runtime::update_player_pose() {
+    if (gameplay_->burn_ticks() > 0) {
         set_player_animation(64);
-    } else if (frame_.menu.player_frozen) {
+    } else if (gameplay_->player_frozen()) {
         set_player_animation(0);
-    } else if (frame_.menu.player_hurt_ticks > 0) {
+    } else if (gameplay_->hurt_ticks() > 0) {
         set_player_animation(10);
-    } else if (frame_.menu.player_death_ticks > 0) {
+    } else if (gameplay_->death_ticks() > 0) {
         set_player_animation(12);
-    } else if (frame_.menu.player_suicide_ticks > 0) {
+    } else if (gameplay_->suicide_ticks() > 0) {
         set_player_animation(19);
-    } else if (frame_.menu.player_crush_ticks > 0 &&
-               frame_.menu.player_motion_ticks == 0) {
+    } else if (gameplay_->crush_ticks() > 0 &&
+               (gameplay_->player_turning() || gameplay_->player_motion_ticks() == 0)) {
         set_player_animation(11);
-    } else if (frame_.menu.player_entering || frame_.menu.player_exiting) {
+    } else if (gameplay_->entering() || gameplay_->exiting()) {
         const auto direction = gameplay_->transition_direction();
         const auto facing = direction == MoveDirection::Up ? 1u :
             direction == MoveDirection::Right ? 2u :
             direction == MoveDirection::Down ? 3u : 4u;
         frame_.menu.player_facing = static_cast<std::uint8_t>(facing);
         set_player_animation(static_cast<std::uint8_t>(facing + 3u));
-    } else if (frame_.menu.player_searching_chest) {
-        set_player_animation(frame_.menu.chest_search_animation);
-    } else if (frame_.menu.player_displaying_chest_reward) {
+    } else if (gameplay_->chest_searching()) {
+        set_player_animation(gameplay_->chest_search_animation());
+    } else if (gameplay_->chest_displaying_reward()) {
         set_player_animation(47);
-    } else if (frame_.menu.player_actioning) {
-        const auto direction = frame_.menu.player_action_direction;
+    } else if (gameplay_->actioning()) {
+        const auto direction = gameplay_->action_direction();
         const auto facing = direction == MoveDirection::Up ? 1u :
             direction == MoveDirection::Right ? 2u :
             direction == MoveDirection::Down ? 3u : 4u;
@@ -1930,7 +1945,9 @@ void Runtime::sync_gameplay_frame() {
                frame_.menu.player_animation == 47) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     }
+}
 
+void Runtime::update_compass_target() {
     frame_.menu.has_compass = gameplay_->has_compass();
     frame_.menu.compass_dx = 0;
     frame_.menu.compass_dy = 0;
@@ -2095,12 +2112,17 @@ void Runtime::complete_active_level() {
     frame_.menu.selected_item = 0;
 }
 
-void Runtime::store_save_record() {
+bool Runtime::store_save_record() {
     if (!save_record_) {
-        return;
+        return false;
     }
     std::string store_error;
-    frame_.menu.save_ready = save_.store(kSaveFileName, *save_record_, store_error);
+    const bool stored = save_.store(kSaveFileName, *save_record_, store_error);
+    // A failed replacement leaves any previous save available to continue.
+    if (stored) {
+        frame_.menu.save_ready = true;
+    }
+    return stored;
 }
 
 void Runtime::load_preferences() {
@@ -2215,29 +2237,29 @@ bool Runtime::set_host_midi_voice(std::uint8_t voice_index) {
     return true;
 }
 
-void Runtime::rebuild_new_game() {
+bool Runtime::rebuild_new_game() {
     if (!std::all_of(map_ready_.begin(), map_ready_.end(), [](bool ready) { return ready; }) ||
         !std::all_of(world_ready_.begin(), world_ready_.end(), [](bool ready) { return ready; })) {
-        return;
+        return false;
     }
-    reset_story();
-    frame_.menu.story_prologue = false;
     std::string error;
-    save_record_ = build_new_game_save(worlds_, maps_, error);
-    frame_.menu.save_ready = save_record_.has_value();
-    if (save_record_) {
-        frame_.menu.total_collected = 0;
-        frame_.menu.total_special_collected = 0;
-        frame_.menu.world_treasure_mask = 0;
-        frame_.menu.player_lives = save_record_->player_lives;
-        frame_.menu.world_index = 0;
-        frame_.menu.level_index = 0;
-        frame_.menu.archive_level_index = 0;
-        std::string store_error;
-        if (!save_.store(kSaveFileName, *save_record_, store_error)) {
-            frame_.menu.save_ready = false;
-        }
+    auto new_record = build_new_game_save(worlds_, maps_, error);
+    if (!new_record || !save_.store(kSaveFileName, *new_record, error)) {
+        return false;
     }
+    save_record_ = std::move(new_record);
+    reset_story();
+    auto& menu = frame_.menu;
+    menu.story_prologue = false;
+    menu.save_ready = true;
+    menu.total_collected = 0;
+    menu.total_special_collected = 0;
+    menu.world_treasure_mask = 0;
+    menu.player_lives = save_record_->player_lives;
+    menu.world_index = 0;
+    menu.level_index = 0;
+    menu.archive_level_index = 0;
+    return true;
 }
 
 void Runtime::sync_world_map_progress() {

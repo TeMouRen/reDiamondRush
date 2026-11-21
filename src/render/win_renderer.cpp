@@ -1247,46 +1247,49 @@ void draw_result_overlay(HDC hdc, const RECT&, const FrameState& frame,
                   prompt, kTextColor, 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
 }
 
-class BufferedCanvas final {
-public:
-    BufferedCanvas(HDC reference, int width, int height)
-        : dc_(CreateCompatibleDC(reference)),
-          bitmap_(CreateCompatibleBitmap(reference, width, height)) {
-        if (dc_ != nullptr && bitmap_ != nullptr) {
-            previous_ = SelectObject(dc_, bitmap_);
-        }
-    }
-
-    ~BufferedCanvas() {
-        if (ready()) {
-            SelectObject(dc_, previous_);
-        }
-        if (bitmap_ != nullptr) {
-            DeleteObject(bitmap_);
-        }
-        if (dc_ != nullptr) {
-            DeleteDC(dc_);
-        }
-    }
-
-    BufferedCanvas(const BufferedCanvas&) = delete;
-    BufferedCanvas& operator=(const BufferedCanvas&) = delete;
-
-    [[nodiscard]] HDC get() const { return ready() ? dc_ : nullptr; }
-
-private:
-    [[nodiscard]] bool ready() const {
-        return previous_ != nullptr && previous_ != HGDI_ERROR;
-    }
-
-    HDC dc_ = nullptr;
-    HBITMAP bitmap_ = nullptr;
-    HGDIOBJ previous_ = nullptr;
-};
-
 }  // namespace
 
 namespace render {
+
+FramePainter::BufferedCanvas::~BufferedCanvas() {
+    if (bitmap_ != nullptr) {
+        SelectObject(dc_, stock_bitmap_);
+        DeleteObject(bitmap_);
+    }
+    if (dc_ != nullptr) {
+        DeleteDC(dc_);
+    }
+}
+
+HDC FramePainter::BufferedCanvas::ensure(HDC reference, int width, int height) {
+    if (bitmap_ != nullptr && width_ == width && height_ == height) {
+        return dc_;
+    }
+    if (dc_ == nullptr) {
+        dc_ = CreateCompatibleDC(reference);
+        if (dc_ == nullptr) {
+            return nullptr;
+        }
+    }
+    const HBITMAP resized = CreateCompatibleBitmap(reference, width, height);
+    if (resized == nullptr) {
+        return nullptr;
+    }
+    const auto previous = SelectObject(dc_, resized);
+    if (previous == nullptr || previous == HGDI_ERROR) {
+        DeleteObject(resized);
+        return nullptr;
+    }
+    if (bitmap_ == nullptr) {
+        stock_bitmap_ = previous;
+    } else {
+        DeleteObject(bitmap_);
+    }
+    bitmap_ = resized;
+    width_ = width;
+    height_ = height;
+    return dc_;
+}
 
 CanvasViewport game_canvas_viewport(const RECT& client) {
     int width = std::max(1L, client.right - client.left);
@@ -1423,17 +1426,20 @@ void paint_asset_browser(HDC hdc, const RECT& client, const dr::FrameState& fram
     }
 }
 
-void paint_frame(HDC hdc, const RECT& client, HFONT ui_font, const dr::FrameState& frame,
-                 const AssetBrowserView& browser, bool native_capture) {
+void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
+                               const FrameState& frame, const AssetBrowserView& browser,
+                               bool native_capture) {
     const int width = std::max(1L, client.right - client.left);
     const int height = std::max(1L, client.bottom - client.top);
-    BufferedCanvas back_buffer(hdc, width, height);
-    const HDC output = back_buffer.get() != nullptr ? back_buffer.get() : hdc;
+    const HDC back_buffer = window_canvas_.ensure(hdc, width, height);
+    const HDC output = back_buffer != nullptr ? back_buffer : hdc;
     fill_rect(output, client, RGB(7, 9, 10));
-    BufferedCanvas logical_canvas(hdc, CanvasViewport::kWidth, CanvasViewport::kHeight);
-    const HDC target = browser.active ? output : logical_canvas.get();
+    const HDC target = browser.active ? output :
+        logical_canvas_.ensure(hdc, CanvasViewport::kWidth, CanvasViewport::kHeight);
     if (target == nullptr) {
-        BitBlt(hdc, client.left, client.top, width, height, output, 0, 0, SRCCOPY);
+        if (back_buffer != nullptr) {
+            BitBlt(hdc, client.left, client.top, width, height, output, 0, 0, SRCCOPY);
+        }
         return;
     }
     const RECT rect = browser.active ? client

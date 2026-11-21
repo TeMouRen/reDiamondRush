@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <limits>
+
+#include <windows.h>
 
 #include "core/chest_rules.hpp"
 
@@ -497,15 +500,39 @@ bool SaveSystem::store_bytes(
         return fail(error, "save directory could not be created");
     }
     const auto path = root_ / std::filesystem::path(std::string(name));
-    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-    if (!stream) {
-        return fail(error, "save file could not be opened for writing");
+    static std::atomic<unsigned long> next_temp_id{0};
+    const auto temp_prefix = path.native() + L".tmp-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-";
+    std::filesystem::path temp_path;
+    HANDLE temp_file;
+    do {
+        temp_path = temp_prefix + std::to_wstring(
+            next_temp_id.fetch_add(1, std::memory_order_relaxed));
+        temp_file = CreateFileW(temp_path.c_str(), GENERIC_WRITE, 0, nullptr,
+                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (temp_file != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS) {
+            return fail(error, "temporary save file could not be created");
+        }
+    } while (true);
+
+    // The destination stays untouched until the full record is flushed and closed.
+    const auto length = static_cast<DWORD>(bytes.size());
+    DWORD written = 0;
+    const bool write_ok = WriteFile(temp_file, bytes.data(), length, &written, nullptr) &&
+        written == length;
+    const bool flush_ok = write_ok && FlushFileBuffers(temp_file);
+    const bool close_ok = CloseHandle(temp_file) != 0;
+    if (!write_ok || !flush_ok || !close_ok) {
+        DeleteFileW(temp_path.c_str());
+        return fail(error, "temporary save file could not be fully written and closed");
     }
-    stream.write(
-        reinterpret_cast<const char*>(bytes.data()),
-        static_cast<std::streamsize>(bytes.size()));
-    if (!stream) {
-        return fail(error, "save file could not be written completely");
+    if (!MoveFileExW(temp_path.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temp_path.c_str());
+        return fail(error, "save file could not be replaced");
     }
     return true;
 }

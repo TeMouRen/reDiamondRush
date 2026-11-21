@@ -203,6 +203,141 @@ void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayo
     }
 }
 
+void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
+                        const RECT& board, const SpriteBlob* gameplay_ui, bool raised_reward) {
+    const int left = board.left;
+    const int top = board.top;
+    const int board_width = board.right - left;
+    constexpr std::array<std::size_t, 3> worlds{1, 4, 64};
+    if (!raised_reward && frame.menu.world_index < worlds.size() &&
+        !frame.menu.story_prologue && frame.menu.gameplay_tick < 60 &&
+        !frame.story.active && !frame.menu.player_exiting) {
+        const int remaining = 60 - static_cast<int>(frame.menu.gameplay_tick);
+        const int x = remaining < 20 ? (remaining - 10) * 12 :
+            remaining >= 50 ? (60 - remaining) * 16 : 120;
+        paint_board_notice(hdc, canvas, frame, board, localized(frame, worlds[frame.menu.world_index]),
+            x, 15, GameTextStyle::MenuMedium);
+        paint_board_notice(hdc, canvas, frame, board, level_label(frame),
+            240 - x, 50, GameTextStyle::MenuMedium);
+    } else if (!raised_reward && frame.menu.checkpoint_notice_active) {
+        paint_board_notice(hdc, canvas, frame, board, localized(frame, 13), 120, -1);
+    }
+    // method_153/184 draw boss health over level notices, before the story
+    // and player HUD, and skip the raised chest reward scene entirely.
+    if (!raised_reward) {
+        const auto draw_boss_bar = [&](int capacity, int health) {
+            if (health <= 0) return;
+            const int width = capacity * 14 + 2;
+            const int x = left + (board_width - width) / 2;
+            canvas.fill(x, top + 5, width, 12, 0xFF000000u);
+            for (int i = 0; i < std::min(capacity, health); ++i) {
+                canvas.fill(x + 2 + i * 14, top + 7, 12, 8, 0xFF3BB78Fu);
+            }
+        };
+        const auto& angkor = frame.menu.angkor_boss;
+        const auto& bavaria = frame.menu.bavaria_boss;
+        const auto& tibet = frame.menu.tibet_boss;
+        if (angkor.active && angkor.phase != 0 && angkor.phase != 7 && angkor.phase != 8) {
+            draw_boss_bar(3, angkor.health);
+        } else if (bavaria.active && bavaria.phase != -1 && bavaria.phase != 15 &&
+                   bavaria.phase != 13 && bavaria.phase != 12) {
+            draw_boss_bar(4, bavaria.health);
+        } else if (tibet.active && tibet.phase != -1 && tibet.phase != 15) {
+            draw_boss_bar(5, tibet.health);
+        }
+    }
+    if ((raised_reward || !frame.story.has_black_bars()) &&
+        gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
+        !gameplay_ui->modules_by_palette.empty() &&
+        gameplay_ui->modules_by_palette.front().size() > 18) {
+        const auto& modules = gameplay_ui->modules_by_palette.front();
+        blit_anchored(
+            canvas,
+            cached_composition(gameplay_ui, 20, 0),
+            120,
+            0);
+        blit_ui_number_right(
+            canvas, 91, 18, frame.menu.player_lives, modules);
+        blit_ui_number_right(
+            canvas, 167, 18, frame.menu.gold_keys, modules);
+        blit_ui_number_right(
+            canvas, 207, 18, frame.menu.silver_keys, modules);
+
+        blit_anchored(
+            canvas,
+            cached_composition(gameplay_ui, 0, 0),
+            120,
+            320);
+        blit_anchored(
+            canvas,
+            cached_composition(gameplay_ui, 1, 0),
+            120,
+            320);
+        if (frame.menu.has_compass) {
+            blit_anchored(
+                canvas,
+                cached_composition(gameplay_ui, 2, 0),
+                122,
+                320);
+            if (frame.menu.compass_dx != 0 || frame.menu.compass_dy != 0) {
+                const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
+                blit_anchored(
+                    canvas,
+                    cached_composition(gameplay_ui, 3u + direction, 0),
+                    122,
+                    320);
+            }
+        }
+
+        const auto health_palette_offset = frame.menu.player_health <= 1 ? 1u : 0u;
+        const auto start_module = 11u + health_palette_offset;
+        const auto empty_module = 13u + health_palette_offset;
+        const auto filled_module = 15u + health_palette_offset;
+        const auto end_module = 17u + health_palette_offset;
+        int health_x = 87 -
+            (static_cast<int>(frame.menu.player_max_health) - 4) *
+            modules[start_module].width / 2;
+        canvas.blit(modules[start_module], health_x, 291);
+        health_x += modules[start_module].width;
+        for (std::uint8_t unit = 0; unit < frame.menu.player_max_health; ++unit) {
+            canvas.blit(
+                modules[unit < frame.menu.player_health ? filled_module : empty_module],
+                health_x,
+                291);
+            health_x += modules[filled_module].width;
+        }
+        canvas.blit(modules[end_module], health_x, 291);
+        blit_ui_number_right(
+            canvas, 190, 308, frame.menu.collected, modules);
+        blit_ui_number_right(
+            canvas, 227, 308, frame.menu.special_collected, modules);
+    }
+    std::optional<StoryTextLayout> story_text;
+    if (!raised_reward && frame.story.active) {
+        story_text.emplace(hdc, frame);
+        draw_story_surface(canvas, frame, *story_text);
+    }
+    if (show_pause_menu(frame)) {
+        const PauseMenuLayout menu(hdc, frame);
+        paint_pause_menu(hdc, canvas, frame, menu);
+        canvas.draw(hdc, 0, 0);
+        paint_pause_menu_text(hdc, frame, menu);
+        return;
+    }
+    canvas.draw(hdc, 0, 0);
+    if (raised_reward) {
+        return;
+    }
+    if (frame.menu.combat_gate_message_ticks > 0) {
+        draw_combat_gate_message(hdc, frame,
+            board,
+            localized(frame, frame.menu.combat_gate_message_text));
+    }
+    if (story_text) {
+        draw_story_text(hdc, *story_text);
+    }
+}
+
 }  // namespace
 
 std::optional<render::GameBoardView> render::game_board_view(
@@ -2166,130 +2301,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame) 
 
     SoftwareSurface canvas(240, 320, 0xFF000000u);
     canvas.blit(raised_reward_scene ? *raised_reward_scene : surface, 0, 40);
-    constexpr std::array<std::size_t, 3> worlds{1, 4, 64};
-    if (!raised_reward_scene && frame.menu.world_index < worlds.size() &&
-        !frame.menu.story_prologue && frame.menu.gameplay_tick < 60 &&
-        !frame.story.active && !frame.menu.player_exiting) {
-        const int remaining = 60 - static_cast<int>(frame.menu.gameplay_tick);
-        const int x = remaining < 20 ? (remaining - 10) * 12 :
-            remaining >= 50 ? (60 - remaining) * 16 : 120;
-        paint_board_notice(hdc, canvas, frame, view->board, localized(frame, worlds[frame.menu.world_index]),
-            x, 15, GameTextStyle::MenuMedium);
-        paint_board_notice(hdc, canvas, frame, view->board, level_label(frame),
-            240 - x, 50, GameTextStyle::MenuMedium);
-    } else if (!raised_reward_scene && frame.menu.checkpoint_notice_active) {
-        paint_board_notice(hdc, canvas, frame, view->board, localized(frame, 13), 120, -1);
-    }
-    // method_153/184 draw boss health over level notices, before the story
-    // and player HUD, and skip the raised chest reward scene entirely.
-    if (!raised_reward_scene) {
-        const auto draw_boss_bar = [&](int capacity, int health) {
-            if (health <= 0) return;
-            const int width = capacity * 14 + 2;
-            const int x = left + (board_width - width) / 2;
-            canvas.fill(x, top + 5, width, 12, 0xFF000000u);
-            for (int i = 0; i < std::min(capacity, health); ++i) {
-                canvas.fill(x + 2 + i * 14, top + 7, 12, 8, 0xFF3BB78Fu);
-            }
-        };
-        const auto& angkor = frame.menu.angkor_boss;
-        const auto& bavaria = frame.menu.bavaria_boss;
-        const auto& tibet = frame.menu.tibet_boss;
-        if (angkor.active && angkor.phase != 0 && angkor.phase != 7 && angkor.phase != 8) {
-            draw_boss_bar(3, angkor.health);
-        } else if (bavaria.active && bavaria.phase != -1 && bavaria.phase != 15 &&
-                   bavaria.phase != 13 && bavaria.phase != 12) {
-            draw_boss_bar(4, bavaria.health);
-        } else if (tibet.active && tibet.phase != -1 && tibet.phase != 15) {
-            draw_boss_bar(5, tibet.health);
-        }
-    }
-    if ((raised_reward_scene || !frame.story.has_black_bars()) &&
-        gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
-        !gameplay_ui->modules_by_palette.empty() &&
-        gameplay_ui->modules_by_palette.front().size() > 18) {
-        const auto& modules = gameplay_ui->modules_by_palette.front();
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 20, 0),
-            120,
-            0);
-        blit_ui_number_right(
-            canvas, 91, 18, frame.menu.player_lives, modules);
-        blit_ui_number_right(
-            canvas, 167, 18, frame.menu.gold_keys, modules);
-        blit_ui_number_right(
-            canvas, 207, 18, frame.menu.silver_keys, modules);
-
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 0, 0),
-            120,
-            320);
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 1, 0),
-            120,
-            320);
-        if (frame.menu.has_compass) {
-            blit_anchored(
-                canvas,
-                cached_composition(gameplay_ui, 2, 0),
-                122,
-                320);
-            if (frame.menu.compass_dx != 0 || frame.menu.compass_dy != 0) {
-                const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
-                blit_anchored(
-                    canvas,
-                    cached_composition(gameplay_ui, 3u + direction, 0),
-                    122,
-                    320);
-            }
-        }
-
-        const auto health_palette_offset = frame.menu.player_health <= 1 ? 1u : 0u;
-        const auto start_module = 11u + health_palette_offset;
-        const auto empty_module = 13u + health_palette_offset;
-        const auto filled_module = 15u + health_palette_offset;
-        const auto end_module = 17u + health_palette_offset;
-        int health_x = 87 -
-            (static_cast<int>(frame.menu.player_max_health) - 4) *
-            modules[start_module].width / 2;
-        canvas.blit(modules[start_module], health_x, 291);
-        health_x += modules[start_module].width;
-        for (std::uint8_t unit = 0; unit < frame.menu.player_max_health; ++unit) {
-            canvas.blit(
-                modules[unit < frame.menu.player_health ? filled_module : empty_module],
-                health_x,
-                291);
-            health_x += modules[filled_module].width;
-        }
-        canvas.blit(modules[end_module], health_x, 291);
-        blit_ui_number_right(
-            canvas, 190, 308, frame.menu.collected, modules);
-        blit_ui_number_right(
-            canvas, 227, 308, frame.menu.special_collected, modules);
-    }
-    if (!raised_reward_scene) {
-        draw_story_surface(hdc, canvas, frame);
-    }
-    if (show_pause_menu(frame)) {
-        const PauseMenuLayout menu(hdc, frame);
-        paint_pause_menu(hdc, canvas, frame, menu);
-        canvas.draw(hdc, 0, 0);
-        paint_pause_menu_text(hdc, frame, menu);
-        return;
-    }
-    canvas.draw(hdc, 0, 0);
-    if (raised_reward_scene) {
-        return;
-    }
-    if (frame.menu.combat_gate_message_ticks > 0) {
-        draw_combat_gate_message(hdc, frame,
-            RECT{left, top, left + board_width, top + board_height},
-            localized(frame, frame.menu.combat_gate_message_text));
-    }
-    draw_story_text(hdc, frame, RECT{0, 0, 240, 320});
+    draw_game_overlays(hdc, canvas, frame, view->board, gameplay_ui, raised_reward_scene.has_value());
 }
 
 void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& frame) {

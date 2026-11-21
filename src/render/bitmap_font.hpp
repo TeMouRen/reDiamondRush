@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,25 @@ private:
 // UI role (light, gold, green) and is also used for missing-glyph fallback.
 enum class GameTextStyle { Normal, MenuMedium, StorySmall };
 bool uses_chinese_font(const FrameState& frame);
+
+class GameTextLayout final {
+public:
+    GameTextLayout();
+    GameTextLayout(HDC hdc, const FrameState& frame, std::wstring_view text,
+                   int max_width, COLORREF color, int scale, UINT format,
+                   GameTextStyle style);
+    ~GameTextLayout();
+    GameTextLayout(GameTextLayout&&) noexcept;
+    GameTextLayout& operator=(GameTextLayout&&) noexcept;
+
+    [[nodiscard]] SIZE size() const;
+    void draw(HDC hdc, const RECT& rect) const;
+
+private:
+    struct Data;
+    std::unique_ptr<Data> data_;
+};
+
 SIZE measure_game_text(
     HDC hdc, const FrameState& frame, std::wstring_view text,
     int max_width, int scale = 1, UINT format = DT_SINGLELINE,

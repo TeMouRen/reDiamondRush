@@ -100,7 +100,8 @@ void shot(const std::filesystem::path& path, const FrameState& frame) {
         CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                     DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI"), DeleteObject);
-    render::paint_frame(dc.get(), RECT{0, 0, kWidth, kHeight}, font.get(), frame, {}, true);
+    render::FramePainter painter;
+    painter.paint_frame(dc.get(), RECT{0, 0, kWidth, kHeight}, font.get(), frame, {}, true);
     if (!GdiFlush()) throw std::runtime_error("Could not finish drawing replay canvas");
 
     using Microsoft::WRL::ComPtr;

@@ -50,12 +50,32 @@ struct AssetBrowserView final {
     const FrameState& frame,
     const AssetBrowserView& browser);
 
-void paint_frame(
-    HDC hdc,
-    const RECT& client,
-    HFONT ui_font,
-    const FrameState& frame,
-    const AssetBrowserView& browser,
-    bool native_capture = false);
+class FramePainter final {
+public:
+    void paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
+                     const FrameState& frame, const AssetBrowserView& browser,
+                     bool native_capture = false);
+
+private:
+    class BufferedCanvas final {
+    public:
+        BufferedCanvas() = default;
+        ~BufferedCanvas();
+        BufferedCanvas(const BufferedCanvas&) = delete;
+        BufferedCanvas& operator=(const BufferedCanvas&) = delete;
+
+        [[nodiscard]] HDC ensure(HDC reference, int width, int height);
+
+    private:
+        HDC dc_ = nullptr;
+        HBITMAP bitmap_ = nullptr;
+        HGDIOBJ stock_bitmap_ = nullptr;
+        int width_ = 0;
+        int height_ = 0;
+    };
+
+    BufferedCanvas window_canvas_;
+    BufferedCanvas logical_canvas_;
+};
 
 }  // namespace dr::win::render

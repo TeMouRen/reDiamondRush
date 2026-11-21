@@ -625,7 +625,7 @@ void WinShell::paint() {
     HDC hdc = BeginPaint(window_, &ps);
     RECT client{};
     GetClientRect(window_, &client);
-    render::paint_frame(hdc, client, ui_font_, runtime_.frame(), {
+    painter_.paint_frame(hdc, client, ui_font_, runtime_.frame(), {
         asset_browser_active_, asset_browser_compositions_, asset_pack_index_,
         asset_entry_index_, asset_palette_index_, asset_item_index_});
     EndPaint(window_, &ps);
