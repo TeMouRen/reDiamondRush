@@ -52,6 +52,10 @@ add_executable(diamond_rush_win WIN32
   src/core/gameplay_water.cpp
   src/core/resource_locator.cpp
   src/core/runtime.cpp
+  src/core/menu_flow.cpp
+  src/core/level_flow.cpp
+  src/core/player_control.cpp
+  src/core/game_frame.cpp
   src/core/sprite_decoder.cpp
   src/core/story_script.cpp
   src/core/gameplay_story.cpp
@@ -62,6 +66,10 @@ add_executable(diamond_rush_win WIN32
   src/render/bitmap_font.cpp
   src/render/frame_state.cpp
   src/render/win_game_renderer.cpp
+  src/render/win_board.cpp
+  src/render/win_board_bosses.cpp
+  src/render/win_board_objects.cpp
+  src/render/win_board_triggers.cpp
   src/render/win_story_renderer.cpp
   src/render/win_renderer.cpp
   src/save/save_system.cpp
@@ -81,6 +89,7 @@ target_compile_definitions(diamond_rush_win PRIVATE
 )
 
 target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm Msimg32 Dwrite)
+
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/resources")
   add_custom_command(TARGET diamond_rush_win POST_BUILD

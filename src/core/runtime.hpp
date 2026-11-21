@@ -59,6 +59,7 @@ private:
     void enter_world(std::size_t world_index);
     void enter_level(std::size_t level_index);
     void load_active_level();
+    [[nodiscard]] static bool prologue_completed(const GameSaveRecord& save);
     void start_prologue();
     void finish_prologue();
     void step_story(std::uint64_t now_ms);
@@ -79,6 +80,7 @@ private:
     void play_gameplay_events(std::uint64_t now_ms);
     void persist_immediate_level_progress();
     void complete_active_level();
+    void load_save_record();
     bool store_save_record();
     void load_preferences();
     void store_preferences();
