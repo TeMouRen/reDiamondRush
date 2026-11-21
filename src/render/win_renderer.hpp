@@ -69,7 +69,6 @@ private:
     private:
         HDC dc_ = nullptr;
         HBITMAP bitmap_ = nullptr;
-        HGDIOBJ stock_bitmap_ = nullptr;
         int width_ = 0;
         int height_ = 0;
     };

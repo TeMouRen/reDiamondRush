@@ -1252,12 +1252,11 @@ void draw_result_overlay(HDC hdc, const RECT&, const FrameState& frame,
 namespace render {
 
 FramePainter::BufferedCanvas::~BufferedCanvas() {
-    if (bitmap_ != nullptr) {
-        SelectObject(dc_, stock_bitmap_);
-        DeleteObject(bitmap_);
-    }
     if (dc_ != nullptr) {
         DeleteDC(dc_);
+    }
+    if (bitmap_ != nullptr) {
+        DeleteObject(bitmap_);
     }
 }
 
@@ -1280,9 +1279,7 @@ HDC FramePainter::BufferedCanvas::ensure(HDC reference, int width, int height) {
         DeleteObject(resized);
         return nullptr;
     }
-    if (bitmap_ == nullptr) {
-        stock_bitmap_ = previous;
-    } else {
+    if (bitmap_ != nullptr) {
         DeleteObject(bitmap_);
     }
     bitmap_ = resized;

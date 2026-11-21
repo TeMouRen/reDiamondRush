@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "render/win_renderer.hpp"
@@ -49,20 +50,51 @@ bool uses_chinese_font(const FrameState& frame);
 
 class GameTextLayout final {
 public:
-    GameTextLayout();
+    GameTextLayout() = default;
     GameTextLayout(HDC hdc, const FrameState& frame, std::wstring_view text,
                    int max_width, COLORREF color, int scale, UINT format,
                    GameTextStyle style);
-    ~GameTextLayout();
-    GameTextLayout(GameTextLayout&&) noexcept;
-    GameTextLayout& operator=(GameTextLayout&&) noexcept;
-
-    [[nodiscard]] SIZE size() const;
+    [[nodiscard]] SIZE size() const { return {width_ * scale_, height_ * scale_}; }
     void draw(HDC hdc, const RECT& rect) const;
 
 private:
-    struct Data;
-    std::unique_ptr<Data> data_;
+    struct Glyph {
+        const DecodedImage* image = nullptr;
+        std::wstring fallback;
+        int offset_x = 0;
+        int offset_y = 0;
+        int advance = 0;
+        std::uint8_t transform = 0;
+        bool space = false;
+        bool newline = false;
+    };
+
+    struct Line {
+        std::vector<Glyph> glyphs;
+        int width = 0;
+    };
+
+    static bool assign_bitmap_glyph(Glyph& glyph, const SpriteBlob& blob, std::size_t index,
+                                    std::size_t palette, int spacing, int baseline);
+    static void draw_glyph(HDC hdc, const Glyph& glyph, int left, int top, int scale);
+    void layout_text(HDC hdc, const FrameState& frame, std::wstring_view text,
+                     const SpriteBlob* blob, int max_width, int fallback_line_height,
+                     std::size_t palette);
+
+    std::vector<Line> lines_;
+    std::unique_ptr<std::remove_pointer_t<HFONT>, decltype(&DeleteObject)> font_{nullptr, DeleteObject};
+    int line_height_ = 14;
+    int line_spacing_ = 2;
+    int width_ = 0;
+    int height_ = 0;
+    int font_height_ = 0;
+    int font_weight_ = 0;
+    int glyph_height_ = 0;
+    int scale_ = 1;
+    UINT format_ = 0;
+    COLORREF color_ = 0;
+    bool chinese_ = false;
+    POINT offset_{};
 };
 
 SIZE measure_game_text(

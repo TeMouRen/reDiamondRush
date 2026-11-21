@@ -1591,7 +1591,7 @@ void Runtime::process_gameplay_input(bool gated_before_step) {
         const bool turn_requested =
             frame_.menu.player_facing != requested_facing &&
             input_turn_cooldown_ticks_ == 0;
-        static_cast<void>(move_player(*next_move, turn_requested));
+        move_player(*next_move, turn_requested);
         return;
     }
 
@@ -1630,9 +1630,9 @@ void Runtime::process_gameplay_input(bool gated_before_step) {
     }
 }
 
-bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
+void Runtime::move_player(MoveDirection direction, bool turn_requested) {
     if (!gameplay_) {
-        return false;
+        return;
     }
     if (gameplay_->player_motion_ticks() > 0 ||
         gameplay_->hurt_ticks() > 0 || gameplay_->burn_ticks() > 0 || gameplay_->death_ticks() > 0 ||
@@ -1641,7 +1641,7 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
         gameplay_->entering() || gameplay_->exiting() ||
         gameplay_->combat_gate_cutscene_active() ||
         gameplay_->chest_opening() || gameplay_->actioning()) {
-        return false;
+        return;
     }
     const auto facing = direction == MoveDirection::Up ? 1u :
         direction == MoveDirection::Right ? 2u :
@@ -1653,7 +1653,7 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
         gameplay_->mark_player_input_committed_after_world_step();
         frame_.menu.last_move_blocked = false;
         update_player_pose();
-        return true;
+        return;
     }
     const bool player_was_frozen = gameplay_->player_frozen();
     const auto result = gameplay_->move(direction);
@@ -1690,17 +1690,17 @@ bool Runtime::move_player(MoveDirection direction, bool turn_requested) {
     update_player_pose();
     play_gameplay_events(static_cast<std::uint64_t>(elapsed_seconds_ * 1000.0));
     // A move that changes screens bypasses the tick's frame publication.
-    if (result == MoveResult::Completed || result == MoveResult::Died) {
-        publish_gameplay_frame();
-        persist_immediate_level_progress();
+    if (result != MoveResult::Completed && result != MoveResult::Died) {
+        return;
     }
+    publish_gameplay_frame();
+    persist_immediate_level_progress();
     if (result == MoveResult::Completed) {
         complete_active_level();
-    } else if (result == MoveResult::Died) {
+    } else {
         frame_.menu.screen = ScreenState::GameOver;
         frame_.menu.selected_item = 0;
     }
-    return true;
 }
 
 void Runtime::play_gameplay_events(std::uint64_t now_ms) {

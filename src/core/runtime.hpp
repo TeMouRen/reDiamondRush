@@ -65,7 +65,7 @@ private:
     void reset_story();
     void process_gameplay_input(bool gated_before_step);
     [[nodiscard]] bool gameplay_input_gated() const noexcept;
-    [[nodiscard]] bool move_player(MoveDirection direction, bool turn_requested);
+    void move_player(MoveDirection direction, bool turn_requested);
     [[nodiscard]] std::optional<MoveDirection> held_move_direction() const noexcept;
     void set_player_animation(std::uint8_t animation);
     void refresh_player_support();

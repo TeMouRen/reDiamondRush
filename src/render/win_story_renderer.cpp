@@ -131,9 +131,6 @@ void paint_frame(SoftwareSurface& surface, const FrameState& frame,
 
 StoryTextLayout::StoryTextLayout(HDC hdc, const FrameState& frame) {
     const auto& story = frame.story;
-    if (!story.active) {
-        return;
-    }
     constexpr auto color = RGB(255, 255, 255);
     constexpr auto style = GameTextStyle::StorySmall;
     if (story.dialogue.visible) {
@@ -163,9 +160,6 @@ StoryTextLayout::StoryTextLayout(HDC hdc, const FrameState& frame) {
 void draw_story_surface(SoftwareSurface& surface, const FrameState& frame,
                         const StoryTextLayout& text) {
     const auto& story = frame.story;
-    if (!story.active) {
-        return;
-    }
     // HUD, world and story share the original 240x320 logical screen.
     const auto canvas = StoryCanvas{(surface.width() - 240) / 2,
                                     (surface.height() - 320) / 2};
