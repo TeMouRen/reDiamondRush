@@ -330,6 +330,9 @@ void Runtime::tick(double dt_seconds) {
         menu.visual_tick - menu.result_started_at >= menu.result_phase_starts().back()) {
         frame_.menu.result_revealed = true;
     }
+    if (menu.screen == ScreenState::LevelSelect && menu.world_map_move) {
+        update_world_map_move();
+    }
     if (frame_.menu.screen == ScreenState::Game && gameplay_) {
         gameplay_step_accumulator_ += clamped_dt;
         // The target JAR's run() loop invokes f() once per outer iteration.

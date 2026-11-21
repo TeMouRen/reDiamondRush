@@ -877,6 +877,15 @@ static void draw_map_bar(SoftwareSurface& surface, int top, int height,
 
 void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame, const dr::WorldMap& map) {
     const auto& menu = frame.menu;
+    const auto& move = menu.world_map_move;
+    const auto* from = menu.level_index < map.nodes.size() ? &map.nodes[menu.level_index] : nullptr;
+    const auto* to = move ? &map.nodes[move->destination] : nullptr;
+    const int age = move ? static_cast<int>(menu.visual_tick - move->started_at) : 0;
+    const bool unlocking = move && age < move->walk_start();
+    const bool lighting_path = move && age < move->reveal_ticks();
+    const auto path_endpoint_open = [&](const dr::WorldMapNode* node) {
+        return !(unlocking && node == to) && frame.world_level_unlocked(node->value);
+    };
     constexpr std::array<std::uint32_t, 3> backgrounds{0xFF0E5512u, 0xFF0D4351u, 0xFF4F818Eu};
     constexpr std::array<std::uint32_t, 3> status_bars{0xFF2F7B46u, 0xFF3D618Au, 0xFF38A1BDu};
     constexpr std::array<std::uint32_t, 3> bar_edges{0xFF83C42Au, 0xFF59A0D2u, 0xFF71F9FFu};
@@ -903,21 +912,27 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
     };
     draw_map_frame(map_panel_blob, 0, 120, 171);
     const auto point_for = [](std::uint8_t x, std::uint8_t y) {
-        return std::pair<int, int>{37 + static_cast<int>(x) * 13, 73 + static_cast<int>(y) * 13};
+        return std::pair<int, int>{37 + x * dr::WorldMapMove::grid_spacing,
+                                 73 + y * dr::WorldMapMove::grid_spacing};
     };
     const auto draw_path = [&](int x, int y, int target_x, int target_y,
-                               std::size_t composition) {
+                               std::size_t composition, std::size_t bright,
+                               int lit_dots, bool reverse) {
         const int step_x = target_x < x ? -1 : 1;
         const int step_y = target_y < y ? -1 : 1;
         const int dx = std::abs(target_x - x);
         const int dy = std::abs(target_y - y);
+        constexpr int spacing = dr::WorldMapMove::dot_spacing;
+        const int dots = (std::max(dx, dy) + 1) / spacing;
         int error = 0;
         int step = 1;
         // i.axVoid(): Bresenham with a strict error comparison, drawing
         // every eighth visited pixel starting from the source node centre.
         for (;;) {
-            if (step % 8 == 0) {
-                draw_map_frame(map_icons, composition, x, y);
+            if (step % spacing == 0) {
+                const int dot = step / spacing;
+                const bool lit = (reverse ? dots + 1 - dot : dot) <= lit_dots;
+                draw_map_frame(map_icons, lit ? bright : composition, x, y);
             }
             if (dx >= dy) {
                 if (x == target_x) {
@@ -956,7 +971,7 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                 continue;
             }
             const auto [node_x, node_y] = point_for(node->x, node->y);
-            const bool unlocked = frame.world_level_unlocked(node->value);
+            const bool endpoint_open = path_endpoint_open(node);
             visited_levels[node->value] = true;
             // Match Java's x-major/y-minor visitation and original link order;
             // reversing an edge also reverses the dotted path's phase.
@@ -968,19 +983,24 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                     continue;
                 }
                 const bool secret_path = node->kind == 1 || target->kind == 1;
-                const bool target_unlocked = frame.world_level_unlocked(target->value);
-                if (secret_path && !unlocked && !target_unlocked) {
+                const bool target_open = path_endpoint_open(target);
+                if (secret_path && !endpoint_open && !target_open) {
                     continue;
                 }
-                const bool path_unlocked = unlocked && target_unlocked;
-                const std::size_t path_composition = secret_path
-                    ? (path_unlocked ? 8u : 4u) : (path_unlocked ? 2u : 3u);
+                const bool path_unlocked = endpoint_open && target_open;
+                const std::size_t bright = secret_path ? 8u : 2u;
+                const std::size_t path_composition = path_unlocked ? bright : (secret_path ? 4u : 3u);
+                const bool active_path = unlocking &&
+                    ((node == from && target == to) || (node == to && target == from));
+                constexpr int dot_ticks = dr::WorldMapMove::dot_ticks;
+                const int lit_dots = active_path ? (age + dot_ticks - 1) / dot_ticks : 0;
                 const auto [target_x, target_y] = point_for(target->x, target->y);
                 draw_path(node_x + 6, node_y + 6, target_x + 6, target_y + 6,
-                          path_composition);
+                          path_composition, bright, lit_dots, node == to);
             }
             const bool secret_level = node->kind == 1;
-            if (node->kind > 1 || (secret_level && !unlocked)) {
+            const bool unlocked = endpoint_open || (node == to && !lighting_path);
+            if (node->kind > 1 || (secret_level && !unlocked && node != to)) {
                 continue;
             }
             const int icon_offset = secret_level ? 2 : 0;
@@ -995,7 +1015,7 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
                                node_x + icon_offset, node_y + icon_offset);
             }
             const std::size_t node_composition =
-                secret_level ? 9u : !unlocked ? 1u : node->link_count > 2 ? 13u : 0u;
+                secret_level ? (unlocked ? 9u : 5u) : !unlocked ? 1u : node->link_count > 2 ? 13u : 0u;
             draw_map_frame(map_icons, node_composition,
                            node_x + icon_offset, node_y + icon_offset);
             constexpr std::array<std::uint8_t, 3> treasure_levels{8, 9, 10};
@@ -1014,14 +1034,37 @@ void draw_level_select(HDC hdc, const RECT& client, const dr::FrameState& frame,
     draw_map_bar(surface, bar_top, bar_height, status_bars[world], bar_edges[world]);
     draw_map_bar(surface, 275, font_height + 4, status_bars[world], bar_edges[world]);
 
-    if (menu.level_index < map.nodes.size()) {
-        const auto& selected = map.nodes[menu.level_index];
-        const auto [node_x, node_y] = point_for(selected.x, selected.y);
+    if (from) {
+        const auto [node_x, node_y] = point_for(from->x, from->y);
+        int hero_x = node_x;
+        int hero_y = node_y;
+        bool facing_left = menu.world_map_facing_left;
+        if (move) {
+            const auto [target_x, target_y] = point_for(to->x, to->y);
+            if (age >= move->walk_start()) {
+                const int steps = age - move->walk_start();
+                // Strict-error Bresenham with the handset's ten-pixel steps.
+                const auto walk_offset = [&](int delta) {
+                    const int count = (2 * steps * std::abs(delta) + move->pixels - 1) /
+                                      (2 * move->pixels);
+                    return count * (delta < 0 ? -1 : 1) * dr::WorldMapMove::walk_step;
+                };
+                hero_x += walk_offset(target_x - node_x);
+                hero_y += walk_offset(target_y - node_y);
+                facing_left = target_x < node_x;
+            } else if (!lighting_path) {
+                const int offset = to->kind == 1 ? 2 : 0;
+                const int sparkle = std::min(age - move->reveal_ticks(), move->sparkle_ticks - 1);
+                draw_map_frame(find_sprite_blob(frame, "cm.f", 7),
+                    static_cast<std::size_t>(sparkle),
+                    target_x + offset, target_y + offset);
+            }
+        }
         blit_anchored(surface, cached_composition(
-                          map_icons, menu.world_map_facing_left ? 7u : 6u, 0),
-                      node_x + 6, node_y + 6);
-        const auto level = selected.value;
-        if (level < frame.world_level_special_collectible_totals.size() &&
+                          map_icons, facing_left ? 7u : 6u, 0),
+                      hero_x + 6, hero_y + 6);
+        const auto level = from->value;
+        if (!move && level < frame.world_level_special_collectible_totals.size() &&
             level < frame.world_level_special_collected_counts.size()) {
             const auto total = frame.world_level_special_collectible_totals[level];
             const auto found = std::min(frame.world_level_special_collected_counts[level], total);

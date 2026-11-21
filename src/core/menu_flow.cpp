@@ -242,6 +242,9 @@ void Runtime::on_key_up(int vk_code) {
 }
 
 void Runtime::handle_press(int vk_code) {
+    if (frame_.menu.screen == ScreenState::LevelSelect && frame_.menu.world_map_move) {
+        return;
+    }
     if (vk_code == 0x08) {
         if (frame_.menu.screen == ScreenState::Game && gameplay_) {
             const auto animation = frame_.menu.player_animation;
@@ -457,9 +460,7 @@ void Runtime::navigate_world_map(int direction) {
         selected = prefer_first ? first_candidate : last_candidate;
     }
     if (selected) {
-        frame_.menu.world_map_facing_left = map.nodes[*selected].x < current.x;
-        frame_.menu.level_index = *selected;
-        frame_.menu.archive_level_index = selected_archive_level().value_or(0);
+        move_on_world_map(*selected);
     }
 }
 
@@ -554,7 +555,7 @@ void Runtime::handle_action() {
             menu.result_revealed = true;
             break;
         }
-        return_to_world_map(menu.selected_item);
+        return_to_world_map(menu.selected_item, menu.selected_item != menu.level_index);
         break;
     case ScreenState::GameOver:
         restore_checkpoint();

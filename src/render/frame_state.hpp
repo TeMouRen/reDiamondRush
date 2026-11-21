@@ -41,6 +41,31 @@ enum class ConfirmationAction : std::uint8_t {
     ExitGame,
 };
 
+struct WorldMapMove final {
+    static constexpr int grid_spacing = 13;
+    static constexpr int dot_spacing = 8;
+    static constexpr int dot_ticks = 4;
+    static constexpr int walk_step = 10;
+
+    std::size_t destination;
+    std::uint64_t started_at;
+    int pixels;
+    int sparkle_ticks;
+    bool reveals;
+
+    [[nodiscard]] int reveal_ticks() const noexcept {
+        // First dot on the second frame, then one every four frames.
+        const int dots = (pixels + 1) / dot_spacing;
+        return reveals ? std::max(0, dots * dot_ticks - 2) : 0;
+    }
+    [[nodiscard]] int walk_start() const noexcept {
+        return reveal_ticks() + sparkle_ticks + (sparkle_ticks > 0);
+    }
+    [[nodiscard]] int duration() const noexcept {
+        return walk_start() + (pixels + walk_step - 1) / walk_step;
+    }
+};
+
 struct MenuFrame final {
     ScreenState screen = ScreenState::Title;
     ScreenState return_screen = ScreenState::MainMenu;
@@ -52,6 +77,7 @@ struct MenuFrame final {
     std::size_t level_index = 0;
     std::size_t archive_level_index = 0;
     bool world_map_facing_left = false;
+    std::optional<WorldMapMove> world_map_move;
     bool save_ready = false;
     bool sound_enabled = true;
     std::uint8_t midi_voice = 0;

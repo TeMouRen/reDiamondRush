@@ -1,6 +1,7 @@
 #include "core/runtime.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -188,6 +189,7 @@ void Runtime::enter_world(std::size_t world_index) {
     frame_.menu.world_index = world_index;
     frame_.menu.level_index = 0;
     frame_.menu.world_map_facing_left = false;
+    frame_.menu.world_map_move.reset();
     frame_.menu.archive_level_index = selected_archive_level().value_or(0);
     frame_.menu.selected_item = 0;
     frame_.menu.screen = ScreenState::LevelSelect;
@@ -530,16 +532,17 @@ void Runtime::complete_active_level() {
         return;
     }
     if (secret_exit) {
+        bool reveal = false;
         for (const auto& link : node.links) {
             const auto* next = linked_node(map, link);
             if (next && next->kind == 1 && next->value > node.value &&
                 next->value < save_record_->worlds[menu.world_index].levels.size()) {
-                unlock_level(*save_record_, menu.world_index, next->value);
+                reveal = unlock_level(*save_record_, menu.world_index, next->value);
                 menu.selected_item = static_cast<std::size_t>(next - map.nodes.data());
             }
         }
         store_save_record();
-        return_to_world_map(menu.selected_item);
+        return_to_world_map(menu.selected_item, reveal);
         return;
     }
 
@@ -628,15 +631,54 @@ void Runtime::sync_world_map_progress() {
     frame_.menu.player_lives = save_record_->player_lives;
 }
 
-void Runtime::return_to_world_map(std::size_t node_index) {
+void Runtime::move_on_world_map(std::size_t destination, bool reveal) {
+    auto& menu = frame_.menu;
+    if (destination == menu.level_index) {
+        return;
+    }
+    const auto& nodes = frame_.active_map->nodes;
+    const auto& from = nodes[menu.level_index];
+    const auto& to = nodes[destination];
+    const int pixels = WorldMapMove::grid_spacing * std::max(
+        std::abs(static_cast<int>(to.x) - from.x),
+        std::abs(static_cast<int>(to.y) - from.y));
+    int sparkle_ticks = 0;
+    if (reveal) {
+        const auto pack = std::find_if(frame_.sprite_packs.begin(), frame_.sprite_packs.end(),
+            [](const SpritePack& sprite) { return sprite.file_name == "cm.f"; });
+        if (pack != frame_.sprite_packs.end() && pack->entries.size() > 7) {
+            const auto& sparkle = pack->entries[7].blob;
+            if (sparkle && !sparkle->animations.empty()) {
+                sparkle_ticks = static_cast<int>(sparkle->animations.front().frames.size());
+            }
+        }
+    }
+    menu.world_map_move = WorldMapMove{destination, menu.visual_tick, pixels, sparkle_ticks, reveal};
+}
+
+void Runtime::update_world_map_move() {
+    auto& menu = frame_.menu;
+    const auto& move = *menu.world_map_move;
+    if (menu.visual_tick - move.started_at < static_cast<std::uint64_t>(move.duration())) {
+        return;
+    }
+    const auto& nodes = frame_.active_map->nodes;
+    menu.world_map_facing_left = nodes[move.destination].x < nodes[menu.level_index].x;
+    menu.level_index = move.destination;
+    menu.selected_item = menu.level_index;
+    menu.archive_level_index = nodes[menu.level_index].value;
+    menu.world_map_move.reset();
+}
+
+void Runtime::return_to_world_map(std::size_t node_index, bool reveal) {
     gameplay_.reset();
     frame_.active_level.reset();
     auto& menu = frame_.menu;
     menu.screen = ScreenState::LevelSelect;
-    menu.level_index = node_index;
-    menu.selected_item = node_index;
+    menu.selected_item = menu.level_index;
     menu.archive_level_index = selected_archive_level().value_or(0);
     sync_world_map_progress();
+    move_on_world_map(node_index, reveal);
 }
 
 std::optional<std::size_t> Runtime::selected_archive_level() const {

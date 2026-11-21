@@ -50,6 +50,8 @@ private:
     void handle_press(int vk_code);
     void handle_navigation(int direction);
     void navigate_world_map(int direction);
+    void move_on_world_map(std::size_t destination, bool reveal = false);
+    void update_world_map_move();
     void handle_action();
     void begin_confirmation(ConfirmationAction action, ScreenState return_screen);
     void execute_confirmation();
@@ -87,7 +89,7 @@ private:
     [[nodiscard]] bool select_language(std::size_t index, bool persist);
     [[nodiscard]] bool rebuild_new_game();
     void return_to_menu();
-    void return_to_world_map(std::size_t node_index);
+    void return_to_world_map(std::size_t node_index, bool reveal = false);
     [[nodiscard]] std::optional<std::size_t> selected_archive_level() const;
     [[nodiscard]] std::wstring screen_label() const;
     void update_clear_color();
