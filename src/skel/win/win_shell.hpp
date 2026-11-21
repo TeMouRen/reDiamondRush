@@ -56,6 +56,7 @@ private:
 #ifdef _DEBUG
     HMENU font_tuning_menu_ = nullptr;
     bool debug_wide_view_ = false;
+    bool debug_wide_view_clicked_ = false;
 #endif
     Runtime runtime_;
     render::FramePainter painter_;

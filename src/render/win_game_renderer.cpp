@@ -198,9 +198,51 @@ void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayo
     }
 }
 
+bool has_gameplay_hud(const SpriteBlob* ui) {
+    return ui != nullptr && ui->compositions.size() > 20 &&
+        !ui->modules_by_palette.empty() && ui->modules_by_palette.front().size() > 18;
+}
+
+void paint_game_hud(SoftwareSurface& inventory, SoftwareSurface& status,
+                    const MenuFrame& menu, const SpriteBlob* ui, int bottom) {
+    const auto& modules = ui->modules_by_palette.front();
+    blit_anchored(inventory, cached_composition(ui, 20, 0), 120, 0);
+    blit_ui_number_right(inventory, 91, 18, menu.player_lives, modules);
+    blit_ui_number_right(inventory, 167, 18, menu.gold_keys, modules);
+    blit_ui_number_right(inventory, 207, 18, menu.silver_keys, modules);
+
+    blit_anchored(status, cached_composition(ui, 0, 0), 120, bottom);
+    blit_anchored(status, cached_composition(ui, 1, 0), 120, bottom);
+    if (menu.has_compass) {
+        blit_anchored(status, cached_composition(ui, 2, 0), 122, bottom);
+        // Every heading composition also supplies the top of the dial.
+        const auto direction = compass_heading(menu.compass_dx, menu.compass_dy);
+        blit_anchored(status, cached_composition(ui, 3u + direction, 0), 122, bottom);
+    }
+
+    const auto palette = menu.player_health <= 1 ? 1u : 0u;
+    const auto start_module = 11u + palette;
+    const auto empty_module = 13u + palette;
+    const auto filled_module = 15u + palette;
+    const auto end_module = 17u + palette;
+    int health_x = 87 - (static_cast<int>(menu.player_max_health) - 4) *
+        modules[start_module].width / 2;
+    const int health_y = bottom - 29;
+    status.blit(modules[start_module], health_x, health_y);
+    health_x += modules[start_module].width;
+    for (std::uint8_t unit = 0; unit < menu.player_max_health; ++unit) {
+        status.blit(modules[unit < menu.player_health ? filled_module : empty_module],
+            health_x, health_y);
+        health_x += modules[filled_module].width;
+    }
+    status.blit(modules[end_module], health_x, health_y);
+    blit_ui_number_right(status, 190, bottom - 12, menu.collected, modules);
+    blit_ui_number_right(status, 227, bottom - 12, menu.special_collected, modules);
+}
+
 void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& frame,
-                        const RECT& board, const RECT& screen,
-                        const SpriteBlob* gameplay_ui, bool raised_reward) {
+                        const RECT& board, const SpriteBlob* gameplay_ui,
+                        bool raised_reward, bool wide_view) {
     const int left = board.left;
     const int top = board.top;
     const int board_width = board.right - left;
@@ -243,73 +285,9 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
             draw_boss_bar(5, tibet.health);
         }
     }
-    if ((raised_reward || !frame.story.has_black_bars()) &&
-        gameplay_ui != nullptr && gameplay_ui->compositions.size() > 20 &&
-        !gameplay_ui->modules_by_palette.empty() &&
-        gameplay_ui->modules_by_palette.front().size() > 18) {
-        const auto& modules = gameplay_ui->modules_by_palette.front();
-        const int hud_left = (screen.left + screen.right - render::CanvasViewport::kWidth) / 2;
-        const int hud_bottom = screen.bottom;
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 20, 0),
-            hud_left + 120,
-            screen.top);
-        blit_ui_number_right(
-            canvas, hud_left + 91, screen.top + 18, frame.menu.player_lives, modules);
-        blit_ui_number_right(
-            canvas, hud_left + 167, screen.top + 18, frame.menu.gold_keys, modules);
-        blit_ui_number_right(
-            canvas, hud_left + 207, screen.top + 18, frame.menu.silver_keys, modules);
-
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 0, 0),
-            hud_left + 120,
-            hud_bottom);
-        blit_anchored(
-            canvas,
-            cached_composition(gameplay_ui, 1, 0),
-            hud_left + 120,
-            hud_bottom);
-        if (frame.menu.has_compass) {
-            blit_anchored(
-                canvas,
-                cached_composition(gameplay_ui, 2, 0),
-                hud_left + 122,
-                hud_bottom);
-            // Every heading composition also supplies the top of the dial.
-            const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
-            blit_anchored(
-                canvas,
-                cached_composition(gameplay_ui, 3u + direction, 0),
-                hud_left + 122,
-                hud_bottom);
-        }
-
-        const auto health_palette_offset = frame.menu.player_health <= 1 ? 1u : 0u;
-        const auto start_module = 11u + health_palette_offset;
-        const auto empty_module = 13u + health_palette_offset;
-        const auto filled_module = 15u + health_palette_offset;
-        const auto end_module = 17u + health_palette_offset;
-        int health_x = hud_left + 87 -
-            (static_cast<int>(frame.menu.player_max_health) - 4) *
-            modules[start_module].width / 2;
-        const int health_y = hud_bottom - 29;
-        canvas.blit(modules[start_module], health_x, health_y);
-        health_x += modules[start_module].width;
-        for (std::uint8_t unit = 0; unit < frame.menu.player_max_health; ++unit) {
-            canvas.blit(
-                modules[unit < frame.menu.player_health ? filled_module : empty_module],
-                health_x,
-                health_y);
-            health_x += modules[filled_module].width;
-        }
-        canvas.blit(modules[end_module], health_x, health_y);
-        blit_ui_number_right(
-            canvas, hud_left + 190, hud_bottom - 12, frame.menu.collected, modules);
-        blit_ui_number_right(
-            canvas, hud_left + 227, hud_bottom - 12, frame.menu.special_collected, modules);
+    if (!wide_view && (raised_reward || !frame.story.has_black_bars()) &&
+        has_gameplay_hud(gameplay_ui)) {
+        paint_game_hud(canvas, canvas, frame.menu, gameplay_ui, render::CanvasViewport::kHeight);
     }
     std::optional<StoryTextLayout> story_text;
     if (!raised_reward && frame.story.active) {
@@ -347,16 +325,24 @@ std::optional<render::GameBoardView> render::game_board_view(
     }
     const auto& level = *frame.active_level;
     constexpr int tile_size = GameBoardView::kTileSize;
-    constexpr int hud_margin = 40;
-    const int visible_columns = wide_view ? std::clamp(
-        static_cast<int>(client.right - client.left) / tile_size, 1, static_cast<int>(level.width)) : 10;
-    const int visible_rows = wide_view ? std::clamp(
-        static_cast<int>(client.bottom - client.top - 2 * hud_margin) / tile_size,
-        1, static_cast<int>(level.height)) : 10;
+    RECT area{0, 40, 240, 280};
+#ifdef _DEBUG
+    if (wide_view) {
+        area = debug_wide_game_area(client);
+    }
+#else
+    (void)client;
+#endif
+    const int area_width = area.right - area.left;
+    const int area_height = area.bottom - area.top;
+    const int visible_columns = wide_view ? std::clamp(area_width / tile_size, 1,
+        static_cast<int>(level.width)) : 10;
+    const int visible_rows = wide_view ? std::clamp(area_height / tile_size, 1,
+        static_cast<int>(level.height)) : 10;
     const int board_width = visible_columns * tile_size;
     const int board_height = visible_rows * tile_size;
-    const int left = wide_view ? client.left + (client.right - client.left - board_width) / 2 : 0;
-    const int top = wide_view ? client.top + (client.bottom - client.top - board_height) / 2 : hud_margin;
+    const int left = area.left + (area_width - board_width) / 2;
+    const int top = area.top + (area_height - board_height) / 2;
     // Turning changes facing only. A turn is not a one-tile movement, so its
     // input lock must never be reused as a world-pixel interpolation offset.
     const auto player_offset = static_cast<int>(frame.menu.player_motion_ticks);
@@ -415,21 +401,6 @@ bool render::debug_wide_view_active(const FrameState& frame, bool enabled) {
     return enabled && frame.menu.screen == ScreenState::Game && frame.active_level &&
         !frame.story.active;
 }
-
-RECT render::debug_teleport_toggle_bounds(const RECT& client) {
-    if (client.right - client.left >= 480) {
-        return RECT{client.right - 210, client.top + 94,
-            client.right - 10, client.top + 128};
-    }
-    return RECT{client.right - 122, client.bottom - 58, client.right - 8, client.bottom - 32};
-}
-
-RECT render::debug_wide_view_toggle_bounds(const RECT& client) {
-    auto bounds = debug_teleport_toggle_bounds(client);
-    const int gap = client.right - client.left >= 480 ? 8 : 2;
-    OffsetRect(&bounds, 0, bounds.bottom - bounds.top + gap);
-    return bounds;
-}
 #endif
 
 void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, bool wide_view) {
@@ -453,21 +424,71 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
     board.draw_effects_and_reward(gameplay_ui);
     board.draw_prologue_crossing();
 
-    SoftwareSurface canvas(client.right, client.bottom, 0xFF000000u);
+    SoftwareSurface canvas(wide_view ? view->board.right : client.right,
+        wide_view ? view->board.bottom : client.bottom, wide_view ? frame.clear_color : 0u);
     canvas.blit(board.image(), view->board.left, view->board.top);
-    draw_game_overlays(hdc, canvas, frame, view->board, client, gameplay_ui, board.has_raised_reward());
+    draw_game_overlays(hdc, canvas, frame, view->board, gameplay_ui, board.has_raised_reward(),
+        wide_view);
+#ifdef _DEBUG
+    if (wide_view) {
+        const auto area = render::debug_wide_game_area(client);
+        if (area.top - client.top >= 96 && area.left - client.left >= 36) {
+            text_at(hdc, area.left, client.top + 28, L"DIAMOND RUSH");
+            text_at(hdc, area.left + 2, client.top + 55, L"GAMEPLAY", kAccentColor);
+            fill_rect(hdc, RECT{area.left, client.top + 78,
+                client.right - 36, client.top + 79}, RGB(70, 89, 101));
+        }
+        const auto& rect = view->board;
+        stroke_rect(hdc, RECT{rect.left - 1, rect.top - 1, rect.right + 1, rect.bottom + 1},
+            kPanelEdgeColor);
+    }
+#endif
 }
 
 #ifdef _DEBUG
 void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& frame,
                            bool debug_wide_view) {
+    const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view);
     const bool sidebar = client.right - client.left >= 480;
     const auto game_area = render::debug_game_area(client);
-    const RECT panel = sidebar
+    const RECT panel = wide_view ? render::debug_wide_panel_bounds(client) : sidebar
         ? RECT{game_area.right, client.top, client.right, client.bottom}
         : RECT{client.left, game_area.bottom, client.right, client.bottom};
     fill_rect(hdc, panel, kPanelColor);
-    if (sidebar) {
+    if (wide_view) {
+        stroke_rect(hdc, panel, kPanelEdgeColor);
+        const int inset = std::min(22L, (panel.right - panel.left) / 12 + 2);
+        draw_game_text(hdc, frame,
+            RECT{panel.left + inset, panel.top + 24, panel.right - 4, panel.top + 48},
+            L"LEVEL STATUS", kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
+        if (const auto* ui = find_sprite_blob(frame, "ui.f", 2); has_gameplay_hud(ui)) {
+            constexpr int width = render::CanvasViewport::kWidth;
+            SoftwareSurface inventory(width, 40, 0xFF131F2Bu);
+            SoftwareSurface status(width, 55, 0xFF131F2Bu);
+            paint_game_hud(inventory, status, frame.menu, ui, 49);
+            const int output_width = std::min(static_cast<LONG>(width), panel.right - panel.left - 4);
+            const int output_left = panel.left + (panel.right - panel.left - output_width) / 2;
+            const auto draw_strip = [&](const SoftwareSurface& strip, int top) {
+                strip.draw(hdc, output_left, panel.top + top, output_width,
+                    MulDiv(strip.height(), output_width, width));
+            };
+            const int old_mode = SetStretchBltMode(hdc, COLORONCOLOR);
+            draw_strip(inventory, 62);
+            draw_strip(status, 130);
+            SetStretchBltMode(hdc, old_mode);
+        }
+        const auto label = panel.right - panel.left >= 180 ? L"DEBUG  W=" : L"W=";
+        draw_game_text(hdc, frame,
+            RECT{panel.left + inset, panel.top + 204, panel.right - 4, panel.top + 226},
+            label + std::to_wstring(frame.menu.world_index) +
+                L"  L=" + std::to_wstring(frame.menu.archive_level_index),
+            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
+        draw_game_text(hdc, frame,
+            RECT{panel.left + inset, panel.top + 236, panel.right - 4, panel.top + 258},
+            L"X=" + std::to_wstring(frame.menu.player_x) +
+                L"  Y=" + std::to_wstring(frame.menu.player_y),
+            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    } else if (sidebar) {
         draw_game_text(hdc, frame,
             RECT{panel.left + 10, panel.top + 16, panel.right - 8, panel.top + 30},
             L"DEBUG  W=" + std::to_wstring(frame.menu.world_index) +
@@ -495,9 +516,9 @@ void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& fr
         stroke_rect(hdc, bounds, enabled ? RGB(104, 208, 155) : kPanelEdgeColor);
         draw_game_text(hdc, frame, bounds, label, kTextColor, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
-    draw_toggle(render::debug_teleport_toggle_bounds(client), frame.menu.debug_teleport_enabled,
+    draw_toggle(render::debug_teleport_toggle_bounds(client, wide_view), frame.menu.debug_teleport_enabled,
         frame.menu.debug_teleport_enabled ? L"Teleport ON" : L"Teleport OFF");
-    draw_toggle(render::debug_wide_view_toggle_bounds(client), debug_wide_view,
+    draw_toggle(render::debug_wide_view_toggle_bounds(client, wide_view), debug_wide_view,
         debug_wide_view ? L"Wide View ON" : L"Wide View OFF");
 }
 #endif

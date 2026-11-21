@@ -35,9 +35,11 @@ struct GameBoardView final {
 
 #ifdef _DEBUG
 [[nodiscard]] RECT debug_game_area(const RECT& client);
+[[nodiscard]] RECT debug_wide_game_area(const RECT& client);
+[[nodiscard]] RECT debug_wide_panel_bounds(const RECT& client);
 [[nodiscard]] bool debug_wide_view_active(const FrameState& frame, bool enabled);
-[[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client);
-[[nodiscard]] RECT debug_wide_view_toggle_bounds(const RECT& client);
+[[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client, bool wide_view);
+[[nodiscard]] RECT debug_wide_view_toggle_bounds(const RECT& client, bool wide_view);
 #endif
 
 struct AssetBrowserView final {

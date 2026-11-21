@@ -184,6 +184,13 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 #ifdef _DEBUG
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
+        if (message == WM_LBUTTONDBLCLK && debug_wide_view_clicked_) {
+            // The switch moved on the first down; ignore the paired double-click
+            // even if that point now lies over the board.
+            debug_wide_view_clicked_ = false;
+            return 0;
+        }
+        debug_wide_view_clicked_ = false;
         const auto& frame = runtime_.frame();
         if (asset_browser_active_ || frame.menu.screen != ScreenState::Game) {
             return 0;
@@ -191,8 +198,9 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         RECT client{};
         GetClientRect(hwnd, &client);
         const POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        const auto wide_view_toggle = render::debug_wide_view_toggle_bounds(client);
-        const auto teleport_toggle = render::debug_teleport_toggle_bounds(client);
+        const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
+        const auto wide_view_toggle = render::debug_wide_view_toggle_bounds(client, wide_view);
+        const auto teleport_toggle = render::debug_teleport_toggle_bounds(client, wide_view);
         const bool hit_wide_view = PtInRect(&wide_view_toggle, mouse);
         if (hit_wide_view || PtInRect(&teleport_toggle, mouse)) {
             // A double-click's second down is WM_LBUTTONDBLCLK. Treat a
@@ -200,6 +208,7 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             if (message == WM_LBUTTONDOWN) {
                 if (hit_wide_view) {
                     debug_wide_view_ = !debug_wide_view_;
+                    debug_wide_view_clicked_ = true;
                 } else {
                     runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
                 }
@@ -208,11 +217,9 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             return 0;
         }
         if (message == WM_LBUTTONDBLCLK && frame.menu.debug_teleport_enabled) {
-            const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
             const auto canvas_mouse = wide_view ? std::optional{mouse}
                 : render::canvas_point(client, mouse);
-            const auto view = render::game_board_view(
-                wide_view ? render::debug_game_area(client) : client, frame, wide_view);
+            const auto view = render::game_board_view(client, frame, wide_view);
             if (canvas_mouse && view && PtInRect(&view->board, *canvas_mouse)) {
                 const int world_pixel_x =
                     canvas_mouse->x - view->board.left + view->camera_pixel_x;

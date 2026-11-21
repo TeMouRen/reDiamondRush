@@ -1363,6 +1363,47 @@ RECT debug_game_area(const RECT& client) {
     }
     return area;
 }
+
+RECT debug_wide_panel_bounds(const RECT& client) {
+    const LONG width = client.right - client.left;
+    const LONG height = client.bottom - client.top;
+    const LONG right = client.right - std::clamp((width - 240) / 10, 8L, 36L);
+    const LONG top = client.top + std::clamp(height - 372, 12L, 128L);
+    return RECT{right - std::min(244L, width / 2), top, right, top + 360};
+}
+
+RECT debug_wide_game_area(const RECT& client) {
+    const auto panel = debug_wide_panel_bounds(client);
+    const LONG width = client.right - client.left;
+    const LONG height = client.bottom - client.top;
+    const LONG margin = client.right - panel.right;
+    const LONG gap = std::clamp((width - 240) / 8, 8L, 44L);
+    const LONG vertical_margin = std::clamp(height - 350, 16L, 170L);
+    const LONG top_margin = vertical_margin * 96 / 170;
+    return RECT{client.left + margin, client.top + top_margin,
+        panel.left - gap, client.bottom - (vertical_margin - top_margin)};
+}
+
+RECT debug_teleport_toggle_bounds(const RECT& client, bool wide_view) {
+    if (wide_view) {
+        const auto panel = debug_wide_panel_bounds(client);
+        const LONG inset = std::min(22L, (panel.right - panel.left) / 10);
+        return RECT{panel.left + inset, panel.top + 276,
+            panel.right - inset, panel.top + 312};
+    }
+    if (client.right - client.left >= 480) {
+        return RECT{client.right - 210, client.top + 94,
+            client.right - 10, client.top + 128};
+    }
+    return RECT{client.right - 122, client.bottom - 58, client.right - 8, client.bottom - 32};
+}
+
+RECT debug_wide_view_toggle_bounds(const RECT& client, bool wide_view) {
+    auto bounds = debug_teleport_toggle_bounds(client, wide_view);
+    const int gap = wide_view || client.right - client.left >= 480 ? 8 : 2;
+    OffsetRect(&bounds, 0, bounds.bottom - bounds.top + gap);
+    return bounds;
+}
 #endif
 
 CanvasViewport game_canvas_viewport(const RECT& client) {
@@ -1508,11 +1549,9 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
 #ifdef _DEBUG
     const bool wide_view = !browser.active && !native_capture &&
         debug_wide_view_active(frame, debug_wide_view);
-    const auto area = wide_view ? debug_game_area(client) : client;
 #else
     (void)debug_wide_view;
     constexpr bool wide_view = false;
-    const auto& area = client;
 #endif
     const bool native_canvas = browser.active || wide_view;
     const HDC target = native_canvas ? output :
@@ -1523,7 +1562,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         }
         return;
     }
-    const RECT rect = native_canvas ? area
+    const RECT rect = native_canvas ? client
         : RECT{0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight};
     const auto previous_font = SelectObject(
         target,
