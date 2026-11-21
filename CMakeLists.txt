@@ -40,6 +40,8 @@ add_executable(diamond_rush_win WIN32
   src/core/sprite_decoder.cpp
   src/core/story_script.cpp
   src/text/text_catalog.cpp
+  src/enemies/angkor_boss.cpp
+  src/enemies/bavaria_boss.cpp
   src/enemies/bosses.cpp
   src/enemies/enemies.cpp
   src/enemies/tibet_boss.cpp

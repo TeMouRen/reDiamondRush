@@ -293,10 +293,7 @@ void GameplaySession::set_combat_gate_targets(std::uint8_t group, bool open) {
 }
 
 void GameplaySession::advance_combat_gate() {
-    // Tibet advances the gate as it enters phase 15, before clearing active.
-    if ((angkor_boss_.active && angkor_boss_.health > 0) ||
-        (bavaria_boss_.active && bavaria_boss_.health > 0) ||
-        (tibet_boss_.active && tibet_boss_.phase != 15 && tibet_boss_.health > 0)) {
+    if (has_living_boss()) {
         return;
     }
     if (active_combat_gate_ < 0 || active_combat_gate_ > 255) {

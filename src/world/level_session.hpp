@@ -482,13 +482,14 @@ private:
     [[nodiscard]] bool step_angkor_level5();
     [[nodiscard]] bool is_angkor_boss() const noexcept;
     [[nodiscard]] bool is_angkor_rock_chute(int x, int y) const noexcept;
+    [[nodiscard]] bool angkor_boss_hits_player() const noexcept;
     [[nodiscard]] bool step_angkor_boss();
     [[nodiscard]] bool is_bavaria_boss() const noexcept;
     void reset_bavaria_boss();
     [[nodiscard]] bool step_bavaria_boss();
     [[nodiscard]] bool is_tibet_boss() const noexcept;
     [[nodiscard]] bool step_tibet_boss();
-    [[nodiscard]] bool boss_hits_player() const noexcept;
+    [[nodiscard]] bool has_living_boss() const noexcept;
     [[nodiscard]] int player_collision_pixel_y() const noexcept;
     [[nodiscard]] int angkor_head_top() const noexcept;
     void trigger_angkor_level5_line(std::size_t tile);
