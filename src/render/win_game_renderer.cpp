@@ -84,14 +84,15 @@ void paint_board_notice(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
 }
 
 std::size_t compass_heading(int dx, int dy) {
+    if (dy == 0) {
+        return dx < 0 ? 12u : 4u;
+    }
     const auto horizontal = std::abs(dx);
     const auto vertical = std::abs(dy);
     // Preserve the side of the target even when its minor offset is only one tile.
     int from_vertical = 0;
     if (horizontal != 0) {
-        if (vertical == 0) {
-            from_vertical = 4;
-        } else if (horizontal == vertical) {
+        if (horizontal == vertical) {
             from_vertical = 2;
         } else {
             from_vertical = horizontal < vertical ? 1 : 3;
@@ -273,14 +274,13 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
                 cached_composition(gameplay_ui, 2, 0),
                 122,
                 320);
-            if (frame.menu.compass_dx != 0 || frame.menu.compass_dy != 0) {
-                const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
-                blit_anchored(
-                    canvas,
-                    cached_composition(gameplay_ui, 3u + direction, 0),
-                    122,
-                    320);
-            }
+            // Every heading composition also supplies the top of the dial.
+            const auto direction = compass_heading(frame.menu.compass_dx, frame.menu.compass_dy);
+            blit_anchored(
+                canvas,
+                cached_composition(gameplay_ui, 3u + direction, 0),
+                122,
+                320);
         }
 
         const auto health_palette_offset = frame.menu.player_health <= 1 ? 1u : 0u;
