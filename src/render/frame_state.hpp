@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-#include "core/world_map.hpp"
-#include "core/world_archive.hpp"
-#include "core/gameplay_session.hpp"
+#include "world/world_map.hpp"
+#include "world/world_archive.hpp"
+#include "world/level_session.hpp"
 #include "core/sprite_decoder.hpp"
 #include "core/story_script.hpp"
 #include "render/image.hpp"

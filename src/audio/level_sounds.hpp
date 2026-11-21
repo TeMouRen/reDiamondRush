@@ -1,7 +1,7 @@
 #pragma once
 
 #include "audio/audio_system.hpp"
-#include "core/gameplay_session.hpp"
+#include "world/level_events.hpp"
 
 #include <exception>
 

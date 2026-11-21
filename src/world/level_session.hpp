@@ -7,10 +7,10 @@
 #include <utility>
 #include <vector>
 
-#include "core/gameplay_events.hpp"
+#include "world/level_events.hpp"
 #include "core/sprite_decoder.hpp"
-#include "core/world_archive.hpp"
-#include "core/water_state.hpp"
+#include "world/world_archive.hpp"
+#include "world/water_state.hpp"
 
 namespace dr {
 
@@ -431,9 +431,20 @@ private:
     [[nodiscard]] std::size_t index(std::uint16_t x, std::uint16_t y) const noexcept;
     [[nodiscard]] bool in_bounds(int x, int y) const noexcept;
     [[nodiscard]] bool can_enter(int x, int y) const noexcept;
-    [[nodiscard]] bool can_accept_object(int x, int y) const noexcept;
+    [[nodiscard]] bool can_occupy_empty_tile(int x, int y) const noexcept;
     [[nodiscard]] bool can_rock_enter(int x, int y) const noexcept;
     [[nodiscard]] bool can_special_object_enter(int x, int y) const noexcept;
+    [[nodiscard]] bool moving_object_overlaps_tile(
+        int tile_x,
+        int tile_y,
+        int object_x,
+        int object_y) const noexcept;
+    [[nodiscard]] bool patroller_overlaps_player(
+        int object_x,
+        int object_y,
+        std::int32_t object_state,
+        std::uint8_t object_progress) const noexcept;
+
     [[nodiscard]] bool step_base47_followup_at(
         std::uint16_t x,
         std::uint16_t y);
@@ -554,7 +565,6 @@ private:
     [[nodiscard]] bool retractable_spike_blocks_player_entry(
         int x,
         int y) const noexcept;
-    [[nodiscard]] bool can_patroller_enter(int x, int y) const noexcept;
     [[nodiscard]] bool dig_at_player();
     [[nodiscard]] bool collect_at_player();
     [[nodiscard]] bool collect_reward(std::size_t tile, bool from_chest);
@@ -578,16 +588,6 @@ private:
     void cancel_hook();
     void clear_hook_chain();
     [[nodiscard]] bool is_hook_target(std::size_t tile) const noexcept;
-    [[nodiscard]] bool moving_object_overlaps_tile(
-        int tile_x,
-        int tile_y,
-        int object_x,
-        int object_y) const noexcept;
-    [[nodiscard]] bool patroller_overlaps_player(
-        int object_x,
-        int object_y,
-        std::int32_t object_state,
-        std::uint8_t object_progress) const noexcept;
     [[nodiscard]] bool apply_damage(
         std::uint8_t amount,
         std::uint8_t knockback_direction = 0);

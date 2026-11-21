@@ -1,6 +1,6 @@
 #include "render/win_board.hpp"
 
-#include "core/chest_rules.hpp"
+#include "world/chest_rules.hpp"
 #include "render/animation_timing.hpp"
 
 #include <array>

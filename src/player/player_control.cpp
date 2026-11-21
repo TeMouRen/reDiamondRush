@@ -2,9 +2,9 @@
 
 #include <algorithm>
 
-#include "core/gameplay_audio_rules.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "audio/level_sounds.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "core/water_state.hpp"
+#include "world/water_state.hpp"
 
 namespace dr {
 

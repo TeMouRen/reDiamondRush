@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "core/gameplay_session_detail.hpp"
+#include "world/level_detail.hpp"
 
 namespace dr {
 

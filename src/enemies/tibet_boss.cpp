@@ -1,9 +1,9 @@
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <algorithm>
 #include <vector>
 
-#include "core/gameplay_session_detail.hpp"
+#include "world/level_detail.hpp"
 
 namespace dr {
 using namespace detail;

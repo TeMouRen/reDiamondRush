@@ -1,9 +1,9 @@
 #include "render/win_render_private.hpp"
 
-#include "core/chest_rules.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "player/animation_rules.hpp"
 #include "render/animation_timing.hpp"
-#include "render/gameplay_layers.hpp"
+#include "render/board_layers.hpp"
 #include "render/map_counter_font.hpp"
 
 #include <algorithm>

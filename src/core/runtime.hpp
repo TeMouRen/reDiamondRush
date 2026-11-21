@@ -10,7 +10,7 @@
 
 #include "audio/audio_system.hpp"
 #include "core/asset_report.hpp"
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 #include "core/story_script.hpp"
 #include "input/input_state.hpp"
 #include "render/frame_state.hpp"

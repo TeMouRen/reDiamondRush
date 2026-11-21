@@ -1,4 +1,4 @@
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,9 +7,9 @@
 #include <utility>
 #include <vector>
 
-#include "core/chest_rules.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 using namespace detail;
@@ -288,49 +288,6 @@ void GameplaySession::reset_push_hold_counter() noexcept {
     // Source aXInt is reset by UVoid's no-direction branch. A push is
     // accepted only after aBoolean() has decremented 6 through -1.
     push_hold_counter_ = 6;
-}
-
-bool GameplaySession::can_enter(int x, int y) const noexcept {
-    if (!in_bounds(x, y)) {
-        return false;
-    }
-    if (is_closed_door(x, y)) {
-        return false;
-    }
-    const auto tile = index(static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    const auto base = level_.base_tiles[tile];
-
-    if (base == kEmpty) {
-        return true;
-    }
-    switch (base) {
-    case 1:
-    case 2:
-    case 4:
-    case 5:
-    case 6:
-    case 7:
-    case 10:
-    case 11:
-    case 14:
-    case 19:
-    case 24:
-    case 26:
-    case 27:
-    case 33:
-    case 40:
-    case 41:
-    case 42:
-    case 43:
-    case 45:
-    case 50:
-    case 51:
-    case 52:
-    case 53:
-        return true;
-    default:
-        return false;
-    }
 }
 
 bool GameplaySession::try_push(int x, int y, int dx, int dy) {

@@ -4,8 +4,8 @@
 #include <utility>
 #include <vector>
 
-#include "core/gameplay_session.hpp"
-#include "core/water_state.hpp"
+#include "world/level_session.hpp"
+#include "world/water_state.hpp"
 
 namespace dr {
 namespace {

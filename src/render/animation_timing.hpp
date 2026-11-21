@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "core/player_animation_rules.hpp"
+#include "player/animation_rules.hpp"
 #include "core/sprite_decoder.hpp"
 
 namespace dr {

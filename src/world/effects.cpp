@@ -1,4 +1,4 @@
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,9 +7,9 @@
 #include <utility>
 #include <vector>
 
-#include "core/chest_rules.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 using namespace detail;

@@ -1,6 +1,6 @@
-#include "core/gameplay_session.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/level_session.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 

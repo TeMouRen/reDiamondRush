@@ -12,8 +12,8 @@
 
 #include "core/sprite_decoder.hpp"
 #include "core/text_catalog.hpp"
-#include "core/world_archive.hpp"
-#include "core/world_map.hpp"
+#include "world/world_archive.hpp"
+#include "world/world_map.hpp"
 
 namespace dr {
 

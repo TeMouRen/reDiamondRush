@@ -1,7 +1,7 @@
 #include "render/win_board.hpp"
 
-#include "core/chest_rules.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "player/animation_rules.hpp"
 #include "render/animation_timing.hpp"
 
 #include <string>

@@ -8,7 +8,7 @@
 
 #include <windows.h>
 
-#include "core/chest_rules.hpp"
+#include "world/chest_rules.hpp"
 
 namespace dr {
 

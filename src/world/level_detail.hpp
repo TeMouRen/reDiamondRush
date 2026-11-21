@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <array>
 #include <cstdint>

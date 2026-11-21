@@ -1,4 +1,4 @@
-#include "core/world_archive.hpp"
+#include "world/world_archive.hpp"
 
 #include <fstream>
 #include <limits>

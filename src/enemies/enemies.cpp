@@ -1,4 +1,4 @@
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,9 +7,9 @@
 #include <utility>
 #include <vector>
 
-#include "core/chest_rules.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 using namespace detail;
@@ -176,7 +176,7 @@ bool GameplaySession::step_patroller_at(
             (state & kPatrollerStoredDirectionMask) >> 12);
         state = (state & ~7) | direction;
         const auto [dx, dy] = ice_direction_delta(direction);
-        if (direction == 0 || !can_patroller_enter(
+        if (direction == 0 || !can_occupy_empty_tile(
                 static_cast<int>(x) + dx,
                 static_cast<int>(y) + dy) ||
             retractable_spike_occupies(
@@ -186,7 +186,7 @@ bool GameplaySession::step_patroller_at(
         }
     } else {
         const auto [dx, dy] = ice_direction_delta(direction);
-        if (!can_patroller_enter(
+        if (!can_occupy_empty_tile(
                 static_cast<int>(x) + dx,
                 static_cast<int>(y) + dy) ||
             retractable_spike_occupies(
@@ -219,7 +219,7 @@ bool GameplaySession::step_patroller_at(
     const auto [dx, dy] = ice_direction_delta(direction);
     const auto target_x = static_cast<int>(x) + dx;
     const auto target_y = static_cast<int>(y) + dy;
-    if (!can_patroller_enter(target_x, target_y) ||
+    if (!can_occupy_empty_tile(target_x, target_y) ||
         retractable_spike_occupies(target_x, target_y)) {
         return true;
     }
@@ -304,7 +304,7 @@ bool GameplaySession::step_wall_crawler_at(
     const bool reversed = (state & 16) != 0;
     const auto direction = static_cast<std::uint8_t>(state & 7);
     auto move_to = [&](int target_x, int target_y, std::int32_t target_state) {
-        if (!can_patroller_enter(target_x, target_y)) {
+        if (!can_occupy_empty_tile(target_x, target_y)) {
             return false;
         }
         const auto destination = index(
@@ -358,13 +358,13 @@ bool GameplaySession::step_wall_crawler_at(
             break;
         }
 
-        const bool forward_open = can_patroller_enter(
+        const bool forward_open = can_occupy_empty_tile(
             static_cast<int>(x) + move_x,
             static_cast<int>(y) + move_y);
-        const bool normal_open = can_patroller_enter(
+        const bool normal_open = can_occupy_empty_tile(
             static_cast<int>(x) + normal_x,
             static_cast<int>(y) + normal_y);
-        const bool diagonal_open = can_patroller_enter(
+        const bool diagonal_open = can_occupy_empty_tile(
             static_cast<int>(x) + normal_x - move_x,
             static_cast<int>(y) + normal_y - move_y);
         if (forward_open && normal_open && diagonal_open) {
@@ -587,7 +587,7 @@ std::uint8_t GameplaySession::enemy_direction_toward(
             const auto [dx, dy] = ice_direction_delta(direction);
             const auto next_x = static_cast<int>(x) + dx;
             const auto next_y = static_cast<int>(y) + dy;
-            if (!can_patroller_enter(next_x, next_y) ||
+            if (!can_occupy_empty_tile(next_x, next_y) ||
                 retractable_spike_occupies(next_x, next_y)) {
                 direction = 0;
             }
@@ -605,7 +605,7 @@ std::uint8_t GameplaySession::enemy_direction_toward(
                 level_.environment_tiles[index(
                     static_cast<std::uint16_t>(next_x),
                     static_cast<std::uint16_t>(next_y))] != 0;
-            if (!can_patroller_enter(next_x, next_y) ||
+            if (!can_occupy_empty_tile(next_x, next_y) ||
                 next_has_water ||
                 retractable_spike_occupies(next_x, next_y)) {
                 direction = delta_x > 0 ? 4u : delta_x < 0 ? 2u : 0u;
@@ -649,87 +649,6 @@ std::uint8_t GameplaySession::player_animation_for_enemy_logic() const noexcept 
         true,
         environment_cell,
         level_.base_tiles[player_tile + level_.width]);
-}
-
-bool GameplaySession::can_patroller_enter(int x, int y) const noexcept {
-    if (!in_bounds(x, y)) {
-        return false;
-    }
-    const auto tile = index(static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    if (level_.base_tiles[tile] != kEmpty) {
-        return false;
-    }
-    const auto trigger_value = level_.trigger_tiles[tile];
-    const auto trigger = trigger_value & 0xff;
-    // Exact cGame.method_310() predicate used by methods 206, 324, 325 and
-    // 331. Trigger 7 is passable only after its linked door state is open.
-    return trigger != 14 && trigger != 33 && trigger != 4 && trigger != 32 &&
-        (trigger != 7 || ((trigger_value >> 8) & 0xf0) != 0);
-}
-
-bool GameplaySession::moving_object_overlaps_tile(
-    int tile_x,
-    int tile_y,
-    int object_x,
-    int object_y) const noexcept {
-    if (std::abs(tile_x - object_x) > 1 || std::abs(tile_y - object_y) > 1 ||
-        !in_bounds(object_x, object_y)) {
-        return false;
-    }
-    const auto object = index(
-        static_cast<std::uint16_t>(object_x),
-        static_cast<std::uint16_t>(object_y));
-    const auto direction = static_cast<std::uint8_t>(level_.state_tiles[object] & 7);
-    const auto progress = direction == 0 ? 0 : object_motions_[object].progress;
-    const auto [move_x, move_y] = ice_direction_delta(direction);
-    const auto tile_pixel_x = tile_x * 24;
-    const auto tile_pixel_y = tile_y * 24;
-    const auto object_pixel_x = object_x * 24 - move_x * progress;
-    const auto object_pixel_y = object_y * 24 - move_y * progress;
-    return std::abs(tile_pixel_x - object_pixel_x) < 24 &&
-        std::abs(tile_pixel_y - object_pixel_y) < 24;
-}
-
-bool GameplaySession::patroller_overlaps_player(
-    int object_x,
-    int object_y,
-    std::int32_t object_state,
-    std::uint8_t object_progress) const noexcept {
-    if (!in_bounds(object_x, object_y) ||
-        std::abs(object_x - static_cast<int>(player_x_)) > 1 ||
-        std::abs(object_y - static_cast<int>(player_y_)) > 1) {
-        return false;
-    }
-
-    constexpr std::array<int, 5> direction_x{0, 0, -1, 0, 1};
-    constexpr std::array<int, 5> direction_y{0, 1, 0, -1, 0};
-    const auto object_direction = static_cast<std::uint8_t>(object_state & 7);
-    const auto player_direction = player_turning_
-        ? 0u
-        : direction_code(player_motion_direction_);
-    const auto player_progress = player_turning_ ? 0 : player_motion_ticks_;
-    const auto object_dx = object_direction < direction_x.size()
-        ? direction_x[object_direction]
-        : 0;
-    const auto object_dy = object_direction < direction_y.size()
-        ? direction_y[object_direction]
-        : 0;
-    const auto player_dx = player_direction < direction_x.size()
-        ? direction_x[player_direction]
-        : 0;
-    const auto player_dy = player_direction < direction_y.size()
-        ? direction_y[player_direction]
-        : 0;
-    const auto object_pixel_x = object_x * kTileSize +
-        object_dx * static_cast<int>(object_progress);
-    const auto object_pixel_y = object_y * kTileSize +
-        object_dy * static_cast<int>(object_progress);
-    const auto player_pixel_x = static_cast<int>(player_x_) * kTileSize +
-        player_dx * static_cast<int>(player_progress);
-    const auto player_pixel_y = static_cast<int>(player_y_) * kTileSize +
-        player_dy * static_cast<int>(player_progress);
-    return std::abs(object_pixel_x - player_pixel_x) < kTileSize &&
-        std::abs(object_pixel_y - player_pixel_y) < kTileSize;
 }
 
 bool GameplaySession::strike_enemy(std::size_t tile) {
@@ -973,7 +892,7 @@ bool GameplaySession::step_base14_at(
             : 0xff;
         const auto side_open = side_base == kEmpty || side_base == 16 ||
             side_base == 19 || side_base == 43;
-        if (can_accept_object(x, static_cast<int>(y) + 1) || side_open) {
+        if (can_occupy_empty_tile(x, static_cast<int>(y) + 1) || side_open) {
             level_.state_tiles[source] =
                 (state & ~0xff00) | (19 << 8);
         }
@@ -992,14 +911,14 @@ bool GameplaySession::step_base14_at(
         } else {
             auto destination_x = x;
             auto destination_y = y;
-            if (can_accept_object(x, static_cast<int>(y) + 1)) {
+            if (can_occupy_empty_tile(x, static_cast<int>(y) + 1)) {
                 destination_y = static_cast<std::uint16_t>(y + 1);
                 direction = 3;
             } else {
                 const auto side_x = direction == 4
                     ? static_cast<int>(x) - 1
                     : static_cast<int>(x) + 1;
-                if (can_accept_object(side_x, y)) {
+                if (can_occupy_empty_tile(side_x, y)) {
                     destination_x = static_cast<std::uint16_t>(side_x);
                 } else {
                     direction = 0;

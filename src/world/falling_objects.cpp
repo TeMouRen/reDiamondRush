@@ -1,4 +1,4 @@
-#include "core/gameplay_session.hpp"
+#include "world/level_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,65 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "core/chest_rules.hpp"
-#include "core/gameplay_session_detail.hpp"
-#include "core/player_animation_rules.hpp"
+#include "world/chest_rules.hpp"
+#include "world/level_detail.hpp"
+#include "player/animation_rules.hpp"
 
 namespace dr {
 using namespace detail;
-
-bool GameplaySession::can_accept_object(int x, int y) const noexcept {
-    if (!in_bounds(x, y)) {
-        return false;
-    }
-    const auto tile = index(static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    if (level_.base_tiles[tile] != kEmpty) {
-        return false;
-    }
-    const auto trigger_value = level_.trigger_tiles[tile];
-    const auto trigger = static_cast<std::uint8_t>(trigger_value & 0xff);
-    // cGame.method_310(): this predicate is used by movable-object
-    // interactions, not by the rock dispatcher (method_309()).
-    return trigger != 14 && trigger != 33 && trigger != 4 && trigger != 32 &&
-        (trigger != 7 || ((trigger_value >> 8) & 0xf0) != 0);
-}
-
-bool GameplaySession::can_rock_enter(int x, int y) const noexcept {
-    if (!in_bounds(x, y)) {
-        return false;
-    }
-    const auto tile = index(
-        static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    if (level_.base_tiles[tile] != kEmpty) {
-        return false;
-    }
-    // cGame.method_309() is the rock/diamond destination test. It is
-    // deliberately different from method_310(), which is used by the
-    // player's movable-object interactions: ordinary rocks may enter a
-    // normal empty tile even when its linked door state is still closed.
-    const auto trigger_code = static_cast<std::uint8_t>(
-        level_.trigger_tiles[tile] & 0xff);
-    return trigger_code != 14 && trigger_code != 33 &&
-        trigger_code != 5 && trigger_code != 28;
-}
-
-bool GameplaySession::can_special_object_enter(int x, int y) const noexcept {
-    if (!in_bounds(x, y)) {
-        return false;
-    }
-    const auto tile = index(
-        static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y));
-    const auto base = level_.base_tiles[tile];
-    const auto signed_base = static_cast<std::int8_t>(base);
-    const auto trigger = static_cast<std::uint8_t>(
-        level_.trigger_tiles[tile] & 0xff);
-    // cGame.method_308(): this is the broad destination predicate used by
-    // the base-47 post-dispatch, not the empty-tile predicates 309/310.
-    return signed_base < 80 && signed_base != 30 && signed_base != 10 &&
-        signed_base != 37 && signed_base != 34 && signed_base != 35 &&
-        trigger != 14 && trigger != 33 &&
-        trigger != 15 && trigger != 4 && trigger != 16;
-}
 
 bool GameplaySession::step_base47_followup_at(
     std::uint16_t x,
