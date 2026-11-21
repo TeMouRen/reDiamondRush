@@ -1495,7 +1495,9 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
     const HDC back_buffer = window_canvas_.ensure(hdc, width, height);
     const HDC output = back_buffer != nullptr ? back_buffer : hdc;
     fill_rect(output, client, RGB(7, 9, 10));
-    const HDC target = browser.active ? output :
+    const bool overview = !browser.active && frame.menu.screen == ScreenState::LevelOverview;
+    const bool native_canvas = browser.active || overview;
+    const HDC target = native_canvas ? output :
         logical_canvas_.ensure(hdc, CanvasViewport::kWidth, CanvasViewport::kHeight);
     if (target == nullptr) {
         if (back_buffer != nullptr) {
@@ -1503,16 +1505,15 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         }
         return;
     }
-    const RECT rect = browser.active ? client
+    const RECT rect = native_canvas ? client
         : RECT{0, 0, CanvasViewport::kWidth, CanvasViewport::kHeight};
     const auto previous_font = SelectObject(
         target,
         ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
 
-    const COLORREF clear = to_colorref(frame.clear_color);
-    HBRUSH brush = CreateSolidBrush(clear);
-    FillRect(target, &rect, brush);
-    DeleteObject(brush);
+    if (!overview) {
+        fill_rect(target, rect, to_colorref(frame.clear_color));
+    }
 
     SetBkMode(target, TRANSPARENT);
     if (browser.active) {
@@ -1547,6 +1548,9 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         case dr::ScreenState::Game:
         case dr::ScreenState::Pause:
             draw_game_screen(target, rect, frame);
+            break;
+        case dr::ScreenState::LevelOverview:
+            draw_level_overview(target, rect, frame);
             break;
         case dr::ScreenState::LevelComplete:
             draw_level_result(target, frame);
@@ -1583,14 +1587,14 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         }
     }
 
-    if (!browser.active) {
+    if (!native_canvas) {
         draw_global_notice(target, rect, frame);
     }
 
     if (previous_font != nullptr) {
         SelectObject(target, previous_font);
     }
-    if (!browser.active) {
+    if (!native_canvas) {
         const auto viewport = native_capture ? CanvasViewport{client} : game_canvas_viewport(client);
         const int previous_mode = SetStretchBltMode(output, COLORONCOLOR);
         StretchBlt(output, viewport.bounds.left, viewport.bounds.top,

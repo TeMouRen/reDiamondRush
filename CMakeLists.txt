@@ -58,6 +58,7 @@ add_executable(diamond_rush_win WIN32
   src/render/win_board_triggers.cpp
   src/render/win_ending_renderer.cpp
   src/render/win_game_renderer.cpp
+  src/render/win_level_overview.cpp
   src/render/win_renderer.cpp
   src/render/win_story_renderer.cpp
   src/save/save_system.cpp

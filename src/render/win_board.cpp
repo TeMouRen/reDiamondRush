@@ -234,7 +234,7 @@ void BoardPainter::draw_player() {
     }
 }
 
-void BoardPainter::draw_water() {
+void BoardPainter::draw_water(bool advance_splash) {
     const auto* water_blob = find_sprite_blob(frame, "gen2.f", 6);
     if (water_blob == nullptr || water_blob->compositions.size() < 34 ||
         level.environment_tiles.size() != level.tile_count()) {
@@ -313,13 +313,15 @@ void BoardPainter::draw_water() {
             if (plan.advance_splash_phase) {
                 splash_phase = static_cast<std::uint8_t>(
                     (splash_phase + 1u) % 3u);
-                water_splash_phase = splash_phase;
             }
             if (plan.skip_remaining_segments) {
                 break;
             }
         }
     });
+    if (advance_splash) {
+        water_splash_phase = splash_phase;
+    }
 }
 
 void BoardPainter::draw_ice_beams() {

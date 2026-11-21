@@ -139,6 +139,7 @@ int WinShell::run() {
     create_window();
 
     MSG message{};
+    bool overview_visible = false;
     while (true) {
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) {
@@ -151,7 +152,12 @@ int WinShell::run() {
         if (!update_frame()) {
             continue;
         }
-        InvalidateRect(window_, nullptr, FALSE);
+        const bool show_overview = !asset_browser_active_ &&
+            runtime_.frame().menu.screen == ScreenState::LevelOverview;
+        if (!show_overview || !overview_visible) {
+            InvalidateRect(window_, nullptr, FALSE);
+        }
+        overview_visible = show_overview;
         Sleep(16);
     }
 }
