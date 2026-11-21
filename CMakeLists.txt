@@ -39,7 +39,7 @@ add_executable(diamond_rush_win WIN32
   src/core/runtime.cpp
   src/core/sprite_decoder.cpp
   src/core/story_script.cpp
-  src/core/text_catalog.cpp
+  src/text/text_catalog.cpp
   src/enemies/bosses.cpp
   src/enemies/enemies.cpp
   src/enemies/tibet_boss.cpp
@@ -47,7 +47,7 @@ add_executable(diamond_rush_win WIN32
   src/player/player.cpp
   src/player/player_control.cpp
   src/player/tools.cpp
-  src/render/bitmap_font.cpp
+  src/text/bitmap_font.cpp
   src/render/frame_state.cpp
   src/render/win_board.cpp
   src/render/win_board_bosses.cpp

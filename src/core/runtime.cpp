@@ -11,7 +11,7 @@
 #include <utility>
 
 #include "core/sprite_decoder.hpp"
-#include "core/text_catalog.hpp"
+#include "text/text_catalog.hpp"
 #include "world/world_archive.hpp"
 #include "world/world_map.hpp"
 

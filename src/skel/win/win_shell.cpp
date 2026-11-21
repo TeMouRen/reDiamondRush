@@ -1,5 +1,5 @@
 #include "skel/win/win_shell.hpp"
-#include "render/bitmap_font.hpp"
+#include "text/bitmap_font.hpp"
 #include "render/win_renderer.hpp"
 #include "skel/win/win_midi_backend.hpp"
 

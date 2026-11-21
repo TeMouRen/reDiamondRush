@@ -12,7 +12,7 @@
 #include <shellapi.h>
 
 #include "core/resource_locator.hpp"
-#include "render/bitmap_font.hpp"
+#include "text/bitmap_font.hpp"
 #include "skel/win/win_replay.hpp"
 
 namespace {

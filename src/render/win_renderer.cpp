@@ -4,7 +4,7 @@
 #include "player/animation_rules.hpp"
 #include "render/animation_timing.hpp"
 #include "render/board_layers.hpp"
-#include "render/map_counter_font.hpp"
+#include "text/map_counter_font.hpp"
 
 #include <algorithm>
 #include <array>

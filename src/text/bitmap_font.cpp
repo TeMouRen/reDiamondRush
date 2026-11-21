@@ -1,4 +1,4 @@
-#include "render/bitmap_font.hpp"
+#include "text/bitmap_font.hpp"
 
 #include "render/win_render_private.hpp"
 

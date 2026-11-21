@@ -1,4 +1,4 @@
-#include "core/text_catalog.hpp"
+#include "text/text_catalog.hpp"
 
 #include <algorithm>
 #include <cstdint>

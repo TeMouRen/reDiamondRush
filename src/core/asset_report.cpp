@@ -1,6 +1,6 @@
 #include "core/asset_report.hpp"
 
-#include "core/text_catalog.hpp"
+#include "text/text_catalog.hpp"
 
 #include <algorithm>
 #include <array>

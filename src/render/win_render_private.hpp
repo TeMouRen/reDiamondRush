@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "render/win_renderer.hpp"
-#include "render/bitmap_font.hpp"
+#include "text/bitmap_font.hpp"
 
 namespace dr::win {
 

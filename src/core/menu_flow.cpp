@@ -6,7 +6,7 @@
 #include <utility>
 
 #include "core/shop_rules.hpp"
-#include "core/text_catalog.hpp"
+#include "text/text_catalog.hpp"
 
 namespace dr {
 
