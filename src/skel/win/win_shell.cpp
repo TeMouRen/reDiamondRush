@@ -184,23 +184,15 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
 #ifdef _DEBUG
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
-        if (message == WM_LBUTTONDBLCLK && debug_wide_view_clicked_) {
-            // The switch moved on the first down; ignore the paired double-click
-            // even if that point now lies over the board.
-            debug_wide_view_clicked_ = false;
-            return 0;
-        }
-        debug_wide_view_clicked_ = false;
         const auto& frame = runtime_.frame();
-        if (asset_browser_active_ || frame.menu.screen != ScreenState::Game) {
+        if (asset_browser_active_ || !render::debug_panel_visible(frame)) {
             return 0;
         }
         RECT client{};
         GetClientRect(hwnd, &client);
         const POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
-        const auto wide_view_toggle = render::debug_wide_view_toggle_bounds(client, wide_view);
-        const auto teleport_toggle = render::debug_teleport_toggle_bounds(client, wide_view);
+        const auto wide_view_toggle = render::debug_wide_view_toggle_bounds(client);
+        const auto teleport_toggle = render::debug_teleport_toggle_bounds(client);
         const bool hit_wide_view = PtInRect(&wide_view_toggle, mouse);
         if (hit_wide_view || PtInRect(&teleport_toggle, mouse)) {
             // A double-click's second down is WM_LBUTTONDBLCLK. Treat a
@@ -208,7 +200,6 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             if (message == WM_LBUTTONDOWN) {
                 if (hit_wide_view) {
                     debug_wide_view_ = !debug_wide_view_;
-                    debug_wide_view_clicked_ = true;
                 } else {
                     runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
                 }
@@ -216,9 +207,11 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             }
             return 0;
         }
-        if (message == WM_LBUTTONDBLCLK && frame.menu.debug_teleport_enabled) {
+        if (message == WM_LBUTTONDBLCLK && frame.menu.screen == ScreenState::Game &&
+            frame.menu.debug_teleport_enabled) {
+            const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
             const auto canvas_mouse = wide_view ? std::optional{mouse}
-                : render::canvas_point(client, mouse);
+                : render::canvas_point(render::debug_game_area(client), mouse);
             const auto view = render::game_board_view(client, frame, wide_view);
             if (canvas_mouse && view && PtInRect(&view->board, *canvas_mouse)) {
                 const int world_pixel_x =
@@ -269,13 +262,11 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
     case WM_GETMINMAXINFO: {
         auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
         const UINT dpi = GetDpiForWindow(hwnd);
-        RECT minimum_client{0, 0, 240,
 #ifdef _DEBUG
-            384
+        RECT minimum_client{0, 0, 520, 384};
 #else
-            320
+        RECT minimum_client{0, 0, 240, 320};
 #endif
-        };
         AdjustWindowRectExForDpi(
             &minimum_client, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
         limits->ptMinTrackSize.x = minimum_client.right - minimum_client.left;

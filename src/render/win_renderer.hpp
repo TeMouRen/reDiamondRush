@@ -16,8 +16,8 @@ struct CanvasViewport final {
     RECT bounds{};
 };
 
-[[nodiscard]] CanvasViewport game_canvas_viewport(const RECT& client);
-[[nodiscard]] std::optional<POINT> canvas_point(const RECT& client, POINT physical);
+[[nodiscard]] CanvasViewport game_canvas_viewport(const RECT& area);
+[[nodiscard]] std::optional<POINT> canvas_point(const RECT& area, POINT physical);
 
 struct GameBoardView final {
     static constexpr int kTileSize = 24;
@@ -36,10 +36,11 @@ struct GameBoardView final {
 #ifdef _DEBUG
 [[nodiscard]] RECT debug_game_area(const RECT& client);
 [[nodiscard]] RECT debug_wide_game_area(const RECT& client);
-[[nodiscard]] RECT debug_wide_panel_bounds(const RECT& client);
+[[nodiscard]] RECT debug_panel_bounds(const RECT& client);
+[[nodiscard]] bool debug_panel_visible(const FrameState& frame);
 [[nodiscard]] bool debug_wide_view_active(const FrameState& frame, bool enabled);
-[[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client, bool wide_view);
-[[nodiscard]] RECT debug_wide_view_toggle_bounds(const RECT& client, bool wide_view);
+[[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client);
+[[nodiscard]] RECT debug_wide_view_toggle_bounds(const RECT& client);
 #endif
 
 struct AssetBrowserView final {

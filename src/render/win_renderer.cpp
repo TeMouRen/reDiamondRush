@@ -1355,16 +1355,11 @@ HDC FramePainter::BufferedCanvas::ensure(HDC reference, int width, int height) {
 #ifdef _DEBUG
 RECT debug_game_area(const RECT& client) {
     RECT area = client;
-    // Tools occupy shell space, never pixels of the original game canvas.
-    if (area.right - area.left >= 480) {
-        area.right -= 220;
-    } else {
-        area.bottom = std::max(area.top + 1, area.bottom - 64);
-    }
+    area.right = debug_panel_bounds(client).left - 8;
     return area;
 }
 
-RECT debug_wide_panel_bounds(const RECT& client) {
+RECT debug_panel_bounds(const RECT& client) {
     const LONG width = client.right - client.left;
     const LONG height = client.bottom - client.top;
     const LONG right = client.right - std::clamp((width - 240) / 10, 8L, 36L);
@@ -1373,7 +1368,7 @@ RECT debug_wide_panel_bounds(const RECT& client) {
 }
 
 RECT debug_wide_game_area(const RECT& client) {
-    const auto panel = debug_wide_panel_bounds(client);
+    const auto panel = debug_panel_bounds(client);
     const LONG width = client.right - client.left;
     const LONG height = client.bottom - client.top;
     const LONG margin = client.right - panel.right;
@@ -1384,34 +1379,29 @@ RECT debug_wide_game_area(const RECT& client) {
         panel.left - gap, client.bottom - (vertical_margin - top_margin)};
 }
 
-RECT debug_teleport_toggle_bounds(const RECT& client, bool wide_view) {
-    if (wide_view) {
-        const auto panel = debug_wide_panel_bounds(client);
-        const LONG inset = std::min(22L, (panel.right - panel.left) / 10);
-        return RECT{panel.left + inset, panel.top + 276,
-            panel.right - inset, panel.top + 312};
-    }
-    if (client.right - client.left >= 480) {
-        return RECT{client.right - 210, client.top + 94,
-            client.right - 10, client.top + 128};
-    }
-    return RECT{client.right - 122, client.bottom - 58, client.right - 8, client.bottom - 32};
+bool debug_panel_visible(const FrameState& frame) {
+    const auto& menu = frame.menu;
+    return frame.active_level && (menu.screen == ScreenState::Game ||
+        menu.screen == ScreenState::Pause ||
+        menu.screen == ScreenState::LevelComplete ||
+        menu.screen == ScreenState::GameOver ||
+        ((menu.screen == ScreenState::Help || menu.screen == ScreenState::Confirm) &&
+         menu.return_screen == ScreenState::Pause));
 }
 
-RECT debug_wide_view_toggle_bounds(const RECT& client, bool wide_view) {
-    auto bounds = debug_teleport_toggle_bounds(client, wide_view);
-    const int gap = wide_view || client.right - client.left >= 480 ? 8 : 2;
-    OffsetRect(&bounds, 0, bounds.bottom - bounds.top + gap);
+RECT debug_teleport_toggle_bounds(const RECT& client) {
+    const auto panel = debug_panel_bounds(client);
+    return RECT{panel.left + 22, panel.top + 276, panel.right - 22, panel.top + 312};
+}
+
+RECT debug_wide_view_toggle_bounds(const RECT& client) {
+    auto bounds = debug_teleport_toggle_bounds(client);
+    OffsetRect(&bounds, 0, 44);
     return bounds;
 }
 #endif
 
-CanvasViewport game_canvas_viewport(const RECT& client) {
-#ifdef _DEBUG
-    const auto area = debug_game_area(client);
-#else
-    const auto& area = client;
-#endif
+CanvasViewport game_canvas_viewport(const RECT& area) {
     const int width = std::max(1L, area.right - area.left);
     const int height = std::max(1L, area.bottom - area.top);
     const int integer_scale = std::min(width / CanvasViewport::kWidth,
@@ -1429,13 +1419,13 @@ CanvasViewport game_canvas_viewport(const RECT& client) {
             output_width = std::max(1, height * CanvasViewport::kWidth / CanvasViewport::kHeight);
         }
     }
-    const int left = client.left + (width - output_width) / 2;
-    const int top = client.top + (height - output_height) / 2;
+    const int left = area.left + (width - output_width) / 2;
+    const int top = area.top + (height - output_height) / 2;
     return {RECT{left, top, left + output_width, top + output_height}};
 }
 
-std::optional<POINT> canvas_point(const RECT& client, POINT physical) {
-    const auto viewport = game_canvas_viewport(client);
+std::optional<POINT> canvas_point(const RECT& area, POINT physical) {
+    const auto viewport = game_canvas_viewport(area);
     if (!PtInRect(&viewport.bounds, physical)) {
         return std::nullopt;
     }
@@ -1547,11 +1537,14 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
     const HDC output = back_buffer != nullptr ? back_buffer : hdc;
     fill_rect(output, client, RGB(7, 9, 10));
 #ifdef _DEBUG
+    const bool show_debug_panel = !browser.active && !native_capture && debug_panel_visible(frame);
     const bool wide_view = !browser.active && !native_capture &&
         debug_wide_view_active(frame, debug_wide_view);
+    const auto canvas_area = show_debug_panel ? debug_game_area(client) : client;
 #else
     (void)debug_wide_view;
     constexpr bool wide_view = false;
+    const auto& canvas_area = client;
 #endif
     const bool native_canvas = browser.active || wide_view;
     const HDC target = native_canvas ? output :
@@ -1650,7 +1643,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         SelectObject(target, previous_font);
     }
     if (!native_canvas) {
-        const auto viewport = native_capture ? CanvasViewport{client} : game_canvas_viewport(client);
+        const auto viewport = native_capture ? CanvasViewport{client} : game_canvas_viewport(canvas_area);
         const int previous_mode = SetStretchBltMode(output, COLORONCOLOR);
         StretchBlt(output, viewport.bounds.left, viewport.bounds.top,
             viewport.bounds.right - viewport.bounds.left,
@@ -1659,12 +1652,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         SetStretchBltMode(output, previous_mode);
     }
 #ifdef _DEBUG
-    if (!browser.active && !native_capture && frame.active_level &&
-        (frame.menu.screen == ScreenState::Game ||
-         frame.menu.screen == ScreenState::Pause ||
-         frame.menu.screen == ScreenState::LevelComplete ||
-         frame.menu.screen == ScreenState::GameOver ||
-         frame.menu.screen == ScreenState::Confirm)) {
+    if (show_debug_panel) {
         const auto old_debug_font = SelectObject(output,
             ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(output, TRANSPARENT);

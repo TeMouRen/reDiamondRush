@@ -448,19 +448,13 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
 #ifdef _DEBUG
 void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& frame,
                            bool debug_wide_view) {
-    const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view);
-    const bool sidebar = client.right - client.left >= 480;
-    const auto game_area = render::debug_game_area(client);
-    const RECT panel = wide_view ? render::debug_wide_panel_bounds(client) : sidebar
-        ? RECT{game_area.right, client.top, client.right, client.bottom}
-        : RECT{client.left, game_area.bottom, client.right, client.bottom};
+    const auto panel = render::debug_panel_bounds(client);
     fill_rect(hdc, panel, kPanelColor);
-    if (wide_view) {
-        stroke_rect(hdc, panel, kPanelEdgeColor);
-        const int inset = std::min(22L, (panel.right - panel.left) / 12 + 2);
-        draw_game_text(hdc, frame,
-            RECT{panel.left + inset, panel.top + 24, panel.right - 4, panel.top + 48},
-            L"LEVEL STATUS", kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
+    stroke_rect(hdc, panel, kPanelEdgeColor);
+    draw_game_text(hdc, frame,
+        RECT{panel.left + 22, panel.top + 24, panel.right - 22, panel.top + 48},
+        L"LEVEL STATUS", kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
+    if (render::debug_wide_view_active(frame, debug_wide_view)) {
         if (const auto* ui = find_sprite_blob(frame, "ui.f", 2); has_gameplay_hud(ui)) {
             constexpr int width = render::CanvasViewport::kWidth;
             SoftwareSurface inventory(width, 40, 0xFF131F2Bu);
@@ -477,48 +471,25 @@ void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& fr
             draw_strip(status, 130);
             SetStretchBltMode(hdc, old_mode);
         }
-        const auto label = panel.right - panel.left >= 180 ? L"DEBUG  W=" : L"W=";
-        draw_game_text(hdc, frame,
-            RECT{panel.left + inset, panel.top + 204, panel.right - 4, panel.top + 226},
-            label + std::to_wstring(frame.menu.world_index) +
-                L"  L=" + std::to_wstring(frame.menu.archive_level_index),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-        draw_game_text(hdc, frame,
-            RECT{panel.left + inset, panel.top + 236, panel.right - 4, panel.top + 258},
-            L"X=" + std::to_wstring(frame.menu.player_x) +
-                L"  Y=" + std::to_wstring(frame.menu.player_y),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-    } else if (sidebar) {
-        draw_game_text(hdc, frame,
-            RECT{panel.left + 10, panel.top + 16, panel.right - 8, panel.top + 30},
-            L"DEBUG  W=" + std::to_wstring(frame.menu.world_index) +
-                L"  L=" + std::to_wstring(frame.menu.archive_level_index),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-        draw_game_text(hdc, frame,
-            RECT{panel.left + 10, panel.top + 45, panel.right - 8, panel.top + 59},
-            L"X=" + std::to_wstring(frame.menu.player_x) +
-                L"  Y=" + std::to_wstring(frame.menu.player_y),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-    } else {
-        draw_game_text(hdc, frame,
-            RECT{panel.left + 8, panel.top + 8, panel.right - 124, panel.top + 22},
-            L"W=" + std::to_wstring(frame.menu.world_index) +
-                L" L=" + std::to_wstring(frame.menu.archive_level_index),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
-        draw_game_text(hdc, frame,
-            RECT{panel.left + 8, panel.top + 32, panel.right - 124, panel.top + 46},
-            L"X=" + std::to_wstring(frame.menu.player_x) +
-                L" Y=" + std::to_wstring(frame.menu.player_y),
-            kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
     }
+    draw_game_text(hdc, frame,
+        RECT{panel.left + 22, panel.top + 204, panel.right - 22, panel.top + 226},
+        L"DEBUG  W=" + std::to_wstring(frame.menu.world_index) +
+            L"  L=" + std::to_wstring(frame.menu.archive_level_index),
+        kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
+    draw_game_text(hdc, frame,
+        RECT{panel.left + 22, panel.top + 236, panel.right - 22, panel.top + 258},
+        L"X=" + std::to_wstring(frame.menu.player_x) +
+            L"  Y=" + std::to_wstring(frame.menu.player_y),
+        kMutedTextColor, 1, DT_LEFT | DT_SINGLELINE);
     const auto draw_toggle = [&](const RECT& bounds, bool enabled, const wchar_t* label) {
         fill_rect(hdc, bounds, enabled ? RGB(38, 89, 68) : RGB(34, 47, 59));
         stroke_rect(hdc, bounds, enabled ? RGB(104, 208, 155) : kPanelEdgeColor);
         draw_game_text(hdc, frame, bounds, label, kTextColor, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
-    draw_toggle(render::debug_teleport_toggle_bounds(client, wide_view), frame.menu.debug_teleport_enabled,
+    draw_toggle(render::debug_teleport_toggle_bounds(client), frame.menu.debug_teleport_enabled,
         frame.menu.debug_teleport_enabled ? L"Teleport ON" : L"Teleport OFF");
-    draw_toggle(render::debug_wide_view_toggle_bounds(client, wide_view), debug_wide_view,
+    draw_toggle(render::debug_wide_view_toggle_bounds(client), debug_wide_view,
         debug_wide_view ? L"Wide View ON" : L"Wide View OFF");
 }
 #endif
