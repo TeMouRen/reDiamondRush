@@ -133,6 +133,10 @@ bool GameplaySession::settle_world() {
         std::uint16_t object_y,
         std::int32_t object_state,
         std::uint8_t object_progress) noexcept {
+        if (std::abs(object_x - player_x_) > 1 ||
+            std::abs(object_y - player_y_) > 1) {
+            return false;
+        }
         constexpr int direction_x[5]{0, 0, -1, 0, 1};
         constexpr int direction_y[5]{0, 1, 0, -1, 0};
         const auto object_direction = static_cast<std::uint8_t>(object_state & 7);
@@ -230,15 +234,9 @@ bool GameplaySession::settle_world() {
                     run_base47_followup();
                     continue;
                 }
-                // cGame.method_351() can collect a diamond that is moving
-                // through the hero's current cell. It must not collect an
-                // adjacent diamond merely because the two 24-pixel sprites
-                // overlap while the hero is walking away from the lower
-                // member of a vertical stack; that is the false pickup seen
-                // on the handset layout.
-                if (falling_base == kDiamond && x == player_x_ &&
-                    y == player_y_ && diamond_overlaps_player(
-                        x, y, falling_state, motion.progress)) {
+                // bn() compares interpolated positions before advancing the fall.
+                if (falling_base == kDiamond &&
+                    diamond_overlaps_player(x, y, falling_state, motion.progress)) {
                     collect_falling_diamond(source);
                     changed = true;
                     continue;

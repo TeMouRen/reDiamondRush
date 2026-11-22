@@ -36,7 +36,9 @@ void GameplaySession::collect_falling_diamond(std::size_t source) {
 }
 
 bool GameplaySession::collect_at_player() {
-    return collect_reward(index(player_x_, player_y_), false);
+    const auto tile = index(player_x_, player_y_);
+    // The world scan collects ordinary diamonds at their moving position.
+    return level_.base_tiles[tile] != kDiamond && collect_reward(tile, false);
 }
 
 bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {

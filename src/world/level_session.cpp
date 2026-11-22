@@ -132,7 +132,7 @@ GameplaySession::GameplaySession(
             break;
         }
     }
-    static_cast<void>(collect_at_player());
+    static_cast<void>(collect_reward(index(player_x_, player_y_), false));
     capture_checkpoint(false);
 }
 
