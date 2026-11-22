@@ -132,9 +132,11 @@ bool AudioSystem::play(SoundId sound, std::uint64_t now_ms) {
         const auto elapsed = now_ms >= current_started_at_ms_
             ? now_ms - current_started_at_ms_
             : current_started_at_ms_ - now_ms;
-        // Mine is requested every tick during two boss deaths. MIDP start() is
-        // idempotent until the sequence ends, not until our SF2 release tail ends.
-        const bool sequence_active = *current_sound_ != SoundId::Mine || backend_->is_sequence_playing();
+        // MIDP reuses the active player for repeated Mine and Break requests.
+        // A new hit can play after the MIDI sequence ends, during its SF2 tail.
+        const bool check_sequence =
+            *current_sound_ == SoundId::Mine || *current_sound_ == SoundId::Break;
+        const bool sequence_active = !check_sequence || backend_->is_sequence_playing();
         if (sequence_active && current_priority_ >= requested_priority &&
             (current_priority_ != requested_priority || elapsed <= 50)) {
             return false;
