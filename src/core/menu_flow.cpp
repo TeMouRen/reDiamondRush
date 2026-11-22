@@ -631,7 +631,9 @@ void Runtime::execute_confirmation() {
         }
         break;
     case ConfirmationAction::RestartLevel:
-        restore_checkpoint();
+        menu.screen = menu.return_screen;
+        menu.selected_item = menu.return_selected_item;
+        load_active_level(/*restarting=*/true);
         break;
     case ConfirmationAction::ReturnToMap:
         reset_story();

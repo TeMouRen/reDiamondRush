@@ -1624,7 +1624,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
                 break;
             }
             if (frame.active_level) {
-                draw_game_screen(target, rect, frame);
+                draw_game_screen(target, rect, frame, wide_view);
             } else {
                 draw_brand(target, rect, frame, localized(frame, 36));
             }

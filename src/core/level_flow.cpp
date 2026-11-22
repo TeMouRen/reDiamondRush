@@ -206,7 +206,7 @@ void Runtime::enter_level() {
     load_active_level();
 }
 
-void Runtime::load_active_level() {
+void Runtime::load_active_level(bool restarting) {
     const auto archive_level = selected_archive_level();
     if (!archive_level || frame_.menu.world_index >= worlds_.size()) {
         return;
@@ -269,12 +269,12 @@ void Runtime::load_active_level() {
     const auto saved_tool_state = save_record_
         ? save_record_->tool_state
         : static_cast<std::uint8_t>(0);
-    const auto saved_player_lives = save_record_
-        ? save_record_->player_lives
-        : static_cast<std::uint8_t>(5);
-    const auto saved_diving_gear = save_record_
-        ? save_record_->diving_gear
-        : false;
+    // method_85() reloads the board while keeping the live life count and gear.
+    const auto* previous_run = restarting && gameplay_ ? &*gameplay_ : nullptr;
+    const auto player_lives = previous_run ? previous_run->lives()
+        : save_record_ ? save_record_->player_lives : std::uint8_t{5};
+    const auto diving_gear = previous_run ? previous_run->diving_gear()
+        : save_record_ && save_record_->diving_gear;
     const bool saved_compass = !frame_.menu.story_prologue && save_record_ &&
         prologue_completed(*save_record_);
     gameplay_.emplace(
@@ -282,8 +282,8 @@ void Runtime::load_active_level() {
         true,
         saved_max_health,
         saved_tool_state,
-        saved_player_lives,
-        saved_diving_gear,
+        player_lives,
+        diving_gear,
         saved_compass,
         std::move(bavaria_animation_durations),
         std::move(bavaria_animation_y_offsets),
@@ -294,12 +294,14 @@ void Runtime::load_active_level() {
     immediate_progress_applied_count_ = 0;
     immediate_save_applied_count_ = 0;
     gameplay_step_accumulator_ = 0.0;
+    frame_.menu.last_move_blocked = false;
     frame_.menu.player_facing = 1;
     set_player_animation(0);
     update_player_pose();
     publish_gameplay_frame();
     play_level_theme();
     frame_.menu.screen = ScreenState::Game;
+    frame_.menu.selected_item = 0;
 }
 
 void Runtime::start_prologue() {

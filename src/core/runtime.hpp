@@ -62,7 +62,7 @@ private:
     void buy_shop_item();
     void enter_world(std::size_t world_index);
     void enter_level();
-    void load_active_level();
+    void load_active_level(bool restarting = false);
     [[nodiscard]] static bool prologue_completed(const GameSaveRecord& save);
     void start_prologue();
     void finish_prologue();

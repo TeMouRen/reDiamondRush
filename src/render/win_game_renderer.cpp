@@ -103,6 +103,7 @@ std::size_t compass_heading(int dx, int dy) {
 }
 
 struct PauseMenuLayout final {
+    static constexpr int width = render::CanvasViewport::kWidth;
     int row_step = 15;
 
     PauseMenuLayout(HDC hdc, const FrameState& frame) {
@@ -117,11 +118,11 @@ struct PauseMenuLayout final {
                 localized(frame, 36), localized(frame, 22)};
         }
         if (uses_chinese_font(frame)) {
-            row_step = static_cast<int>(measure_game_text(hdc, frame, rows.front(), 240,
+            row_step = static_cast<int>(measure_game_text(hdc, frame, rows.front(), width,
                 1, DT_SINGLELINE, GameTextStyle::MenuMedium).cy) + 1;
         }
         band_height = static_cast<int>(rows.size()) * row_step + 5;
-        top = 160 - band_height / 2;
+        top = render::CanvasViewport::kHeight / 2 - band_height / 2;
     }
 
     int row_top(std::size_t row) const {
@@ -135,8 +136,8 @@ struct PauseMenuLayout final {
 };
 
 void paint_pause_menu(HDC hdc, SoftwareSurface& surface, const FrameState& frame,
-                      const PauseMenuLayout& menu) {
-    constexpr int width = 240;
+                      const PauseMenuLayout& menu, bool show_back = true) {
+    constexpr int width = PauseMenuLayout::width;
     constexpr int center = width / 2;
     const auto* controls = find_sprite_blob(frame, "ui.f", 3);
     const auto bottom = menu.top + menu.band_height;
@@ -179,24 +180,48 @@ void paint_pause_menu(HDC hdc, SoftwareSurface& surface, const FrameState& frame
         surface.fill(0, y + 13, width, 1, 0xFF000000u);
         surface.fill(0, y + 14, width, 1, 0xFFFFFFFFu);
     }
-    blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    if (show_back) {
+        blit_anchored(surface, cached_composition(controls, 3, 0), 2, 308);
+    }
 }
 
-void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayout& menu) {
+void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayout& menu,
+                          POINT origin = {}) {
     const bool chinese = uses_chinese_font(frame);
     const auto format = DT_CENTER | DT_SINGLELINE | (chinese ? 0 : DT_VCENTER);
+    const auto left = origin.x;
+    const auto right = left + PauseMenuLayout::width;
     for (std::size_t row = 0; row < menu.rows.size(); ++row) {
-        const auto y = menu.row_top(row);
-        draw_game_text(hdc, frame, RECT{15, chinese ? y + menu.row_step / 2 - 11 : y + 1,
-            225, y + menu.row_step}, menu.rows[row], RGB(255, 255, 255), 1, format,
+        const auto y = origin.y + menu.row_top(row);
+        draw_game_text(hdc, frame, RECT{left + 15, chinese ? y + menu.row_step / 2 - 11 : y + 1,
+            right - 15, y + menu.row_step}, menu.rows[row], RGB(255, 255, 255), 1, format,
             GameTextStyle::MenuMedium);
     }
     if (!menu.prompt.empty()) {
-        const auto y = menu.top - 20;
-        draw_game_text(hdc, frame, RECT{5, y - 11, 235, y + 11},
+        const auto y = origin.y + menu.top - 20;
+        draw_game_text(hdc, frame, RECT{left + 5, y - 11, right - 5, y + 11},
             menu.prompt, RGB(255, 255, 255), 1, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
     }
 }
+
+#ifdef _DEBUG
+void draw_wide_pause_menu(HDC hdc, const RECT& client, const FrameState& frame) {
+    PauseMenuLayout menu(hdc, frame);
+    constexpr auto width = PauseMenuLayout::width;
+    // Include the separate confirmation prompt above the choice rows.
+    menu.top = menu.prompt.empty() ? 3 : 33;
+    const int height = menu.top + menu.band_height;
+    const auto game_area = render::debug_game_area(client);
+    const POINT origin{
+        std::clamp((client.left + client.right - width) / 2, client.left,
+            std::max(client.left, game_area.right - width)),
+        (client.top + client.bottom - height) / 2};
+    SoftwareSurface popup(width, height, 0xFF000000u);
+    paint_pause_menu(hdc, popup, frame, menu, false);
+    popup.draw(hdc, origin.x, origin.y);
+    paint_pause_menu_text(hdc, frame, menu, origin);
+}
+#endif
 
 bool has_gameplay_hud(const SpriteBlob* ui) {
     return ui != nullptr && ui->compositions.size() > 20 &&
@@ -294,7 +319,7 @@ void draw_game_overlays(HDC hdc, SoftwareSurface& canvas, const FrameState& fram
         story_text.emplace(hdc, frame);
         draw_story_surface(canvas, frame, *story_text);
     }
-    if (show_pause_menu(frame)) {
+    if (!wide_view && show_pause_menu(frame)) {
         const PauseMenuLayout menu(hdc, frame);
         paint_pause_menu(hdc, canvas, frame, menu);
         canvas.draw(hdc, 0, 0);
@@ -398,8 +423,8 @@ std::optional<render::GameBoardView> render::game_board_view(
 
 #ifdef _DEBUG
 bool render::debug_wide_view_active(const FrameState& frame, bool enabled) {
-    return enabled && frame.menu.screen == ScreenState::Game && frame.active_level &&
-        !frame.story.active;
+    return enabled && (frame.menu.screen == ScreenState::Game || show_pause_menu(frame)) &&
+        frame.active_level && !frame.story.active;
 }
 #endif
 
@@ -441,6 +466,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
         const auto& rect = view->board;
         stroke_rect(hdc, RECT{rect.left - 1, rect.top - 1, rect.right + 1, rect.bottom + 1},
             kPanelEdgeColor);
+        if (show_pause_menu(frame)) {
+            draw_wide_pause_menu(hdc, client, frame);
+        }
     }
 #endif
 }
