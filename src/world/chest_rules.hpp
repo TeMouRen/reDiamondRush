@@ -7,6 +7,24 @@ namespace dr {
 // Fully open blue chest frame; the renderer clamps shorter red animations.
 inline constexpr std::uint8_t kChestOpenFrame = 3;
 
+// The original level setup assigns the red marker to these rewards.
+[[nodiscard]] constexpr std::int32_t chest_marker_for_reward(
+    std::uint8_t base,
+    std::int32_t default_marker) noexcept {
+    switch (base) {
+    case 4:  // Gold key
+    case 6:  // Extra life
+    case 24: // Hammer
+    case 26:
+    case 27:
+    case 40:
+    case 42:
+        return 14;
+    default:
+        return default_marker;
+    }
+}
+
 enum class ChestRewardPersistence : std::uint8_t {
     ReopensOnLevelEntry,
     RemovedOnLevelComplete,

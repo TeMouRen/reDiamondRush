@@ -410,6 +410,7 @@ public:
     [[nodiscard]] std::uint8_t action_ticks() const noexcept;
     [[nodiscard]] std::uint8_t action_animation() const noexcept;
     [[nodiscard]] MoveDirection action_direction() const noexcept;
+    [[nodiscard]] std::optional<std::uint8_t> held_unlock_key() const noexcept;
     [[nodiscard]] std::uint64_t world_ticks() const noexcept;
     [[nodiscard]] std::uint8_t color_switch_progress() const noexcept;
     [[nodiscard]] std::int8_t color_switch_direction() const noexcept;

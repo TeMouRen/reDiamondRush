@@ -75,7 +75,7 @@ void BoardPainter::draw_trigger(GameplayTriggerLayer wanted_layer, const Visible
         key_locks != nullptr && key_locks->compositions.size() >= 7) {
         const auto state = trigger >> 8;
         const auto composition = (state & 0x200) != 0
-            ? 1u + static_cast<std::size_t>((frame.menu.visual_tick >> 2u) % 6u)
+            ? 1u + static_cast<std::size_t>((frame.menu.gameplay_tick >> 2u) % 6u)
             : (state & 0x100) != 0 ? 1u : 0u;
         const auto palette = trigger_code == 9 ? 0u : 1u;
         blit_anchored(

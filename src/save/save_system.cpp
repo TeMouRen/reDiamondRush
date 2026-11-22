@@ -309,18 +309,15 @@ void apply_saved_chest_markers(
         // These rewards are recreated from the level archive on every entry.
         // The reward type stays authoritative even for old saves that already
         // cleared the coordinate while the port still used the wrong rule.
-        if (chest_reward_reopens_on_level_entry(level.base_tiles[index])) {
-            level.trigger_tiles[index] = 33;
+        const auto reward = level.base_tiles[index];
+        if (marker_remaining || chest_reward_reopens_on_level_entry(reward)) {
             continue;
         }
 
-        level.trigger_tiles[index] = marker_remaining
-            ? 33
-            : (kChestOpenFrame << 8) | 33;
-        if (!marker_remaining) {
-            level.base_tiles[index] = 0xff;
-            level.state_tiles[index] = -1;
-        }
+        level.trigger_tiles[index] = (kChestOpenFrame << 8) |
+            chest_marker_for_reward(reward, 33);
+        level.base_tiles[index] = 0xff;
+        level.state_tiles[index] = -1;
     }
 }
 

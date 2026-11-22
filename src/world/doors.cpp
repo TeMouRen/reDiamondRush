@@ -58,6 +58,17 @@ bool GameplaySession::try_unlock_adjacent_lock() {
     return false;
 }
 
+std::optional<std::uint8_t> GameplaySession::held_unlock_key() const noexcept {
+    if (!unlock_tile_ || action_ticks_ >= kUnlockRaiseSteps) {
+        return std::nullopt;
+    }
+    switch (level_.trigger_tiles[*unlock_tile_] & 0xff) {
+    case 9: return std::uint8_t{4}; // Gold key item.
+    case 8: return std::uint8_t{5}; // Silver key item.
+    default: return std::nullopt;
+    }
+}
+
 bool GameplaySession::commit_unlock_action() {
     if (!unlock_tile_ || *unlock_tile_ >= level_.tile_count()) {
         return false;

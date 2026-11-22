@@ -44,8 +44,11 @@ constexpr std::uint8_t kMineAnimationSteps = 12;
 constexpr std::uint8_t kHookStep = 6;
 constexpr std::uint8_t kHookMotionUnits = 18;
 constexpr std::uint8_t kHookSegmentStartActivityTicks = 30;
-constexpr std::uint8_t kUnlockCommitStep = 2;
-constexpr std::uint8_t kUnlockAnimationSteps = 17;
+// o.f animations 17/18 hold frame 0 for 10 ticks, then frame 1 for 7.
+// method_210 checks the current frame before advancing it each tick.
+constexpr std::uint8_t kUnlockRaiseSteps = 10;
+constexpr std::uint8_t kUnlockCommitStep = kUnlockRaiseSteps + 1;
+constexpr std::uint8_t kUnlockAnimationSteps = kUnlockRaiseSteps + 7;
 constexpr std::uint8_t kUpStrikeAnimationSteps = 11;
 constexpr std::uint8_t kHorizontalStrikeAnimationSteps = 12;
 constexpr std::uint8_t kVerticalBlockedStrikeAnimationSteps = 16;

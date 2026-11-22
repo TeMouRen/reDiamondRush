@@ -8,6 +8,20 @@
 
 namespace dr::win {
 
+namespace {
+
+const DecodedImage* key_item_image(const FrameState& frame, std::uint8_t item) {
+    const auto* keys = find_sprite_blob(frame, "gen0.f", 2);
+    const auto palette = item == 4 ? 0u : 1u;
+    if (keys != nullptr && palette < keys->modules_by_palette.size() &&
+        !keys->modules_by_palette[palette].empty()) {
+        return &keys->modules_by_palette[palette].front();
+    }
+    return nullptr;
+}
+
+} // namespace
+
 BoardPainter::BoardPainter(const FrameState& next_frame, const render::GameBoardView& view)
     : frame(next_frame),
       level(*frame.active_level),
@@ -223,13 +237,21 @@ void BoardPainter::draw_player() {
                 : player_palette;
             const auto* player = cached_animation_frame(
                 active_player_blob, animation_index, frame_index, palette);
-            const int player_tile_x = player_world_x - camera_pixel_x;
-            const int player_tile_y = player_world_y - camera_pixel_y;
+            const int player_x = player_world_x - camera_pixel_x + mapping.x;
+            const int player_y = player_world_y - camera_pixel_y + mapping.y +
+                player_water_bob_y;
             blit_anchored(
                 raised_reward_scene ? *raised_reward_scene : surface,
                 player,
-                player_tile_x + mapping.x,
-                player_tile_y + mapping.y + player_water_bob_y);
+                player_x,
+                player_y);
+            // cGame.method_160(): the held key uses the hero anchor on pose 0.
+            if (!player_burning && (requested_animation == 17 || requested_animation == 18) &&
+                frame_index == 0 && frame.menu.held_unlock_key) {
+                if (const auto* key = key_item_image(frame, *frame.menu.held_unlock_key)) {
+                    surface.blit(*key, player_x, player_y - 12);
+                }
+            }
         }
     }
 }
@@ -446,7 +468,6 @@ void BoardPainter::draw_effects(SoftwareSurface& target, bool common_only) {
 }
 
 void BoardPainter::draw_effects_and_reward(const SpriteBlob* gameplay_ui) {
-    const auto* key_items = find_sprite_blob(frame, "gen0.f", 2);
     const auto* common_items = find_sprite_blob(frame, "cm.f", 4);
     const auto* tool_items = find_sprite_blob(frame, "gen1.f", 9);
     const auto* water_potion = find_sprite_blob(frame, "gen2.f", 7);
@@ -474,12 +495,8 @@ void BoardPainter::draw_effects_and_reward(const SpriteBlob* gameplay_ui) {
         if (reward == 1 || reward == 2 || reward == 41) {
             reward_sprite = cached_composition(
                 common_diamonds, 0, reward == 2 ? 1u : 0u);
-        } else if ((reward == 4 || reward == 5) && key_items != nullptr) {
-            const auto palette = reward == 4 ? 0u : 1u;
-            if (palette < key_items->modules_by_palette.size() &&
-                !key_items->modules_by_palette[palette].empty()) {
-                reward_module = &key_items->modules_by_palette[palette].front();
-            }
+        } else if (reward == 4 || reward == 5) {
+            reward_module = key_item_image(frame, reward);
         } else if ((reward == 6 || reward == 7) && common_items != nullptr &&
                    !common_items->modules_by_palette.empty()) {
             const auto module = reward == 6 ? 0u : 1u;

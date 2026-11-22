@@ -72,6 +72,7 @@ void Runtime::publish_gameplay_frame() {
     frame_.menu.player_actioning = gameplay_->actioning();
     frame_.menu.player_action_ticks = gameplay_->action_ticks();
     frame_.menu.player_action_direction = gameplay_->action_direction();
+    frame_.menu.held_unlock_key = gameplay_->held_unlock_key();
     frame_.menu.combat_gate_cutscene_active =
         gameplay_->combat_gate_cutscene_active();
     frame_.menu.prologue_crossing_active = gameplay_->prologue_crossing_active() &&

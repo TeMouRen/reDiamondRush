@@ -72,26 +72,10 @@ void GameplaySession::normalize_loaded_level() {
                 break;
             }
 
-            if (code == 14 || code == 33) {
-                // cGame.method_296() first uses the blue chest marker for
-                // ordinary levels, then recolors reward-bearing chests red.
-                // Treasure levels retain their archive marker until the
-                // reward-specific override below.
-                auto chest_code = preserve_archive_chest_style ? code : 33;
-                switch (base) {
-                case 4:  // Gold key
-                case 6:  // Extra life
-                case 24:
-                case 26:
-                case 27:
-                case 40:
-                case 42:
-                    chest_code = 14;
-                    break;
-                default:
-                    break;
-                }
-                trigger = (trigger & ~0xff) | chest_code;
+            if ((code == 14 || code == 33) && (trigger >> 8) == 0) {
+                // Open chests already got their style from the original
+                // reward before the save removed it.
+                trigger = chest_marker_for_reward(base, preserve_archive_chest_style ? code : 33);
             }
         }
         switch (base) {

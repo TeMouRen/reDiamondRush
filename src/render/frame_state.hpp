@@ -195,6 +195,7 @@ struct MenuFrame final {
     bool player_actioning = false;
     std::uint8_t player_action_ticks = 0;
     MoveDirection player_action_direction = MoveDirection::Right;
+    std::optional<std::uint8_t> held_unlock_key;
     std::uint8_t chest_action_ticks = 0;
     std::uint8_t chest_search_animation = 40;
     std::optional<std::uint8_t> chest_reward_base;
