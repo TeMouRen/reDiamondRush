@@ -21,6 +21,7 @@ void GameplaySession::restore_checkpoint() {
 
 void GameplaySession::restore_checkpoint_state() {
     checkpoint_notice_until_ = 0;
+    tool_hint_ = ToolHint::None;
     level_ = checkpoint_level_;
     story_active_ = false;
     pending_story_request_.reset();

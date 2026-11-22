@@ -186,11 +186,27 @@ bool GameplaySession::step_breakable_objects(
     std::uint16_t max_x,
     std::uint16_t min_y,
     std::uint16_t max_y) {
+    constexpr std::array<std::pair<int, int>, 4> kAdjacent{{
+        {1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
     bool changed = false;
     for (std::uint16_t y = static_cast<std::uint16_t>(max_y + 1); y-- > min_y;) {
         for (std::uint16_t x = min_x; x <= max_x; ++x) {
             const auto tile = index(x, y);
             auto& trigger = level_.trigger_tiles[tile];
+            if (trigger == kHammerHintMarker && object_activity_ticks_[tile] > 0) {
+                const bool has_adjacent_wall = std::any_of(
+                    kAdjacent.begin(), kAdjacent.end(), [this, x, y](const auto& offset) {
+                        const auto [dx, dy] = offset;
+                        return in_bounds(x + dx, y + dy) && level_.base_tiles[index(
+                            static_cast<std::uint16_t>(x + dx),
+                            static_cast<std::uint16_t>(y + dy))] == 30;
+                    });
+                if (!has_adjacent_wall) {
+                    tool_hint_ = ToolHint::None;
+                    clear_connected_trigger_group(tile, kToolHintTrigger);
+                    changed = true;
+                }
+            }
             if ((trigger & 0xff) == 32 && object_activity_ticks_[tile] > 0) {
                 // cGame.method_304() dispatches trigger 32 to method_315()
                 // before it dispatches the base object in the same tile. The
@@ -229,8 +245,6 @@ bool GameplaySession::step_breakable_objects(
             }
             const auto state = level_.state_tiles[tile];
             if (state == 4) {
-                constexpr std::array<std::pair<int, int>, 4> kAdjacent{{
-                    {1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
                 for (const auto [dx, dy] : kAdjacent) {
                     const auto neighbor_x = static_cast<int>(x) + dx;
                     const auto neighbor_y = static_cast<int>(y) + dy;

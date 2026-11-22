@@ -350,6 +350,11 @@ bool GameplaySession::begin_hook(MoveDirection direction) {
             kHookMotionUnits,
             0,
             0};
+        const auto player_tile = index(player_x_, player_y_);
+        if (level_.trigger_tiles[player_tile] == kHookHintMarker) {
+            tool_hint_ = ToolHint::None;
+            clear_connected_trigger_group(player_tile, kToolHintTrigger);
+        }
         return true;
     }
     return false;

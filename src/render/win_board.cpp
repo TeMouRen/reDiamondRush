@@ -5,6 +5,7 @@
 #include "render/animation_timing.hpp"
 
 #include <string>
+#include <string_view>
 
 namespace dr::win {
 
@@ -252,6 +253,62 @@ void BoardPainter::draw_player() {
                     surface.blit(*key, player_x, player_y - 12);
                 }
             }
+        }
+    }
+}
+
+void BoardPainter::draw_tool_hint() {
+    if (raised_reward_scene) {
+        return;
+    }
+    std::string_view icon;
+    switch (frame.menu.player_tool_hint) {
+    case ToolHint::None:
+        return;
+    case ToolHint::Question:
+        icon = "..###.."
+               ".#...#."
+               ".....#."
+               "...##.."
+               "...#..."
+               "......."
+               "...#...";
+        break;
+    case ToolHint::Hammer:
+        icon = ".###..."
+               "#####.."
+               "#####.."
+               "...##.."
+               "....##."
+               ".....##"
+               "......#";
+        break;
+    case ToolHint::Hook:
+        icon = "......#"
+               ".....#."
+               "....#.."
+               "....#.."
+               "#...#.."
+               "#...#.."
+               ".###...";
+        break;
+    }
+
+    constexpr auto outline = 0xFF14363Du;
+    constexpr auto face = 0xFFE4F1D7u;
+    const int x = player_world_x - camera_pixel_x + tile_size / 2 - 7;
+    const int y = player_world_y - camera_pixel_y + player_water_bob_y - 23;
+    surface.fill(x + 2, y, 11, 13, outline);
+    surface.fill(x, y + 2, 15, 9, outline);
+    surface.fill(x + 1, y + 2, 13, 9, face);
+    surface.fill(x + 3, y + 1, 9, 11, face);
+    surface.fill(x + 5, y + 12, 5, 2, outline);
+    surface.fill(x + 6, y + 12, 3, 1, face);
+    surface.fill(x + 7, y + 14, 1, 1, outline);
+    for (std::size_t pixel = 0; pixel < icon.size(); ++pixel) {
+        if (icon[pixel] == '#') {
+            surface.fill(x + 4 + static_cast<int>(pixel % 7),
+                y + 3 + static_cast<int>(pixel / 7), 1, 1, outline);
         }
     }
 }

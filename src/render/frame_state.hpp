@@ -165,7 +165,7 @@ struct MenuFrame final {
     std::uint8_t player_health = 4;
     std::uint8_t player_max_health = 4;
     std::uint8_t player_lives = 5;
-    std::uint8_t player_tool_state = 0;
+    ToolHint player_tool_hint = ToolHint::None;
     std::uint8_t gold_keys = 0;
     std::uint8_t silver_keys = 0;
     std::uint8_t player_invulnerability_ticks = 0;

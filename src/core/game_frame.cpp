@@ -31,7 +31,7 @@ void Runtime::publish_gameplay_frame() {
     frame_.menu.player_health = gameplay_->health();
     frame_.menu.player_max_health = gameplay_->max_health();
     frame_.menu.player_lives = gameplay_->lives();
-    frame_.menu.player_tool_state = gameplay_->tool_state();
+    frame_.menu.player_tool_hint = gameplay_->tool_hint();
     frame_.menu.gold_keys = gameplay_->gold_keys();
     frame_.menu.silver_keys = gameplay_->silver_keys();
     frame_.menu.player_invulnerability_ticks = gameplay_->invulnerability_ticks();

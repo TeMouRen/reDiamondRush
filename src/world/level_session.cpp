@@ -228,6 +228,7 @@ bool GameplaySession::debug_teleport_player(int x, int y) {
     }
     player_x_ = static_cast<std::uint16_t>(x);
     player_y_ = static_cast<std::uint16_t>(y);
+    tool_hint_ = ToolHint::None;
     prologue_player_hidden_ = false;
     player_motion_ticks_ = 0;
     player_motion_started_tick_.reset();

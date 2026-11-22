@@ -32,6 +32,13 @@ enum class MoveResult : std::uint8_t {
     Died,
 };
 
+enum class ToolHint : std::uint8_t {
+    None,
+    Question,
+    Hammer,
+    Hook,
+};
+
 enum class ObjectMotionPhase : std::uint8_t {
     Idle,
     RollPrepLeft,
@@ -363,6 +370,7 @@ public:
     [[nodiscard]] std::uint8_t health() const noexcept;
     [[nodiscard]] std::uint8_t max_health() const noexcept;
     [[nodiscard]] std::uint8_t tool_state() const noexcept;
+    [[nodiscard]] ToolHint tool_hint() const noexcept { return tool_hint_; }
     [[nodiscard]] bool diving_gear() const noexcept;
     [[nodiscard]] bool has_compass() const noexcept;
     [[nodiscard]] std::uint8_t invulnerability_ticks() const noexcept;
@@ -723,6 +731,7 @@ private:
     std::uint8_t health_ = kMaxHealth;
     std::uint8_t max_health_ = kMaxHealth;
     std::uint8_t tool_state_ = 0;
+    ToolHint tool_hint_ = ToolHint::None;
     bool diving_gear_ = false;
     bool has_compass_ = false;
     std::uint8_t lives_ = 5;

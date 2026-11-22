@@ -19,6 +19,7 @@ public:
     void draw_ice_beams();
     void draw_foreground();
     void draw_effects_and_reward(const SpriteBlob* gameplay_ui);
+    void draw_tool_hint();
     void draw_prologue_crossing();
     [[nodiscard]] const SoftwareSurface& image() const {
         return raised_reward_scene ? *raised_reward_scene : surface;

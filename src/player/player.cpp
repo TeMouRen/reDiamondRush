@@ -58,6 +58,12 @@ MoveResult GameplaySession::move(MoveDirection direction) {
     const auto target_base = level_.base_tiles[target_index];
     const auto target_trigger_value = level_.trigger_tiles[target_index];
     const auto target_trigger = static_cast<std::uint8_t>(target_trigger_value & 0xff);
+    // A real approach updates the hint even if the marker's tile blocks entry.
+    if (target_trigger_value == kHammerHintMarker) {
+        tool_hint_ = tool_state_ >= 1 ? ToolHint::Hammer : ToolHint::Question;
+    } else if (target_trigger_value == kHookHintMarker) {
+        tool_hint_ = tool_state_ >= 2 ? ToolHint::Hook : ToolHint::Question;
+    }
     const bool water_blocks_base_dispatch =
         level_.environment_tiles[target_index] != 0 && !diving_gear_;
     const bool foreground_already_allows_entry =
@@ -106,6 +112,9 @@ MoveResult GameplaySession::move(MoveDirection direction) {
         // by the input method before the player changes tiles. This is what
         // permits a player to cross an enemy during the hurt invulnerability
         // window and keeps stunned enemies non-solid.
+        if (target_trigger != kToolHintTrigger) {
+            tool_hint_ = ToolHint::None;
+        }
         player_x_ = static_cast<std::uint16_t>(target_x);
         player_y_ = static_cast<std::uint16_t>(target_y);
         player_motion_ticks_ = 18;
@@ -167,6 +176,9 @@ MoveResult GameplaySession::move(MoveDirection direction) {
         }
     }
 
+    if (target_trigger != kToolHintTrigger) {
+        tool_hint_ = ToolHint::None;
+    }
     player_x_ = static_cast<std::uint16_t>(target_x);
     player_y_ = static_cast<std::uint16_t>(target_y);
     player_turning_ = false;
@@ -266,6 +278,7 @@ bool GameplaySession::suicide() {
         player_motion_ticks_ > 0 || action_active_) {
         return false;
     }
+    tool_hint_ = ToolHint::None;
     suicide_ticks_ = kSuicideAnimationSteps;
     pending_events_.push_back(GameplayEvent::HeroDeath);
     return true;

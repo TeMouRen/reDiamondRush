@@ -447,6 +447,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
 
     const auto* gameplay_ui = find_sprite_blob(frame, "ui.f", 2);
     board.draw_effects_and_reward(gameplay_ui);
+    board.draw_tool_hint();
     board.draw_prologue_crossing();
 
     SoftwareSurface canvas(wide_view ? view->board.right : client.right,
