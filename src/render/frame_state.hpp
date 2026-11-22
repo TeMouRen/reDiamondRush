@@ -155,13 +155,7 @@ struct MenuFrame final {
     std::uint64_t gameplay_tick = 0;
     std::uint8_t color_switch_progress = 0;
     std::int8_t color_switch_direction = 0;
-    bool angkor_level5_active = false;
-    std::uint8_t angkor_level5_stage = 0;
-    std::uint16_t angkor_level5_fire_line = 816;
-    std::uint8_t angkor_level5_pillar_animation = 0;
-    std::uint16_t angkor_level5_pillar_animation_tick = 0;
-    std::uint8_t angkor_level5_fire_animation = 2;
-    std::uint16_t angkor_level5_flash_ticks = 0;
+    AngkorLevel5State angkor_level5;
     AngkorBossState angkor_boss;
     BavariaBossState bavaria_boss;
     TibetBossState tibet_boss;

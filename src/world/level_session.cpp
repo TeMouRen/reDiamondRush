@@ -541,11 +541,11 @@ std::uint8_t GameplaySession::combat_gate_message_ticks() const noexcept {
 AngkorLevel5State GameplaySession::angkor_level5_state() const noexcept {
     return AngkorLevel5State{
         is_angkor_level5(),
-        angkor_level5_stage_,
         angkor_level5_fire_line_,
         angkor_level5_pillar_animation_,
         angkor_level5_pillar_animation_tick_,
         angkor_level5_fire_animation_,
+        angkor_level5_fire_animation_tick_,
         angkor_level5_flash_ticks_};
 }
 

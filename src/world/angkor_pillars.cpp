@@ -1,5 +1,6 @@
-#include "world/level_session.hpp"
+#include "world/level_detail.hpp"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -103,7 +104,7 @@ bool GameplaySession::step_angkor_level5() {
             angkor_level5_pillar_animation_ = 2;
             angkor_level5_pillar_animation_tick_ = 0;
             if (player_y_ == level_.height - 4) {
-                angkor_level5_fire_line_ = 817;
+                angkor_level5_fire_line_ = AngkorLevel5State::initial_fire_rise + 1;
             }
         }
     }
@@ -114,23 +115,32 @@ bool GameplaySession::step_angkor_level5() {
 
     if (angkor_level5_fire_animation_ == 2) {
         ++angkor_level5_fire_animation_tick_;
-        changed = true;
-        // mm0.f[0] animation 2 has two one-tick frames before the looping
-        // wall animation becomes active.
-        if (angkor_level5_fire_animation_tick_ >= 2) {
+        // mm0.f[0] animation 2 switches to the loop on the last tick of frame 5.
+        if (angkor_level5_fire_animation_tick_ >= 5 * 6 - 1) {
             angkor_level5_fire_animation_ = 0;
             angkor_level5_fire_animation_tick_ = 0;
         }
-    } else if (angkor_level5_fire_line_ < 1704) {
-        ++angkor_level5_fire_line_;
-        changed = true;
-        if (static_cast<int>(level_.height) * 24 - angkor_level5_fire_line_ <=
-                static_cast<int>(player_y_) * 24 + 18 &&
-            player_x_ < 17) {
-            static_cast<void>(apply_burn_damage(max_health_));
-        }
+        return true;
     }
-    return changed;
+
+    constexpr int tile_size = detail::kTileSize;
+    constexpr int classic_board_height = 10 * tile_size;
+    constexpr int classic_focus_y = 108;
+    const int level_height = level_.height * tile_size;
+    angkor_level5_fire_animation_tick_ = (angkor_level5_fire_animation_tick_ + 1) % (8 * 3);
+    if (!story_active_ && angkor_level5_fire_line_ < 1704) {
+        // Keep the crest within the classic camera's bottom edge, independent of Wide View.
+        const int max_camera_y = std::max(0, level_height - classic_board_height);
+        const int camera_y = std::clamp(
+            player_collision_pixel_y() - classic_focus_y, 0, max_camera_y);
+        angkor_level5_fire_line_ = static_cast<std::uint16_t>(std::max(
+            angkor_level5_fire_line_ + 1, level_height - camera_y - classic_board_height));
+    }
+    if (level_height - angkor_level5_fire_line_ <= player_y_ * tile_size + 18 &&
+        player_x_ < AngkorLevel5State::fire_end_column) {
+        static_cast<void>(apply_burn_damage(max_health_));
+    }
+    return true;
 }
 
 }  // namespace dr

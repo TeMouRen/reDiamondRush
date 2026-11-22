@@ -24,15 +24,7 @@ void Runtime::publish_gameplay_frame() {
     frame_.menu.gameplay_tick = gameplay_->world_ticks();
     frame_.menu.color_switch_progress = gameplay_->color_switch_progress();
     frame_.menu.color_switch_direction = gameplay_->color_switch_direction();
-    const auto angkor_level5 = gameplay_->angkor_level5_state();
-    frame_.menu.angkor_level5_active = angkor_level5.active;
-    frame_.menu.angkor_level5_stage = angkor_level5.trigger_stage;
-    frame_.menu.angkor_level5_fire_line = angkor_level5.fire_line;
-    frame_.menu.angkor_level5_pillar_animation = angkor_level5.pillar_animation;
-    frame_.menu.angkor_level5_pillar_animation_tick =
-        angkor_level5.pillar_animation_tick;
-    frame_.menu.angkor_level5_fire_animation = angkor_level5.fire_animation;
-    frame_.menu.angkor_level5_flash_ticks = angkor_level5.flash_ticks;
+    frame_.menu.angkor_level5 = gameplay_->angkor_level5_state();
     frame_.menu.angkor_boss = gameplay_->angkor_boss_state();
     frame_.menu.bavaria_boss = gameplay_->bavaria_boss_state();
     frame_.menu.tibet_boss = gameplay_->tibet_boss_state();

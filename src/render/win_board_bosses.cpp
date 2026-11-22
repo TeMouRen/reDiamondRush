@@ -190,12 +190,11 @@ void BoardPainter::draw_angkor_traps(bool wide_view) {
     const auto* angkor_level5_flame = find_sprite_blob(frame, "mm0.f", 0);
     const auto* angkor_level5_pillar = find_sprite_blob(frame, "mm0.f", 1);
     const auto* angkor_level5_flash = find_sprite_blob(frame, "mm0.f", 2);
-    if (frame.menu.angkor_level5_active && angkor_level5_flame != nullptr &&
-        angkor_level5_pillar != nullptr) {
-        const auto& level5 = frame.menu;
+    const auto& level5 = frame.menu.angkor_level5;
+    if (level5.active && angkor_level5_flame != nullptr && angkor_level5_pillar != nullptr) {
         const auto draw_pillar = [&](int world_x, std::uint8_t transform) {
             const auto animation = std::min<std::size_t>(
-                level5.angkor_level5_pillar_animation, 2u);
+                level5.pillar_animation, 2u);
             if (animation >= angkor_level5_pillar->animations.size() ||
                 angkor_level5_pillar->animations[animation].frames.empty()) {
                 return;
@@ -204,7 +203,7 @@ void BoardPainter::draw_angkor_traps(bool wide_view) {
             const auto frame_index = animation == 1
                 ? source_timed_animation_frame(
                       source_animation,
-                      level5.angkor_level5_pillar_animation_tick)
+                      level5.pillar_animation_tick)
                 : timed_animation_frame(source_animation, frame.menu.visual_tick);
             const auto& mapping = source_animation.frames[frame_index];
             blit_anchored(
@@ -226,7 +225,7 @@ void BoardPainter::draw_angkor_traps(bool wide_view) {
             draw_pillar(14 * tile_size, 1);
         }
 
-        if (level5.angkor_level5_flash_ticks > 10 &&
+        if (level5.flash_ticks > 10 &&
             angkor_level5_flash != nullptr &&
             !angkor_level5_flash->modules_by_palette.empty() &&
             angkor_level5_flash->modules_by_palette.front().size() >= 2) {
@@ -246,58 +245,52 @@ void BoardPainter::draw_angkor_traps(bool wide_view) {
             }
         }
 
-        const auto line_world_y = static_cast<int>(level.height) * tile_size -
-            static_cast<int>(level5.angkor_level5_fire_line);
-        if (level5.angkor_level5_fire_animation == 0 &&
-            level5.angkor_level5_fire_line > 816 &&
+        const auto line_y = level.height * tile_size - level5.fire_line - camera_pixel_y;
+        const auto left = AngkorLevel5State::fire_start_column * tile_size - camera_pixel_x;
+        const auto right = AngkorLevel5State::fire_end_column * tile_size - camera_pixel_x;
+        if (level5.fire_line > AngkorLevel5State::initial_fire_rise &&
             angkor_level5_flame->animations.size() > 1 &&
-            !angkor_level5_flame->animations[1].frames.empty()) {
-            const auto wall_y = line_world_y - camera_pixel_y + 20;
+            angkor_level5_flame->animations[1].frames.size() >= 2) {
+            const auto wall_y = line_y + 20;
+            const auto phase = static_cast<std::size_t>((left + wall_y) & 1);
+            const auto frame_index = ((frame.menu.gameplay_tick >> 1u) + phase) & 1u;
+            const auto* body = cached_animation_frame(angkor_level5_flame, 1, frame_index, 0);
             for (int y = wall_y; y < board_height; y += tile_size) {
-                for (int x = -tile_size; x < board_width; x += tile_size) {
-                    const auto frame_index = static_cast<std::size_t>(
-                        ((frame.menu.visual_tick >> 1u) +
-                         static_cast<std::uint64_t>(x / tile_size) +
-                         static_cast<std::uint64_t>(y / tile_size)) & 1u);
-                    blit_anchored(
-                        surface,
-                        cached_animation_frame(
-                            angkor_level5_flame, 1, frame_index, 0),
-                        x,
-                        y);
+                for (int x = left; x < right; x += tile_size) {
+                    blit_anchored(surface, body, x, y);
                 }
             }
         }
 
-        if (level5.angkor_level5_pillar_animation == 2 &&
-            angkor_level5_flame->animations.size() > 2 &&
-            !angkor_level5_flame->animations[2].frames.empty()) {
-            const auto& center_animation = angkor_level5_flame->animations[2];
+        const auto animation = level5.fire_animation;
+        if (level5.pillar_animation == 2 &&
+            animation < angkor_level5_flame->animations.size() &&
+            !angkor_level5_flame->animations[animation].frames.empty()) {
+            const auto& center_animation = angkor_level5_flame->animations[animation];
             const auto frame_index = timed_animation_frame(
                 center_animation,
-                frame.menu.visual_tick);
+                level5.fire_animation_tick);
             const auto& mapping = center_animation.frames[frame_index];
-            const auto center_x = 12 * tile_size - camera_pixel_x;
-            const auto center_y = line_world_y - camera_pixel_y;
+            const auto center_x = (left + right) / 2;
             blit_anchored(
                 surface,
                 cached_animation_frame(
                     angkor_level5_flame,
-                    2,
+                    animation,
                     frame_index,
                     0),
                 center_x + mapping.x,
-                center_y + mapping.y);
+                line_y + mapping.y);
             blit_anchored(
                 surface,
                 cached_animation_frame(
                     angkor_level5_flame,
-                    2,
+                    animation,
                     frame_index,
                     0,
                     1),
                 center_x + mapping.x,
-                center_y + mapping.y);
+                line_y + mapping.y);
 
             const auto pulse = static_cast<int>((frame.menu.visual_tick << 3u) % 160u);
             const auto red_amount = (frame.menu.visual_tick / 160u) % 2u == 0

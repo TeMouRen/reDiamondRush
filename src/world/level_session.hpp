@@ -140,12 +140,16 @@ struct AngkorFlameState final {
 };
 
 struct AngkorLevel5State final {
+    static constexpr int fire_start_column = 7;
+    static constexpr int fire_end_column = 17;
+    static constexpr std::uint16_t initial_fire_rise = 816;
+
     bool active = false;
-    std::uint8_t trigger_stage = 0;
-    std::uint16_t fire_line = 816;
+    std::uint16_t fire_line = initial_fire_rise;
     std::uint8_t pillar_animation = 0;
     std::uint16_t pillar_animation_tick = 0;
     std::uint8_t fire_animation = 2;
+    std::uint16_t fire_animation_tick = 0;
     std::uint16_t flash_ticks = 0;
 };
 
@@ -759,14 +763,14 @@ private:
     std::uint64_t current_time_ms_ = 0;
     std::uint64_t world_ticks_ = 0;
     std::uint8_t angkor_level5_stage_ = 0;
-    std::uint16_t angkor_level5_fire_line_ = 816;
+    std::uint16_t angkor_level5_fire_line_ = AngkorLevel5State::initial_fire_rise;
     std::uint16_t angkor_level5_flash_ticks_ = 0;
     std::uint8_t angkor_level5_pillar_animation_ = 0;
     std::uint16_t angkor_level5_pillar_animation_tick_ = 0;
     std::uint8_t angkor_level5_fire_animation_ = 2;
     std::uint16_t angkor_level5_fire_animation_tick_ = 0;
     std::uint8_t checkpoint_angkor_level5_stage_ = 0;
-    std::uint16_t checkpoint_angkor_level5_fire_line_ = 816;
+    std::uint16_t checkpoint_angkor_level5_fire_line_ = AngkorLevel5State::initial_fire_rise;
     AngkorBossState angkor_boss_;
     std::vector<SpriteAnimation> angkor_animations_;
     AngkorBossState checkpoint_angkor_boss_;
