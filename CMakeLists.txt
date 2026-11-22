@@ -96,12 +96,8 @@ target_compile_definitions(diamond_rush_win PRIVATE
 
 target_link_libraries(diamond_rush_win PRIVATE Ole32 Shell32 Windowscodecs Winmm Msimg32 Dwrite)
 
+set_target_properties(diamond_rush_win PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin/windows-x64/$<CONFIG>"
+  PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+)
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/resources")
-  add_custom_command(TARGET diamond_rush_win POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory
-      "${CMAKE_SOURCE_DIR}/resources"
-      "$<TARGET_FILE_DIR:diamond_rush_win>/resources"
-    COMMENT "Copying local game resources beside the executable"
-  )
-endif()

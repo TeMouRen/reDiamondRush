@@ -1,4 +1,5 @@
 # Build and IDE output
+/bin/
 /build/
 /.vs/
 /out/
