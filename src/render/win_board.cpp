@@ -5,7 +5,6 @@
 #include "render/animation_timing.hpp"
 
 #include <string>
-#include <string_view>
 
 namespace dr::win {
 
@@ -258,59 +257,30 @@ void BoardPainter::draw_player() {
 }
 
 void BoardPainter::draw_tool_hint() {
-    if (raised_reward_scene) {
+    const auto hint = frame.menu.player_tool_hint;
+    if (hint == ToolHint::None || raised_reward_scene) {
         return;
     }
-    std::string_view icon;
-    switch (frame.menu.player_tool_hint) {
-    case ToolHint::None:
+    // cGame.method_136() offsets both centers from the player tile origin;
+    // the bubble is two pixels below its icon.
+    const auto* bubble = find_sprite_blob(frame, "gen2.f", 0);
+    const auto* icons = hint == ToolHint::Question
+        ? bubble
+        : find_sprite_blob(frame, "gen1.f", 9);
+    const std::size_t icon_index = hint == ToolHint::Hammer ? 0 : 1;
+    if (bubble == nullptr || bubble->modules_by_palette.empty() ||
+        bubble->modules_by_palette.front().empty() ||
+        icons == nullptr || icons->modules_by_palette.empty() ||
+        icon_index >= icons->modules_by_palette.front().size()) {
         return;
-    case ToolHint::Question:
-        icon = "..###.."
-               ".#...#."
-               ".....#."
-               "...##.."
-               "...#..."
-               "......."
-               "...#...";
-        break;
-    case ToolHint::Hammer:
-        icon = ".###..."
-               "#####.."
-               "#####.."
-               "...##.."
-               "....##."
-               ".....##"
-               "......#";
-        break;
-    case ToolHint::Hook:
-        icon = "......#"
-               ".....#."
-               "....#.."
-               "....#.."
-               "#...#.."
-               "#...#.."
-               ".###...";
-        break;
     }
 
-    constexpr auto outline = 0xFF14363Du;
-    constexpr auto face = 0xFFE4F1D7u;
-    const int x = player_world_x - camera_pixel_x + tile_size / 2 - 7;
-    const int y = player_world_y - camera_pixel_y + player_water_bob_y - 23;
-    surface.fill(x + 2, y, 11, 13, outline);
-    surface.fill(x, y + 2, 15, 9, outline);
-    surface.fill(x + 1, y + 2, 13, 9, face);
-    surface.fill(x + 3, y + 1, 9, 11, face);
-    surface.fill(x + 5, y + 12, 5, 2, outline);
-    surface.fill(x + 6, y + 12, 3, 1, face);
-    surface.fill(x + 7, y + 14, 1, 1, outline);
-    for (std::size_t pixel = 0; pixel < icon.size(); ++pixel) {
-        if (icon[pixel] == '#') {
-            surface.fill(x + 4 + static_cast<int>(pixel % 7),
-                y + 3 + static_cast<int>(pixel / 7), 1, 1, outline);
-        }
-    }
+    const auto& background = bubble->modules_by_palette.front().front();
+    const auto& icon = icons->modules_by_palette.front()[icon_index];
+    const int x = player_world_x - camera_pixel_x - 12;
+    const int y = player_world_y - camera_pixel_y - tile_size;
+    surface.blit(background, x - background.width / 2, y + 2 - background.height / 2);
+    surface.blit(icon, x - icon.width / 2, y - icon.height / 2);
 }
 
 void BoardPainter::draw_water() {
