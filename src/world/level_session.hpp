@@ -338,7 +338,7 @@ public:
     [[nodiscard]] bool scripted_set_trigger(int x, int y, std::int32_t trigger);
     [[nodiscard]] MoveResult scripted_move(MoveDirection direction);
     void restore_checkpoint();
-    void restore_checkpoint_with_effect();
+    void suicide_at_checkpoint();
 #ifdef _DEBUG
     [[nodiscard]] bool debug_teleport_player(int x, int y);
 #endif
@@ -649,6 +649,7 @@ private:
     void close_door(std::uint16_t x, std::uint16_t y);
     void capture_checkpoint(bool emit_event = true);
     void restore_checkpoint_state();
+    void restore_checkpoint_with_effect();
 
     WorldLevel level_;
     std::uint16_t player_x_ = 0;

@@ -297,7 +297,7 @@ void Runtime::handle_press(int vk_code) {
             const auto on_checkpoint = player_tile < gameplay_->level().trigger_tiles.size() &&
                 (gameplay_->level().trigger_tiles[player_tile] & 0xff) == 4;
             if (on_checkpoint) {
-                gameplay_->restore_checkpoint_with_effect();
+                gameplay_->suicide_at_checkpoint();
                 static_cast<void>(gameplay_->take_events());
                 finish_checkpoint_restore();
                 return;

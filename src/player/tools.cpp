@@ -234,8 +234,16 @@ bool GameplaySession::begin_tool_action(MoveDirection facing) {
         selected_direction = hook_direction;
     }
 
-    if (use_hook && begin_hook(move_direction(selected_direction))) {
-        return true;
+    if (use_hook) {
+        // The hint is consumed when the hook is selected, before launch checks.
+        const auto player_tile = index(player_x_, player_y_);
+        if (level_.trigger_tiles[player_tile] == kHookHintMarker) {
+            tool_hint_ = ToolHint::None;
+            clear_connected_trigger_group(player_tile, kToolHintTrigger);
+        }
+        if (begin_hook(move_direction(selected_direction))) {
+            return true;
+        }
     }
 
     action_kind_ = ActionKind::Strike;
@@ -350,11 +358,6 @@ bool GameplaySession::begin_hook(MoveDirection direction) {
             kHookMotionUnits,
             0,
             0};
-        const auto player_tile = index(player_x_, player_y_);
-        if (level_.trigger_tiles[player_tile] == kHookHintMarker) {
-            tool_hint_ = ToolHint::None;
-            clear_connected_trigger_group(player_tile, kToolHintTrigger);
-        }
         return true;
     }
     return false;

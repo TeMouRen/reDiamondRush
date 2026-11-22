@@ -284,6 +284,11 @@ bool GameplaySession::suicide() {
     return true;
 }
 
+void GameplaySession::suicide_at_checkpoint() {
+    tool_hint_ = ToolHint::None;
+    restore_checkpoint_with_effect();
+}
+
 void GameplaySession::begin_player_turn(MoveDirection direction) {
     player_motion_direction_ = direction;
     player_motion_ticks_ = 18;
