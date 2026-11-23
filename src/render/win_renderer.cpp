@@ -1375,8 +1375,7 @@ RECT debug_game_area(const RECT& client) {
 }
 #endif
 
-#ifdef _DEBUG
-RECT debug_panel_bounds(const RECT& client) {
+RECT wide_view_sidebar_bounds(const RECT& client) {
     const LONG width = client.right - client.left;
     const LONG height = client.bottom - client.top;
     const LONG right = client.right - std::clamp((width - 240) / 10, 8L, 36L);
@@ -1384,8 +1383,8 @@ RECT debug_panel_bounds(const RECT& client) {
     return RECT{right - std::min(244L, width / 2), top, right, top + 360};
 }
 
-RECT debug_wide_game_area(const RECT& client) {
-    const auto panel = debug_panel_bounds(client);
+RECT wide_view_game_area(const RECT& client) {
+    const auto panel = wide_view_sidebar_bounds(client);
     const LONG width = client.right - client.left;
     const LONG height = client.bottom - client.top;
     const LONG margin = client.right - panel.right;
@@ -1394,6 +1393,15 @@ RECT debug_wide_game_area(const RECT& client) {
     const LONG top_margin = vertical_margin * 96 / 170;
     return RECT{client.left + margin, client.top + top_margin,
         panel.left - gap, client.bottom - (vertical_margin - top_margin)};
+}
+
+#ifdef _DEBUG
+RECT debug_panel_bounds(const RECT& client) {
+    return wide_view_sidebar_bounds(client);
+}
+
+RECT debug_wide_game_area(const RECT& client) {
+    return wide_view_game_area(client);
 }
 
 bool debug_panel_visible(const FrameState& frame) {

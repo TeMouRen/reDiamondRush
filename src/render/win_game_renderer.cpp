@@ -350,11 +350,7 @@ std::optional<render::GameBoardView> render::game_board_view(
     constexpr int tile_size = GameBoardView::kTileSize;
     RECT area{0, 40, 240, 280};
     if (wide_view) {
-#ifdef _DEBUG
-        area = debug_wide_game_area(client);
-#else
-        area = RECT{client.left, client.top + 40, client.right, client.bottom - 55};
-#endif
+        area = wide_view_game_area(client);
     } else {
         (void)client;
     }
@@ -459,15 +455,25 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
         SoftwareSurface inventory(hud_width, 40, 0xFF131F2Bu);
         SoftwareSurface status(hud_width, 55, 0xFF131F2Bu);
         paint_game_hud(inventory, status, frame.menu, gameplay_ui, 49);
-        const int hud_left = client.left +
-            (client.right - client.left - hud_width) / 2;
-        inventory.draw(hdc, hud_left, client.top);
-        status.draw(hdc, hud_left, client.bottom - status.height());
+        const auto sidebar = render::wide_view_sidebar_bounds(client);
+        fill_rect(hdc, sidebar, kPanelColor);
+        stroke_rect(hdc, sidebar, kPanelEdgeColor);
+        const int output_width = std::min(static_cast<LONG>(hud_width),
+            sidebar.right - sidebar.left - 4);
+        const int output_left = sidebar.left + (sidebar.right - sidebar.left - output_width) / 2;
+        const auto draw_strip = [&](const SoftwareSurface& strip, int top) {
+            strip.draw(hdc, output_left, sidebar.top + top, output_width,
+                MulDiv(strip.height(), output_width, hud_width));
+        };
+        const int old_mode = SetStretchBltMode(hdc, COLORONCOLOR);
+        draw_strip(inventory, 62);
+        draw_strip(status, 130);
+        SetStretchBltMode(hdc, old_mode);
     }
 #endif
 #ifdef _DEBUG
     if (wide_view) {
-        const auto area = render::debug_wide_game_area(client);
+        const auto area = render::wide_view_game_area(client);
         if (area.top - client.top >= 96 && area.left - client.left >= 36) {
             text_at(hdc, area.left, client.top + 28, L"DIAMOND RUSH");
             text_at(hdc, area.left + 2, client.top + 55, L"GAMEPLAY", kAccentColor);
@@ -481,9 +487,9 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
 #endif
     if (wide_view && show_pause_menu(frame)) {
 #ifdef _DEBUG
-        draw_wide_pause_menu(hdc, client, frame, render::debug_wide_game_area(client));
+        draw_wide_pause_menu(hdc, client, frame, render::wide_view_game_area(client));
 #else
-        draw_wide_pause_menu(hdc, client, frame, client);
+        draw_wide_pause_menu(hdc, client, frame, render::wide_view_game_area(client));
 #endif
     }
 }

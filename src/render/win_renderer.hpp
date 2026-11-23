@@ -34,6 +34,8 @@ struct GameBoardView final {
     const RECT& client, const FrameState& frame, bool wide_view = false);
 
 [[nodiscard]] bool wide_view_active(const FrameState& frame, bool enabled);
+[[nodiscard]] RECT wide_view_game_area(const RECT& client);
+[[nodiscard]] RECT wide_view_sidebar_bounds(const RECT& client);
 #ifdef _DEBUG
 [[nodiscard]] RECT debug_game_area(const RECT& client);
 [[nodiscard]] RECT debug_wide_game_area(const RECT& client);
