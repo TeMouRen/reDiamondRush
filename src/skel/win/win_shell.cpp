@@ -21,6 +21,7 @@ namespace {
 constexpr UINT kMidiVoiceCommand = 1000;
 constexpr UINT kLanguageCommand = 1100;
 constexpr UINT kSoundCommand = 1200;
+constexpr UINT kWideViewCommand = 1201;
 constexpr UINT kFontCommand = 2000;
 #ifdef _DEBUG
 constexpr UINT kDebugFontStatusCommand = 1303;
@@ -199,7 +200,8 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             // double-click on the switch as one toggle, not two.
             if (message == WM_LBUTTONDOWN) {
                 if (hit_wide_view) {
-                    debug_wide_view_ = !debug_wide_view_;
+                    wide_view_ = !wide_view_;
+                    refresh_settings_checks();
                 } else {
                     runtime_.debug_set_teleport_enabled(!frame.menu.debug_teleport_enabled);
                 }
@@ -209,7 +211,7 @@ LRESULT WinShell::handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         }
         if (message == WM_LBUTTONDBLCLK && frame.menu.screen == ScreenState::Game &&
             frame.menu.debug_teleport_enabled) {
-            const bool wide_view = render::debug_wide_view_active(frame, debug_wide_view_);
+            const bool wide_view = render::wide_view_active(frame, wide_view_);
             const auto canvas_mouse = wide_view ? std::optional{mouse}
                 : render::canvas_point(render::debug_game_area(client), mouse);
             const auto view = render::game_board_view(client, frame, wide_view);
@@ -346,6 +348,7 @@ void WinShell::attach_settings_menu() {
     append_submenu(settings.get(), languages, L"&Language", !options.empty());
     append_submenu(settings.get(), voices, L"&MIDI Voice");
     append_menu_item(settings.get(), MF_STRING, kSoundCommand, L"&Sound");
+    append_menu_item(settings.get(), MF_STRING, kWideViewCommand, L"&Wide View");
     auto fonts = own_menu(CreatePopupMenu());
     if (external_font_command_count() > 0) {
         font_menu_ = fonts.get();
@@ -381,6 +384,8 @@ void WinShell::refresh_settings_checks() const {
     const auto& frame = runtime_.frame();
     CheckMenuItem(settings_menu_, kSoundCommand,
                   MF_BYCOMMAND | (frame.menu.sound_enabled ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(settings_menu_, kWideViewCommand,
+                  MF_BYCOMMAND | (wide_view_ ? MF_CHECKED : MF_UNCHECKED));
     if (!frame.available_languages.empty()) {
         CheckMenuRadioItem(language_menu_, kLanguageCommand,
                            kLanguageCommand + static_cast<UINT>(frame.available_languages.size() - 1),
@@ -452,7 +457,9 @@ bool WinShell::handle_settings_command(UINT command) {
         return true;
     }
 #endif
-    if (command == kSoundCommand) {
+    if (command == kWideViewCommand) {
+        wide_view_ = !wide_view_;
+    } else if (command == kSoundCommand) {
         runtime_.set_host_sound_enabled(!runtime_.frame().menu.sound_enabled);
     } else if (command >= kLanguageCommand &&
         command - kLanguageCommand < runtime_.frame().available_languages.size()) {
@@ -633,14 +640,9 @@ void WinShell::paint() {
     HDC hdc = BeginPaint(window_, &ps);
     RECT client{};
     GetClientRect(window_, &client);
-#ifdef _DEBUG
-    const bool debug_wide_view = debug_wide_view_;
-#else
-    constexpr bool debug_wide_view = false;
-#endif
     painter_.paint_frame(hdc, client, ui_font_, runtime_.frame(), {
         asset_browser_active_, asset_browser_compositions_, asset_pack_index_,
-        asset_entry_index_, asset_palette_index_, asset_item_index_}, false, debug_wide_view);
+        asset_entry_index_, asset_palette_index_, asset_item_index_}, false, wide_view_);
     EndPaint(window_, &ps);
 }
 

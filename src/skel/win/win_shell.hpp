@@ -55,8 +55,8 @@ private:
     HMENU font_menu_ = nullptr;
 #ifdef _DEBUG
     HMENU font_tuning_menu_ = nullptr;
-    bool debug_wide_view_ = false;
 #endif
+    bool wide_view_ = false;
     Runtime runtime_;
     render::FramePainter painter_;
     std::chrono::steady_clock::time_point last_tick_;

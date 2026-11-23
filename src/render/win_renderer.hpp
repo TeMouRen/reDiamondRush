@@ -33,12 +33,12 @@ struct GameBoardView final {
 [[nodiscard]] std::optional<GameBoardView> game_board_view(
     const RECT& client, const FrameState& frame, bool wide_view = false);
 
+[[nodiscard]] bool wide_view_active(const FrameState& frame, bool enabled);
 #ifdef _DEBUG
 [[nodiscard]] RECT debug_game_area(const RECT& client);
 [[nodiscard]] RECT debug_wide_game_area(const RECT& client);
 [[nodiscard]] RECT debug_panel_bounds(const RECT& client);
 [[nodiscard]] bool debug_panel_visible(const FrameState& frame);
-[[nodiscard]] bool debug_wide_view_active(const FrameState& frame, bool enabled);
 [[nodiscard]] RECT debug_teleport_toggle_bounds(const RECT& client);
 [[nodiscard]] RECT debug_wide_view_toggle_bounds(const RECT& client);
 #endif
@@ -60,7 +60,7 @@ class FramePainter final {
 public:
     void paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
                      const FrameState& frame, const AssetBrowserView& browser,
-                     bool native_capture = false, bool debug_wide_view = false);
+                     bool native_capture = false, bool wide_view = false);
 
 private:
     class BufferedCanvas final {

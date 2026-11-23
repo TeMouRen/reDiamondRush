@@ -204,14 +204,13 @@ void paint_pause_menu_text(HDC hdc, const FrameState& frame, const PauseMenuLayo
     }
 }
 
-#ifdef _DEBUG
-void draw_wide_pause_menu(HDC hdc, const RECT& client, const FrameState& frame) {
+void draw_wide_pause_menu(HDC hdc, const RECT& client, const FrameState& frame,
+                          const RECT& game_area) {
     PauseMenuLayout menu(hdc, frame);
     constexpr auto width = PauseMenuLayout::width;
     // Include the separate confirmation prompt above the choice rows.
     menu.top = menu.prompt.empty() ? 3 : 33;
     const int height = menu.top + menu.band_height;
-    const auto game_area = render::debug_game_area(client);
     const POINT origin{
         std::clamp((client.left + client.right - width) / 2, client.left,
             std::max(client.left, game_area.right - width)),
@@ -221,7 +220,6 @@ void draw_wide_pause_menu(HDC hdc, const RECT& client, const FrameState& frame) 
     popup.draw(hdc, origin.x, origin.y);
     paint_pause_menu_text(hdc, frame, menu, origin);
 }
-#endif
 
 bool has_gameplay_hud(const SpriteBlob* ui) {
     return ui != nullptr && ui->compositions.size() > 20 &&
@@ -351,13 +349,15 @@ std::optional<render::GameBoardView> render::game_board_view(
     const auto& level = *frame.active_level;
     constexpr int tile_size = GameBoardView::kTileSize;
     RECT area{0, 40, 240, 280};
-#ifdef _DEBUG
     if (wide_view) {
+#ifdef _DEBUG
         area = debug_wide_game_area(client);
-    }
 #else
-    (void)client;
+        area = RECT{client.left, client.top + 40, client.right, client.bottom - 55};
 #endif
+    } else {
+        (void)client;
+    }
     const int area_width = area.right - area.left;
     const int area_height = area.bottom - area.top;
     const int visible_columns = wide_view ? std::clamp(area_width / tile_size, 1,
@@ -421,12 +421,10 @@ std::optional<render::GameBoardView> render::game_board_view(
         camera_pixel_x, camera_pixel_y};
 }
 
-#ifdef _DEBUG
-bool render::debug_wide_view_active(const FrameState& frame, bool enabled) {
+bool render::wide_view_active(const FrameState& frame, bool enabled) {
     return enabled && (frame.menu.screen == ScreenState::Game || show_pause_menu(frame)) &&
         frame.active_level && !frame.story.active;
 }
-#endif
 
 void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, bool wide_view) {
     const auto view = render::game_board_view(client, frame, wide_view);
@@ -455,6 +453,18 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
     canvas.blit(board.image(), view->board.left, view->board.top);
     draw_game_overlays(hdc, canvas, frame, view->board, gameplay_ui, board.has_raised_reward(),
         wide_view);
+#ifndef _DEBUG
+    if (wide_view && has_gameplay_hud(gameplay_ui)) {
+        constexpr int hud_width = render::CanvasViewport::kWidth;
+        SoftwareSurface inventory(hud_width, 40, 0xFF131F2Bu);
+        SoftwareSurface status(hud_width, 55, 0xFF131F2Bu);
+        paint_game_hud(inventory, status, frame.menu, gameplay_ui, 49);
+        const int hud_left = client.left +
+            (client.right - client.left - hud_width) / 2;
+        inventory.draw(hdc, hud_left, client.top);
+        status.draw(hdc, hud_left, client.bottom - status.height());
+    }
+#endif
 #ifdef _DEBUG
     if (wide_view) {
         const auto area = render::debug_wide_game_area(client);
@@ -467,11 +477,15 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
         const auto& rect = view->board;
         stroke_rect(hdc, RECT{rect.left - 1, rect.top - 1, rect.right + 1, rect.bottom + 1},
             kPanelEdgeColor);
-        if (show_pause_menu(frame)) {
-            draw_wide_pause_menu(hdc, client, frame);
-        }
     }
 #endif
+    if (wide_view && show_pause_menu(frame)) {
+#ifdef _DEBUG
+        draw_wide_pause_menu(hdc, client, frame, render::debug_wide_game_area(client));
+#else
+        draw_wide_pause_menu(hdc, client, frame, client);
+#endif
+    }
 }
 
 #ifdef _DEBUG
@@ -483,7 +497,7 @@ void draw_game_debug_panel(HDC hdc, const RECT& client, const dr::FrameState& fr
     draw_game_text(hdc, frame,
         RECT{panel.left + 22, panel.top + 24, panel.right - 22, panel.top + 48},
         L"LEVEL STATUS", kAccentColor, 1, DT_LEFT | DT_SINGLELINE);
-    if (render::debug_wide_view_active(frame, debug_wide_view)) {
+    if (render::wide_view_active(frame, debug_wide_view)) {
         if (const auto* ui = find_sprite_blob(frame, "ui.f", 2); has_gameplay_hud(ui)) {
             constexpr int width = render::CanvasViewport::kWidth;
             SoftwareSurface inventory(width, 40, 0xFF131F2Bu);

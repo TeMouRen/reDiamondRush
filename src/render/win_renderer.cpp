@@ -1373,7 +1373,9 @@ RECT debug_game_area(const RECT& client) {
     area.right = debug_panel_bounds(client).left - 8;
     return area;
 }
+#endif
 
+#ifdef _DEBUG
 RECT debug_panel_bounds(const RECT& client) {
     const LONG width = client.right - client.left;
     const LONG height = client.bottom - client.top;
@@ -1545,7 +1547,7 @@ void paint_asset_browser(HDC hdc, const RECT& client, const dr::FrameState& fram
 
 void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
                                const FrameState& frame, const AssetBrowserView& browser,
-                               bool native_capture, bool debug_wide_view) {
+                               bool native_capture, bool wide_view_enabled) {
     const int width = std::max(1L, client.right - client.left);
     const int height = std::max(1L, client.bottom - client.top);
     const HDC back_buffer = window_canvas_.ensure(hdc, width, height);
@@ -1554,11 +1556,11 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
 #ifdef _DEBUG
     const bool show_debug_panel = !browser.active && !native_capture && debug_panel_visible(frame);
     const bool wide_view = !browser.active && !native_capture &&
-        debug_wide_view_active(frame, debug_wide_view);
+        wide_view_active(frame, wide_view_enabled);
     const auto canvas_area = show_debug_panel ? debug_game_area(client) : client;
 #else
-    (void)debug_wide_view;
-    constexpr bool wide_view = false;
+    const bool wide_view = !browser.active && !native_capture &&
+        wide_view_active(frame, wide_view_enabled);
     const auto& canvas_area = client;
 #endif
     const bool native_canvas = browser.active || wide_view;
@@ -1671,7 +1673,7 @@ void FramePainter::paint_frame(HDC hdc, const RECT& client, HFONT ui_font,
         const auto old_debug_font = SelectObject(output,
             ui_font != nullptr ? ui_font : GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(output, TRANSPARENT);
-        draw_game_debug_panel(output, client, frame, debug_wide_view);
+        draw_game_debug_panel(output, client, frame, wide_view_enabled);
         if (old_debug_font != nullptr) {
             SelectObject(output, old_debug_font);
         }
