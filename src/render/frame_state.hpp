@@ -72,6 +72,15 @@ struct WorldMapMove final {
 inline constexpr std::array<std::pair<int, int>, 3> kSealGemPositions{{
     {96, 113}, {144, 113}, {120, 159}}};
 
+inline constexpr std::array<std::pair<int, int>, 4> kSealPointerOffsets{{
+    {-33, -54}, {14, -54}, {-8, -8}, {22, 2}}};
+
+struct WorldSealPointerMove final {
+    std::size_t from;
+    std::size_t to;
+    std::uint64_t started_at;
+};
+
 struct WorldSealGem final {
     static constexpr int start = 10;
     static constexpr int x_step = 3;
@@ -140,6 +149,7 @@ struct MenuFrame final {
     std::size_t total_special_collectibles = 0;
     std::uint8_t world_treasure_mask = 0;
     std::optional<WorldSealGem> world_seal_gem;
+    std::optional<WorldSealPointerMove> world_seal_pointer_move;
     static constexpr std::array<std::size_t, 3> seal_requirements{0, 10, 25};
     [[nodiscard]] bool seal_destination_available(std::size_t destination) const noexcept {
         return destination == 3 || (destination < seal_requirements.size() &&

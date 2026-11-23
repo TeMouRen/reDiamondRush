@@ -271,6 +271,11 @@ void Runtime::update_world_seal() {
 }
 
 void Runtime::handle_press(int vk_code) {
+    if (frame_.menu.screen == ScreenState::WorldSelect &&
+        frame_.menu.world_seal_pointer_move &&
+        frame_.menu.visual_tick - frame_.menu.world_seal_pointer_move->started_at < 8) {
+        return;
+    }
     if (frame_.menu.screen == ScreenState::LevelSelect && frame_.menu.world_map_move) {
         return;
     }
@@ -397,7 +402,9 @@ void Runtime::handle_navigation(int direction) {
             direction == 1 ? 1u : direction == 2 ? 2u : 3u;
         const auto selected = std::min<std::size_t>(menu.selected_item, 3);
         const auto next = seal_move_direction[direction_index][selected];
-        if (next >= 0) {
+        if (next >= 0 && static_cast<std::size_t>(next) != selected) {
+            menu.world_seal_pointer_move = WorldSealPointerMove{
+                selected, static_cast<std::size_t>(next), menu.visual_tick};
             menu.selected_item = static_cast<std::size_t>(next);
         }
         break;

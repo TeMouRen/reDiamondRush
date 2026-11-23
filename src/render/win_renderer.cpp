@@ -702,9 +702,24 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
         return;
     }
     const auto selected = std::min<std::size_t>(menu.selected_item, 3);
+    auto prompt_selection = selected;
     const auto* pointer = find_sprite_blob(frame, "mmv.f", 4);
-    constexpr std::array<std::pair<int, int>, 4> pointer_offsets{{
-        {-33, -54}, {14, -54}, {-8, -8}, {22, 2}}};
+    auto pointer_position = dr::kSealPointerOffsets[selected];
+    if (menu.world_seal_pointer_move) {
+        const auto& move = *menu.world_seal_pointer_move;
+        const auto age = menu.visual_tick - move.started_at;
+        if (age < 8) {
+            prompt_selection = move.from;
+            const auto [start_x, start_y] = dr::kSealPointerOffsets[move.from];
+            const auto [target_x, target_y] = dr::kSealPointerOffsets[move.to];
+            pointer_position = {start_x, start_y};
+            for (int step = 0; step < static_cast<int>(age); ++step) {
+                const int remaining = 8 - step;
+                pointer_position.first += (target_x - pointer_position.first) / remaining;
+                pointer_position.second += (target_y - pointer_position.second) / remaining;
+            }
+        }
+    }
     const dr::RenderedSprite* pointer_sprite = cached_composition(pointer, 0, 0);
     if (pointer != nullptr && !pointer->animations.empty() &&
         !pointer->animations[0].frames.empty()) {
@@ -717,19 +732,19 @@ void draw_world_select(HDC hdc, const RECT& client, const dr::FrameState& frame)
     blit_anchored(
         surface,
         pointer_sprite,
-        120 + pointer_offsets[selected].first,
-        136 + pointer_offsets[selected].second);
+        120 + pointer_position.first,
+        136 + pointer_position.second);
     constexpr std::array<std::size_t, 4> destination_ids{1, 4, 64, 63};
     std::wstring action;
-    if (menu.seal_destination_available(selected)) {
+    if (menu.seal_destination_available(prompt_selection)) {
         action = localized(frame, 45);
     } else {
         auto currency = localized(frame, 48);
         CharLowerBuffW(currency.data(), static_cast<DWORD>(currency.size()));
-        action = std::to_wstring(menu.seal_requirements[selected]) + L" " + currency;
+        action = std::to_wstring(menu.seal_requirements[prompt_selection]) + L" " + currency;
     }
     const auto prompt = action + L" " + localized(frame, 77) + L"\n" +
-        localized(frame, destination_ids[selected]);
+        localized(frame, destination_ids[prompt_selection]);
     constexpr UINT format = DT_CENTER | DT_WORDBREAK;
     const auto size = measure_game_text(hdc, frame, prompt, 220, 1, format, font);
     const auto line_height = measure_game_text(hdc, frame, L"5", 220, 1, DT_SINGLELINE, font).cy;
