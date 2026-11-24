@@ -18,7 +18,7 @@ bool Runtime::gameplay_input_gated() const noexcept {
         gameplay_->death_ticks() > 0 || gameplay_->suicide_ticks() > 0 ||
         gameplay_->health() == 0 || gameplay_->entering() ||
         gameplay_->exiting() || gameplay_->combat_gate_cutscene_active() ||
-        gameplay_->chest_opening() || gameplay_->celebrating_world_treasure() || gameplay_->actioning();
+        gameplay_->chest_opening() || gameplay_->has_treasure_completion() || gameplay_->actioning();
 }
 
 void Runtime::process_gameplay_input(bool gated_before_step) {
@@ -284,7 +284,9 @@ void Runtime::update_player_pose() {
     } else if (frame_.menu.player_animation == 10 ||
                frame_.menu.player_animation == 12 ||
                frame_.menu.player_animation == 19 ||
-               frame_.menu.player_animation == 47) {
+               frame_.menu.player_animation == 40 ||
+               frame_.menu.player_animation == 47 ||
+               frame_.menu.player_animation == 48) {
         set_player_animation(static_cast<std::uint8_t>(frame_.menu.player_facing - 1));
     }
 }

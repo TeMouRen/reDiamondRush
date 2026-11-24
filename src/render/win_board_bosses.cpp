@@ -6,13 +6,10 @@ namespace dr::win {
 
 void BoardPainter::draw_angkor_boss() {
     const auto* angkor_boss = find_sprite_blob(frame, "b0.f", 0);
-    const auto* angkor_boss_auxiliary = find_sprite_blob(frame, "gen1.f", 0);
-    if (!frame.menu.angkor_boss.active &&
-        !frame.menu.angkor_boss.auxiliary_active) {
+    if (!frame.menu.angkor_boss.active) {
         return;
     }
-    if (frame.menu.angkor_boss.active &&
-        !frame.menu.angkor_boss.defeated &&
+    if (!frame.menu.angkor_boss.defeated &&
         angkor_boss != nullptr &&
         frame.menu.angkor_boss.animation < angkor_boss->animations.size()) {
         const auto animation_index = static_cast<std::size_t>(
@@ -39,9 +36,10 @@ void BoardPainter::draw_angkor_boss() {
                 anchor_y);
         }
     }
+}
 
-    // cGame.field_323[4] is gen1.f entry 0. It is loaded by the same
-    // special-resource bit as b0.f and is only painted during field_141.
+void BoardPainter::draw_angkor_boss_side_flames() {
+    const auto* angkor_boss_auxiliary = find_sprite_blob(frame, "gen1.f", 0);
     if (frame.menu.angkor_boss.auxiliary_active &&
         angkor_boss_auxiliary != nullptr &&
         frame.menu.angkor_boss.auxiliary_animation <
@@ -57,8 +55,9 @@ void BoardPainter::draw_angkor_boss() {
             const auto lane_x = 10 + static_cast<int>(
                 frame.menu.angkor_boss.lane) *
                 (frame.menu.angkor_boss.lane > 0 ? 3 : 2);
-            // The original PaintSprite path also passes flags=0, so the
-            // animation frame metadata is not an extra screen offset.
+            // Draw after tile objects so the charge flames remain above doors
+            // and locks, matching the original field_141 render layer.
+            // PaintSprite(..., flags=0) adds no frame metadata offset.
             blit_anchored(
                 surface,
                 cached_animation_frame(

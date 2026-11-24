@@ -38,7 +38,7 @@ void Runtime::on_key_down(int vk_code) {
     vk_code = handset_key(vk_code);
     if (frame_.menu.screen == ScreenState::Ending || frame_.menu.world_seal_gem ||
         (frame_.menu.screen == ScreenState::Game && gameplay_ &&
-         gameplay_->celebrating_world_treasure())) {
+         gameplay_->has_treasure_completion())) {
         return;
     }
     if (frame_.menu.screen == ScreenState::Game && story_.active()) {
@@ -246,7 +246,7 @@ void Runtime::on_key_up(int vk_code) {
     }
 }
 
-void Runtime::begin_world_seal(std::size_t world) {
+void Runtime::return_to_world_select(std::size_t world) {
     auto& menu = frame_.menu;
     reset_story();
     audio_.stop();
@@ -255,6 +255,12 @@ void Runtime::begin_world_seal(std::size_t world) {
     frame_.active_map.reset();
     menu.screen = ScreenState::WorldSelect;
     menu.selected_item = world;
+    menu.world_seal_gem.reset();
+}
+
+void Runtime::begin_world_seal(std::size_t world) {
+    return_to_world_select(world);
+    auto& menu = frame_.menu;
     menu.world_seal_gem = WorldSealGem{world, menu.visual_tick};
 }
 

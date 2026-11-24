@@ -119,8 +119,14 @@ bool GameplaySession::collect_reward(std::size_t tile, bool from_chest) {
     } else if (base == 7) {
         health_ = max_health_;
     }
-    if (base >= 51 && base <= 53) {
-        // The original holds the treasure pose for 140 ticks before returning to the seal.
+    const bool boss_treasure_level =
+        is_angkor_boss() || is_bavaria_boss() || is_tibet_boss();
+    const auto completion_kind =
+        treasure_completion_kind(base, from_chest, boss_treasure_level);
+    if (completion_kind != TreasureCompletionKind::None) {
+        treasure_completion_kind_ = completion_kind;
+        // The original locks the player for 140 ticks, then returns to the seal.
+        // The replay chest's base-41 diamond reward does not raise the item.
         treasure_completion_ticks_ = std::uint16_t{0};
     }
     if (from_chest && !chest_reward_reopens_on_level_entry(base)) {

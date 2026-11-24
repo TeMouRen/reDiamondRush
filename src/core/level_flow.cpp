@@ -499,8 +499,12 @@ void Runtime::persist_immediate_level_progress() {
 
 void Runtime::complete_active_level() {
     auto& menu = frame_.menu;
-    if (gameplay_ && gameplay_->celebrating_world_treasure()) {
-        begin_world_seal(menu.world_index);
+    if (gameplay_ && gameplay_->has_treasure_completion()) {
+        if (gameplay_->celebrating_world_treasure()) {
+            begin_world_seal(menu.world_index);
+        } else if (gameplay_->completing_boss_treasure_replay()) {
+            return_to_world_select(menu.world_index);
+        }
         return;
     }
     menu.result_started_at = menu.visual_tick;

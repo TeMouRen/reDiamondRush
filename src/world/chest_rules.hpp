@@ -32,6 +32,12 @@ enum class ChestRewardPersistence : std::uint8_t {
     SavedImmediately,
 };
 
+enum class TreasureCompletionKind : std::uint8_t {
+    None,
+    WorldTreasure,
+    BossChestReplay,
+};
+
 // The original game persists chest coordinates according to the reward object,
 // not the chest's foreground code (14/33) or its visual style.
 [[nodiscard]] constexpr ChestRewardPersistence chest_reward_persistence(
@@ -78,6 +84,26 @@ enum class ChestRewardPersistence : std::uint8_t {
     return chest_reward_persistence(base) ==
         ChestRewardPersistence::SavedImmediately;
 }
+
+// Replayed boss-world treasure chests return to the seal after a delay, but do
+// not award a second world treasure or start its gem animation.
+[[nodiscard]] constexpr TreasureCompletionKind treasure_completion_kind(
+    std::uint8_t reward_base,
+    bool from_chest,
+    bool boss_treasure_level) noexcept {
+    if (reward_base >= 51 && reward_base <= 53) {
+        return TreasureCompletionKind::WorldTreasure;
+    }
+    if (from_chest && boss_treasure_level && reward_base == 41) {
+        return TreasureCompletionKind::BossChestReplay;
+    }
+    return TreasureCompletionKind::None;
+}
+
+static_assert(treasure_completion_kind(53, true, true) == TreasureCompletionKind::WorldTreasure);
+static_assert(treasure_completion_kind(41, true, true) == TreasureCompletionKind::BossChestReplay);
+static_assert(treasure_completion_kind(41, true, false) == TreasureCompletionKind::None);
+static_assert(treasure_completion_kind(41, false, true) == TreasureCompletionKind::None);
 
 [[nodiscard]] constexpr bool chest_is_locked(std::int32_t trigger) noexcept {
     const auto trigger_code = static_cast<std::uint8_t>(trigger & 0xff);

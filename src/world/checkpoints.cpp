@@ -140,6 +140,7 @@ void GameplaySession::restore_checkpoint_state() {
     chest_reward_base_.reset();
     chest_reward_amount_ = 0;
     treasure_completion_ticks_.reset();
+    treasure_completion_kind_ = TreasureCompletionKind::None;
     last_chest_search_end_ms_.reset();
     action_active_ = false;
     action_kind_ = ActionKind::None;

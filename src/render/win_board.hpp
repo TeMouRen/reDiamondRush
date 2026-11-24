@@ -12,6 +12,7 @@ public:
     void draw_terrain();
     void draw_bosses();
     void draw_objects();
+    void draw_angkor_boss_side_flames();
     void draw_angkor_traps(bool wide_view);
     void draw_lit_seal();
     void draw_player();

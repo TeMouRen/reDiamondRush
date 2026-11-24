@@ -52,6 +52,7 @@ private:
     void navigate_world_map(int direction);
     void move_on_world_map(std::size_t destination, bool reveal = false);
     void update_world_map_move();
+    void return_to_world_select(std::size_t world);
     void begin_world_seal(std::size_t world);
     void update_world_seal();
     void handle_action();

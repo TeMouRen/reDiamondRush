@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "world/level_events.hpp"
+#include "world/chest_rules.hpp"
 #include "core/sprite_decoder.hpp"
 #include "world/world_archive.hpp"
 #include "world/water_state.hpp"
@@ -408,6 +409,12 @@ public:
     [[nodiscard]] bool chest_searching() const noexcept;
     [[nodiscard]] bool chest_displaying_reward() const noexcept;
     [[nodiscard]] bool celebrating_world_treasure() const noexcept {
+        return treasure_completion_kind_ == TreasureCompletionKind::WorldTreasure;
+    }
+    [[nodiscard]] bool completing_boss_treasure_replay() const noexcept {
+        return treasure_completion_kind_ == TreasureCompletionKind::BossChestReplay;
+    }
+    [[nodiscard]] bool has_treasure_completion() const noexcept {
         return treasure_completion_ticks_.has_value();
     }
     [[nodiscard]] std::uint8_t chest_action_ticks() const noexcept;
@@ -769,6 +776,7 @@ private:
     std::optional<std::uint8_t> chest_reward_base_;
     std::uint16_t chest_reward_amount_ = 0;
     std::optional<std::uint16_t> treasure_completion_ticks_;
+    TreasureCompletionKind treasure_completion_kind_ = TreasureCompletionKind::None;
     std::optional<std::uint64_t> last_chest_search_end_ms_;
     std::uint64_t current_time_ms_ = 0;
     std::uint64_t world_ticks_ = 0;

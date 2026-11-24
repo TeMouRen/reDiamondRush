@@ -432,6 +432,7 @@ void draw_game_screen(HDC hdc, const RECT& client, const dr::FrameState& frame, 
     board.draw_terrain();
     board.draw_bosses();
     board.draw_objects();
+    board.draw_angkor_boss_side_flames();
     board.draw_angkor_traps(wide_view);
     board.draw_lit_seal();
     board.draw_player();
